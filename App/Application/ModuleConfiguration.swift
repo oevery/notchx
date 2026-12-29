@@ -68,16 +68,32 @@ enum ModuleType: String, CaseIterable, Identifiable {
     var enabledKey: String { "module.\(rawValue).enabled" }
 }
 
+enum HomeSlot: String, CaseIterable {
+    case leading = "home.leadingPanel"
+    case center = "home.centerPanel"
+    case trailing = "home.trailingPanel"
+
+    var defaultPanel: HomePanel {
+        switch self {
+        case .leading: return .nowPlaying
+        case .center: return .calendar
+        case .trailing: return .weather
+        }
+    }
+}
+
 @MainActor
 final class ModuleConfiguration {
     private let defaults: UserDefaults
     private(set) var enabled: Set<ModuleType>
     private(set) var order: [ModuleType]
+    private(set) var slots: [HomeSlot: HomePanel]
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         enabled = Self.readEnabled(defaults)
         order = ModuleOrder.resolve(defaults.string(forKey: ModuleOrder.key) ?? "")
+        slots = Self.readSlots(defaults)
     }
 
     private static func readEnabled(_ defaults: UserDefaults) -> Set<ModuleType> {
@@ -96,6 +112,30 @@ final class ModuleConfiguration {
         }
     }
 
+    private static func readSlots(_ defaults: UserDefaults) -> [HomeSlot: HomePanel] {
+        Dictionary(uniqueKeysWithValues: HomeSlot.allCases.map { slot in
+            let choice = defaults.string(forKey: slot.rawValue).flatMap(HomePanel.init(rawValue:))
+            return (slot, choice ?? slot.defaultPanel)
+        })
+    }
+
+    subscript(_ slot: HomeSlot) -> HomePanel {
+        get { slots[slot] ?? slot.defaultPanel }
+        set {
+            guard self[slot] != newValue else { return }
+            slots[slot] = newValue
+            defaults.set(newValue.rawValue, forKey: slot.rawValue)
+        }
+    }
+
+    var homePanels: [HomePanel] {
+        var seen = Set<HomePanel>()
+        return HomeSlot.allCases.map { self[$0] }.filter { panel in
+            guard let module = panel.module, enabled.contains(module) else { return false }
+            return seen.insert(panel).inserted
+        }
+    }
+
     func setOrder(_ modules: [ModuleType]) {
         guard order != modules else { return }
         order = modules
@@ -106,11 +146,21 @@ final class ModuleConfiguration {
         order = ModuleOrder.resolve(defaults.string(forKey: ModuleOrder.key) ?? "")
     }
 
-    func reloadExternalChanges() -> Set<ModuleType> {
-        let updated = Self.readEnabled(defaults)
-        let changed = enabled.symmetricDifference(updated)
-        enabled = updated
+    func reloadExternalChanges(canChange: ((ModuleType, Bool) -> Bool)? = nil) -> Set<ModuleType> {
+        let previous = enabled
+        let requested = Self.readEnabled(defaults)
+        for module in previous.symmetricDifference(requested) {
+            let next = requested.contains(module)
+            if canChange?(module, next) == false {
+                defaults.set(previous.contains(module), forKey: module.enabledKey)
+            } else if next {
+                enabled.insert(module)
+            } else {
+                enabled.remove(module)
+            }
+        }
         reloadOrder()
-        return changed
+        slots = Self.readSlots(defaults)
+        return previous.symmetricDifference(enabled)
     }
 }

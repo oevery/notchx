@@ -167,18 +167,22 @@ struct HomeLayoutSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             SettingSupportingText("Choose where panels appear. Module switches are managed separately in Modules.")
             SettingGroup {
-                homeSlotRow(title: "Left slot", selection: $appState.homeLeadingPanelRaw)
+                homeSlotRow(title: "Left slot", slot: .leading)
                 SettingRowDivider()
-                homeSlotRow(title: "Center slot", selection: $appState.homeCenterPanelRaw)
+                homeSlotRow(title: "Center slot", slot: .center)
                 SettingRowDivider()
-                homeSlotRow(title: "Right slot", selection: $appState.homeTrailingPanelRaw)
+                homeSlotRow(title: "Right slot", slot: .trailing)
             }
         }
     }
-    private func homeSlotRow(title: String, selection: Binding<String>) -> some View {
-        SettingPickerRow(title: title, selection: selection) {
+    private func homeSlotRow(title: String, slot: HomeSlot) -> some View {
+        let selection = Binding(
+            get: { appState.moduleConfiguration[slot] },
+            set: { appState.setHomePanel($0, for: slot) }
+        )
+        return SettingPickerRow(title: title, selection: selection) {
             ForEach(HomePanel.allCases) { panel in
-                Label(L10n.text(panel.title), systemImage: panel.iconName).tag(panel.rawValue)
+                Label(L10n.text(panel.title), systemImage: panel.iconName).tag(panel)
             }
         }
     }

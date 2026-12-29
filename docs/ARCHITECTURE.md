@@ -5,7 +5,7 @@
 ## 宿主与模块
 
 1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时依次释放自动化、呈现订阅、原生服务和公共调度器。
-2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 中的 `ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入。外部偏好变化经 `schedulePreferenceUpdate()` 批量重读，开关差集驱动模块更新。菜单另行比较可见性、语言、开关和顺序。
+2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 持有开关、顺序和主页三槽。`ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入，外部偏好经 `reloadModulePreferences()` 合并。两条路径共用停用检查和启停操作。菜单另行比较可见性、语言、开关和顺序。
 3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 按模块和规则 UUID 合并服务需求。Wi-Fi 采样需求和原生供电复用在调用方配置，蓝牙另查授权。
 4. [ModuleRefreshScheduler](../App/Utilities/ModuleRefreshScheduler.swift) 根据 `AppState.refreshEnergyState()` 给出的页面、活动和可见性调整刷新。区分调度回调耗时和后续异步请求耗时。排查停用后仍有工作时，先看剩余使用者，再检查模块持有的令牌。
 
@@ -32,7 +32,8 @@
 
 ## 呈现与交互
 
-- 音乐和 Agent 的订阅通知 [AppState](../App/Application/AppState.swift) 更新呈现。`activityFacts()` 从启用的管理器读取当前事实，[CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定紧凑内容。[IslandLayout](../App/Application/IslandLayout.swift) 固化当前选择、页面与屏幕几何，供内容、侧槽、动画和视口共用。
+- `ModulePresentationBridge` 从当前订阅的播放器与 Agent 汇总 `ActivityFacts`。[AppState](../App/Application/AppState.swift) 在摘要变化时通过 [CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定活动。同一选择进入 [IslandLayout](../App/Application/IslandLayout.swift) 和 `IslandActivityState`。排查封面切换和审批弹出时，分别看 `playbackArtworkTrackID` 和 `attentionRequestID`。
+- [IslandNavigation](../App/Application/IslandNavigation.swift) 保存页面选择和临时 HUD。切换提示只替换覆盖内容，导航或收起结束提示。交互令牌、窗口交接和计时取消由 `AppState` 协调。
 - [IslandWindowController](../App/Window/IslandWindowController.swift) 负责面板、显示器、空间、全屏隐藏和共享指针采样。[IslandContainerView](../App/Views/IslandContainerView.swift) 上报交互与动画完成。查切页后弹回旧状态时，核对 [IslandInteraction](../App/Application/IslandInteraction.swift) 的所有者、交接类型和返回标签。
 - [ModuleManagementList](../App/Settings/ModuleManagementList.swift) 经拖动容器调用 `AppState.moveModules`。偏好持久化与拖动状态分别定位。[排序组件](REORDERING.md)
 

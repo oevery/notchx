@@ -26,7 +26,7 @@ struct IslandContainerView: View {
         .basicControlSize(.regular)
         .notchXLocalized()
         .environment(\.playbackArtworkNamespace, artworkNamespace)
-        .environment(\.playbackArtworkTrackID, appState.nowPlayingEnabled ? NowPlayingManager.shared.presentationTrackID : "")
+        .environment(\.playbackArtworkTrackID, appState.playbackArtworkTrackID)
         .environment(\.islandMotion, appState.motion)
         .environment(\.islandAppearance, appearance)
         .environment(\.islandContentSelection, IslandContentSelection(

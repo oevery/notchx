@@ -227,7 +227,7 @@ final class ShelfLayoutTests: XCTestCase {
         XCTAssertEqual(state.contentSize(for: .expanded), Constants.expandedSize)
         state.selectFullExpandedTab(.home)
         XCTAssertEqual(state.contentSize(for: .fullExpanded), normal)
-        state.fullExpandedSelectedTab = .module(.builtIn(.shelf))
+        state.selectFullExpandedTab(.module(.builtIn(.shelf)))
         state.shelfEnabled = false
         XCTAssertEqual(state.contentSize(for: .fullExpanded), normal)
         for inline in [false, true] {

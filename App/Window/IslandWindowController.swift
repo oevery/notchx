@@ -461,24 +461,12 @@ final class IslandWindowController {
     // MARK: - Compact layout changes
 
     private func observeCompactLayoutChanges() {
-        appState.$activeModule
+        appState.$compactPresentationModule
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.updateCompactFrameIfNeeded()
             }
-            .store(in: &cancellables)
-
-        appState.$modulePresentationRevision
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.updateCompactFrameIfNeeded()
-            }
-            .store(in: &cancellables)
-        appState.$isKeepAwakeActive
-            .removeDuplicates().receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateCompactFrameIfNeeded() }
             .store(in: &cancellables)
         appState.$isKeyboardCleaningActive
             .removeDuplicates().receive(on: RunLoop.main)

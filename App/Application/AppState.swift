@@ -179,22 +179,20 @@ final class AppState: ObservableObject {
 
     @Published var currentState: IslandState = .compact {
         didSet {
+            refreshEnergyState()
             if oldValue != currentState {
                 didChangeState?(oldValue, currentState)
             }
             handleStateTransition(from: oldValue, to: currentState)
-            refreshEnergyState()
         }
     }
-    @Published var activeModule: ActiveModule? = nil {
+    @Published private var navigation = IslandNavigation() {
         didSet { refreshEnergyState() }
     }
-    @Published var previousModule: ActiveModule? = nil
-    @Published var fullExpandedSelectedTab: FullExpandedTab = .home {
-        didSet { refreshEnergyState() }
-    }
+    var activeModule: ActiveModule? { navigation.active }
+    var fullExpandedSelectedTab: FullExpandedTab { navigation.tab }
     @Published var isHovering: Bool = false {
-        didSet { refreshEnergyState() }
+        didSet { refreshVisibility() }
     }
     @Published private(set) var isAppActive: Bool = true
     @Published private(set) var isShelfDragActive = false
@@ -336,19 +334,6 @@ final class AppState: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
-    @AppStorage("home.leadingPanel") var homeLeadingPanelRaw = HomePanel.nowPlaying.rawValue {
-        willSet { objectWillChange.send() }
-        didSet { refreshEnergyState() }
-    }
-    @AppStorage("home.centerPanel") var homeCenterPanelRaw = HomePanel.calendar.rawValue {
-        willSet { objectWillChange.send() }
-        didSet { refreshEnergyState() }
-    }
-    @AppStorage("home.trailingPanel") var homeTrailingPanelRaw = HomePanel.weather.rawValue {
-        willSet { objectWillChange.send() }
-        didSet { refreshEnergyState() }
-    }
-
     // General settings
     @AppStorage("general.showMenuBarIcon") var showMenuBarIcon = true {
         willSet { objectWillChange.send() }
@@ -408,11 +393,7 @@ final class AppState: ObservableObject {
     private var hoverActivationWorkItem: DispatchWorkItem?
     private var systemEmojiInteractionWorkItem: DispatchWorkItem?
     private var systemEmojiInteractionExpiry: Date?
-    private var explicitlySelectedModule: ActiveModule?
     private var presentationHoldModule: ActiveModule?
-    private var transientHUD: ActiveModule?
-    private var moduleBeforeHUD: ActiveModule?
-    private var transientHUDDelay: TimeInterval = 2.5
     private var autoDismissGeneration = UUID()
     private var fullExpandedDismissGeneration = UUID()
     private var hoverActivationGeneration = UUID()
@@ -425,12 +406,17 @@ final class AppState: ObservableObject {
     var moduleEnablementWillChange: ((ModuleType, Bool) -> Bool)?
     var presentationPreferencesDidChange: (() -> Void)?
     var refreshScheduler: ModuleRefreshScheduler?
-    @Published private(set) var modulePresentationRevision = 0
+    private var activityFacts = ActivityFacts(music: nil, agent: nil)
+    @Published private(set) var compactPresentationModule: ActiveModule?
+    @Published private(set) var playbackArtworkTrackID = ""
 
-    func modulePresentationDidChange() {
-        modulePresentationRevision += 1
+    func updateActivity(_ facts: ActivityFacts, trackID: String) {
+        if playbackArtworkTrackID != trackID { playbackArtworkTrackID = trackID }
+        guard activityFacts != facts else { return }
+        activityFacts = facts
         refreshEnergyState()
     }
+
     @Published var presentationPreferences = IslandPresentationPreferences() {
         didSet {
             presentationPreferences.saveChanges(from: oldValue, to: restoredPreferenceStore)
@@ -455,9 +441,6 @@ final class AppState: ObservableObject {
         _shelfDefaultToShelf = AppStorage(wrappedValue: false, "module.shelf.defaultToShelf", store: preferenceStore)
         _keepAwakeDurationRaw = AppStorage(wrappedValue: SettingsDefaults.Tools.awakeDuration.value, SettingsDefaults.Tools.awakeDuration.key, store: preferenceStore)
         _keepAwakeCustomMinutesRaw = AppStorage(wrappedValue: SettingsDefaults.Tools.customMinutes.value, SettingsDefaults.Tools.customMinutes.key, store: preferenceStore)
-        _homeLeadingPanelRaw = AppStorage(wrappedValue: HomePanel.nowPlaying.rawValue, "home.leadingPanel", store: preferenceStore)
-        _homeCenterPanelRaw = AppStorage(wrappedValue: HomePanel.calendar.rawValue, "home.centerPanel", store: preferenceStore)
-        _homeTrailingPanelRaw = AppStorage(wrappedValue: HomePanel.weather.rawValue, "home.trailingPanel", store: preferenceStore)
         _lockFullExpandedInPlace = AppStorage(wrappedValue: false, "general.lockFullExpandedInPlace", store: preferenceStore)
         _expandedAutoDismissDelay = AppStorage(wrappedValue: 0.5, "general.expandedAutoDismissDelay", store: preferenceStore)
         _showOnAllSpaces = AppStorage(wrappedValue: true, "general.showOnAllSpaces", store: preferenceStore)
@@ -486,6 +469,7 @@ final class AppState: ObservableObject {
         _notificationPreviewsEnabled = AppStorage(wrappedValue: SettingsDefaults.Notifications.showPreviews.value, SettingsDefaults.Notifications.showPreviews.key, store: preferenceStore)
         _notificationMaxRetainedItems = AppStorage(wrappedValue: 10, "module.notifications.maxRetainedItems", store: preferenceStore)
         _notificationEnabledSourcesRaw = AppStorage(wrappedValue: SettingsDefaults.Notifications.enabledSources.value, SettingsDefaults.Notifications.enabledSources.key, store: preferenceStore)
+        refreshEnergyState()
     }
 
     /// AppStorage inside an ObservableObject caches its wrapped value. A defaults write
@@ -618,20 +602,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    var homePanels: [HomePanel] {
-        let configured = [
-            HomePanel(rawValue: homeLeadingPanelRaw) ?? .nowPlaying,
-            HomePanel(rawValue: homeCenterPanelRaw) ?? .calendar,
-            HomePanel(rawValue: homeTrailingPanelRaw) ?? .weather
-        ]
+    var homePanels: [HomePanel] { moduleConfiguration.homePanels }
 
-        var seen = Set<HomePanel>()
-        return configured.filter { panel in
-            guard panel != .none else { return false }
-            guard seen.insert(panel).inserted else { return false }
-            guard let module = panel.module else { return false }
-            return isModuleEnabled(module)
-        }
+    func setHomePanel(_ panel: HomePanel, for slot: HomeSlot) {
+        guard moduleConfiguration[slot] != panel else { return }
+        objectWillChange.send()
+        moduleConfiguration[slot] = panel
+        refreshVisibility()
     }
 
     var enabledNotificationSourceIDs: Set<String> {
@@ -666,13 +643,22 @@ final class AppState: ObservableObject {
     func setAppActive(_ active: Bool) {
         guard isAppActive != active else { return }
         isAppActive = active
-        refreshEnergyState()
+        refreshVisibility()
         pointerSamplingRequested?()
     }
 
     func refreshEnergyState() {
-        guard let refreshScheduler else { return }
-        let activity = IslandActivityState(
+        let selection = resolveCompactModule()
+        if compactPresentationModule != selection { compactPresentationModule = selection }
+        refreshVisibility()
+    }
+
+    private func refreshVisibility() {
+        refreshScheduler?.updateActivityState(activityState)
+    }
+
+    var activityState: IslandActivityState {
+        IslandActivityState(
             islandState: currentState,
             activeModule: activeModule,
             fullExpandedTab: fullExpandedSelectedTab,
@@ -681,27 +667,6 @@ final class AppState: ObservableObject {
             compactModule: compactPresentationModule,
             homeModules: Set(homePanels.compactMap { $0.module.map(ActiveModule.builtIn) })
         )
-        refreshScheduler.updateActivityState(activity)
-    }
-
-    func isModuleVisibleForRefresh(_ module: ActiveModule) -> Bool {
-        isModuleVisibleForRefresh(
-            module,
-            state: IslandActivityState(
-                islandState: currentState,
-                activeModule: activeModule,
-                fullExpandedTab: fullExpandedSelectedTab,
-                isHovering: isHovering,
-                isAppActive: isAppActive
-            )
-        )
-    }
-
-    func isModuleVisibleForRefresh(_ module: ActiveModule, state: IslandActivityState) -> Bool {
-        var context = state
-        context.compactModule = compactPresentationModule
-        context.homeModules = Set(homePanels.compactMap { $0.module.map(ActiveModule.builtIn) })
-        return context.isVisible(module)
     }
 
     // MARK: - State Transitions
@@ -713,7 +678,7 @@ final class AppState: ObservableObject {
         if (currentState == .fullExpanded && fullExpandedSelectedTab == .module(.builtIn(event.module))) ||
             (currentState == .expanded && activeModule == .builtIn(event.module)) {
             clearPendingEvents(for: event.module)
-            if transientHUD == .builtIn(event.module) { scheduleAutoDismiss(after: presentationPreferences[event].duration) }
+            if navigation.hud?.module == .builtIn(event.module) { scheduleAutoDismiss(after: presentationPreferences[event].duration) }
             return
         }
         if currentState == .fullExpanded || presentationHoldModule != nil || isShelfDragActive || isControlInteractionActive || !presentationHandoffs.isEmpty || isHovering {
@@ -725,17 +690,11 @@ final class AppState: ObservableObject {
     }
 
     func viewPendingEvent(_ event: IslandEventKind) {
-        pendingIslandEvents.removeAll { $0 == event }
-        guard isModuleEnabled(event.module) else { return }
-        cancelAutoDismiss()
-        cancelFullExpandedDismiss()
-        withAnimation(notchAnimation) {
-            selectFullExpandedTab(.module(.builtIn(event.module)))
-            currentState = .fullExpanded
-        }
+        presentFullExpandedModule(event.module)
     }
 
     func clearPendingEvents(for module: ModuleType) {
+        guard pendingIslandEvents.contains(where: { $0.module == module }) else { return }
         pendingIslandEvents.removeAll { $0.module == module }
     }
 
@@ -744,9 +703,7 @@ final class AppState: ObservableObject {
         case .compact:
             open()
         case .expanded:
-            withAnimation(notchAnimation) {
-                currentState = .fullExpanded
-            }
+            fullyExpand()
         case .fullExpanded:
             dismiss()
         }
@@ -762,25 +719,13 @@ final class AppState: ObservableObject {
 
     func open() {
         guard !isKeyboardCleaningActive else { return }
-        supersedePresentationIntent()
         guard currentState != .fullExpanded else { return }
-
-        prepareFullExpandedPresentation(prefersHome: currentState == .compact)
-        cancelAutoDismiss()
-        cancelFullExpandedDismiss()
-
-        withAnimation(notchAnimation) {
-            currentState = .fullExpanded
-        }
+        presentPage(initialTab(prefersHome: currentState == .compact), animation: notchAnimation)
     }
 
     func fullyExpand() {
         guard !isKeyboardCleaningActive else { return }
-        supersedePresentationIntent()
-        prepareFullExpandedPresentation(prefersHome: false)
-        withAnimation(notchAnimation) {
-            currentState = .fullExpanded
-        }
+        presentPage(initialTab(prefersHome: false), animation: notchAnimation)
     }
 
     /// Explicit music navigation shared by compact clicks and the Home card.
@@ -809,19 +754,18 @@ final class AppState: ObservableObject {
     func presentFullExpandedModule(_ module: ModuleType) {
         guard !isKeyboardCleaningActive else { return }
         guard isModuleEnabled(module) else { return }
-        supersedePresentationIntent()
         beginCompactControlInteraction()
+        presentPage(.module(.builtIn(module)), animation: notchAnimation)
+    }
+
+    private func presentPage(_ tab: FullExpandedTab, animation: Animation) {
+        supersedePresentationIntent()
         cancelHoverActivation()
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
-        // Choose the target page and surface in one transaction. Selecting a
-        // module through the navigation helper would first enter .expanded.
-        withAnimation(notchAnimation) {
-            finishTransientHUD()
-            previousModule = activeModule
-            activeModule = .builtIn(module)
-            explicitlySelectedModule = .builtIn(module)
-            fullExpandedSelectedTab = .module(.builtIn(module))
+        if case .module(.builtIn(let module)) = tab { clearPendingEvents(for: module) }
+        withAnimation(animation) {
+            navigation.selectTab(tab)
             currentState = .fullExpanded
         }
     }
@@ -854,41 +798,25 @@ final class AppState: ObservableObject {
         cancelHoverActivation()
         endSystemEmojiInteraction()
         withAnimation(motion.collapse) {
-            finishTransientHUD()
-            explicitlySelectedModule = nil
-            activeModule = presentationHoldModule
+            navigation.collapse()
             shelfDefaultToShelf = false
             currentState = .compact
         }
     }
 
-    private func finishTransientHUD() {
-        guard let transientHUD else { return }
-        cancelAutoDismiss()
-        if activeModule == transientHUD {
-            activeModule = moduleBeforeHUD.flatMap { module in
-                if case .builtIn(let builtIn) = module, isModuleEnabled(builtIn) { return module }
-                return nil
-            }
-        }
-        self.transientHUD = nil
-        moduleBeforeHUD = nil
-    }
-
     func holdPresentation(for module: ActiveModule) {
-        objectWillChange.send()
+        guard presentationHoldModule != module else { return }
         presentationHoldModule = module
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
         cancelHoverActivation()
-        refreshScheduler?.refreshScheduling()
+        refreshEnergyState()
     }
 
     func releasePresentationHold(for module: ActiveModule) {
         guard presentationHoldModule == module else { return }
-        objectWillChange.send()
         presentationHoldModule = nil
-        refreshScheduler?.refreshScheduling()
+        refreshEnergyState()
         resumeDismissAfterInteraction()
     }
 
@@ -962,13 +890,13 @@ final class AppState: ObservableObject {
         if autoDismiss {
             guard presentationHandoffs.isEmpty else { return }
             guard currentState != .fullExpanded, presentationHoldModule == nil, !isShelfDragActive else { return }
-            guard !isControlInteractionActive || transientHUD == module else { return }
-            guard !isHovering || transientHUD != nil else { return }
-            if transientHUD == nil { moduleBeforeHUD = activeModule }
-            transientHUD = module
-            transientHUDDelay = autoDismissDelay ?? 2.5
+            guard !isControlInteractionActive || navigation.hud?.module == module else { return }
+            guard !isHovering || navigation.hud != nil else { return }
+        } else if currentState == .fullExpanded {
+            selectFullExpandedTab(.module(module))
+            return
         } else {
-            finishTransientHUD()
+            supersedePresentationIntent()
         }
 
         if shouldDirectlyOpenNotificationsOnHover(for: module) {
@@ -979,7 +907,11 @@ final class AppState: ObservableObject {
         cancelAutoDismiss()
 
         withAnimation(notchAnimation) {
-            activeModule = module
+            if autoDismiss {
+                navigation.hud = IslandNavigation.HUD(module: module, duration: autoDismissDelay ?? 2.5)
+            } else {
+                navigation.select(module, explicit: true)
+            }
             if currentState == .compact {
                 currentState = .expanded
             }
@@ -1000,7 +932,7 @@ final class AppState: ObservableObject {
         guard !isShelfDragActive else { return }
         guard !isSystemEmojiInteractionActive else { return }
         guard !isPresentationHeld(activeModule) else { return }
-        let delay = delayOverride ?? (transientHUD != nil ? transientHUDDelay : expandedAutoDismissDelay)
+        let delay = delayOverride ?? navigation.hud?.duration ?? expandedAutoDismissDelay
         guard delay > 0 else { return }
         let generation = autoDismissGeneration
         let workItem = DispatchWorkItem { [weak self] in
@@ -1236,7 +1168,6 @@ final class AppState: ObservableObject {
 
     func cycleModule(forward: Bool) {
         guard !isKeyboardCleaningActive else { return }
-        finishTransientHUD()
         if currentState == .fullExpanded {
             cycleFullExpandedTab(forward: forward)
             return
@@ -1246,7 +1177,7 @@ final class AppState: ObservableObject {
         guard !modules.isEmpty else { return }
 
         let nextModule: ActiveModule
-        if let activeModule, let index = modules.firstIndex(of: activeModule) {
+        if let selection = navigation.selection, let index = modules.firstIndex(of: selection) {
             let nextIndex = forward
                 ? modules.index(after: index) % modules.count
                 : (index - 1 + modules.count) % modules.count
@@ -1266,57 +1197,39 @@ final class AppState: ObservableObject {
 
     func setActiveModule(_ module: ActiveModule, userInitiated: Bool = false) {
         guard !isKeyboardCleaningActive else { return }
-        if userInitiated { supersedePresentationIntent() }
+        guard canPresentFullExpandedModule(module) else { return }
         // Media updates refresh content without navigating away from an open page or HUD.
         if module == .builtIn(.nowPlaying), !userInitiated,
-           currentState != .compact || transientHUD != nil { return }
-        if case .builtIn(let builtIn) = module, !isModuleEnabled(builtIn) {
+           currentState != .compact || navigation.hud != nil { return }
+        if userInitiated {
+            supersedePresentationIntent()
+            if navigation.hud != nil { cancelAutoDismiss() }
+        } else if navigation.selection == module {
             return
         }
-        if transientHUD != nil {
-            if !userInitiated {
-                moduleBeforeHUD = module
-                return
-            }
-            finishTransientHUD()
-            cancelAutoDismiss()
-        }
         withAnimation(contentSwapAnimation) {
-            previousModule = activeModule
-            activeModule = module
-            if userInitiated {
-                explicitlySelectedModule = module
-                if currentState == .compact { currentState = .expanded }
-            }
+            navigation.select(module, explicit: userInitiated)
+            if userInitiated && currentState == .compact { currentState = .expanded }
         }
     }
 
     func selectFullExpandedTab(_ tab: FullExpandedTab) {
         guard !isKeyboardCleaningActive else { return }
+        if case .module(.builtIn(let module)) = tab {
+            guard isModuleEnabled(module) else { return }
+            clearPendingEvents(for: module)
+        }
         supersedePresentationIntent()
-        finishTransientHUD()
-        if tab == .home { explicitlySelectedModule = nil }
+        if navigation.hud != nil { cancelAutoDismiss() }
         withAnimation(contentSwapAnimation) {
-            fullExpandedSelectedTab = tab
+            navigation.selectTab(tab)
+            if currentState == .compact, tab != .home { currentState = .expanded }
         }
-
         updateShelfDefaultSelection(for: tab)
-
-        if case .module(let module) = tab {
-            if case .builtIn(let builtIn) = module { clearPendingEvents(for: builtIn) }
-            setActiveModule(module, userInitiated: true)
-        }
     }
 
     func showHomeTab() {
-        guard !isKeyboardCleaningActive else { return }
-        supersedePresentationIntent()
-        finishTransientHUD()
-        explicitlySelectedModule = nil
-        withAnimation(contentSwapAnimation) {
-            fullExpandedSelectedTab = .home
-        }
-        shelfDefaultToShelf = false
+        selectFullExpandedTab(.home)
     }
 
     // MARK: - Module Status
@@ -1329,26 +1242,14 @@ final class AppState: ObservableObject {
         for token in controlInteractions where token.module.map({ !isModuleEnabled($0) }) == true {
             endControlInteraction(token)
         }
-        if case .builtIn(let module) = transientHUD, !isModuleEnabled(module) {
-            finishTransientHUD()
-            cancelAutoDismiss()
-        }
-        if case .builtIn(let module) = explicitlySelectedModule, !isModuleEnabled(module) {
-            explicitlySelectedModule = nil
-        }
         if case .builtIn(let module) = presentationHoldModule, !isModuleEnabled(module) {
             presentationHoldModule = nil
         }
-        if case .builtIn(let module) = previousModule, !isModuleEnabled(module) {
-            previousModule = nil
-        }
-        if case .builtIn(let module) = activeModule, !isModuleEnabled(module) {
-            cancelAutoDismiss()
-            activeModule = nil
-        }
-        if case .module(let module) = fullExpandedSelectedTab,
-           !canPresentFullExpandedModule(module) {
-            fullExpandedSelectedTab = .home
+        var next = navigation
+        next.retainEnabled(moduleConfiguration.enabled)
+        if next != navigation {
+            if next.active != activeModule { cancelAutoDismiss() }
+            navigation = next
         }
         resumeDismissAfterInteraction()
     }
@@ -1358,11 +1259,26 @@ final class AppState: ObservableObject {
     func setModuleEnabled(_ module: ModuleType, enabled: Bool) {
         guard isModuleEnabled(module) != enabled else { return }
         guard moduleEnablementWillChange?(module, enabled) != false else { return }
-        // AppStorage nested in an ObservableObject does not forward view invalidation.
         objectWillChange.send()
-        if !enabled { clearPendingEvents(for: module) }
         moduleConfiguration[module] = enabled
-        if module == .shelf && !enabled { cancelShelfDragPresentation() }
+        applyModuleChanges([module])
+    }
+
+    func reloadModulePreferences() {
+        let order = orderedModules
+        let slots = moduleConfiguration.slots
+        let changed = moduleConfiguration.reloadExternalChanges(canChange: moduleEnablementWillChange)
+        guard !changed.isEmpty || order != orderedModules || slots != moduleConfiguration.slots else { return }
+        objectWillChange.send()
+        if changed.isEmpty { refreshVisibility() }
+        else { applyModuleChanges(changed) }
+    }
+
+    private func applyModuleChanges(_ changed: Set<ModuleType>) {
+        for module in changed where !isModuleEnabled(module) {
+            clearPendingEvents(for: module)
+            if module == .shelf { cancelShelfDragPresentation() }
+        }
         reconcileEnabledModules()
         moduleEnablementDidChange?()
         refreshEnergyState()
@@ -1421,24 +1337,18 @@ final class AppState: ObservableObject {
         moveModule(module, to: modules[index + offset])
     }
 
-    private func activityFacts() -> ActivityFacts {
-        ActivityFacts(music: nowPlayingEnabled ? .shared : nil, agent: agentEnabled ? .shared : nil)
-    }
-
-    /// Shared by compact content and sizing so the two never select different modules.
-    var compactPresentationModule: ActiveModule? {
-        let facts = activityFacts()
+    private func resolveCompactModule() -> ActiveModule? {
         return CompactModuleSelection.resolve(
             active: activeModule,
-            explicitSelection: explicitlySelectedModule,
+            explicitSelection: navigation.explicitSelection,
             presentationHold: presentationHoldModule,
-            hasVerifiedAgentAttention: facts.agentAttention,
-            hasMedia: facts.hasMedia && (currentState != .compact || compactMusicEnabled),
-            mediaIsPlaying: facts.playing,
+            hasVerifiedAgentAttention: agentEnabled && activityFacts.agentAttention,
+            hasMedia: nowPlayingEnabled && activityFacts.hasMedia && (currentState != .compact || compactMusicEnabled),
+            mediaIsPlaying: activityFacts.playing,
             batteryEnabled: batteryEnabled,
             isCompact: currentState == .compact,
             idleModule: presentationPreferences.idleContent.module.flatMap { isModuleEnabled($0) ? .builtIn($0) : nil },
-            hasVerifiedAgentActivity: facts.agentRunning,
+            hasVerifiedAgentActivity: agentEnabled && activityFacts.agentRunning,
             isKeepingAwake: toolsEnabled && isKeepAwakeActive
         )
     }
@@ -1457,29 +1367,11 @@ final class AppState: ObservableObject {
         HapticFeedbackController.play(sequence: intensity.feedbackSequence)
     }
 
-    private func prepareFullExpandedPresentation(prefersHome: Bool) {
-        let nextTab: FullExpandedTab
-
-        if let presentationHoldModule {
-            nextTab = .module(presentationHoldModule)
-        } else if shouldDefaultToShelf {
-            nextTab = .module(.builtIn(.shelf))
-        } else if prefersHome {
-            nextTab = .home
-        } else if let activeModule, canPresentFullExpandedModule(activeModule) {
-            nextTab = .module(activeModule)
-        } else {
-            nextTab = .home
-        }
-
-        if fullExpandedSelectedTab != nextTab {
-            fullExpandedSelectedTab = nextTab
-        }
-
-        if case .module(let module) = nextTab {
-            previousModule = activeModule
-            activeModule = module
-        }
+    private func initialTab(prefersHome: Bool) -> FullExpandedTab {
+        if let presentationHoldModule { return .module(presentationHoldModule) }
+        if shouldDefaultToShelf { return .module(.builtIn(.shelf)) }
+        if !prefersHome, let activeModule, canPresentFullExpandedModule(activeModule) { return .module(activeModule) }
+        return .home
     }
 
     private func cycleFullExpandedTab(forward: Bool) {
@@ -1491,20 +1383,7 @@ final class AppState: ObservableObject {
         let nextIndex = forward
             ? tabs.index(after: currentIndex) % tabs.count
             : (currentIndex - 1 + tabs.count) % tabs.count
-        let nextTab = tabs[nextIndex]
-
-        withAnimation(contentSwapAnimation) {
-            fullExpandedSelectedTab = nextTab
-            if case .module(let module) = nextTab {
-                previousModule = activeModule
-                activeModule = module
-                explicitlySelectedModule = module
-            } else {
-                explicitlySelectedModule = nil
-            }
-        }
-
-        updateShelfDefaultSelection(for: nextTab)
+        selectFullExpandedTab(tabs[nextIndex])
     }
 
     func canPresentFullExpandedModule(_ module: ActiveModule) -> Bool {
@@ -1521,15 +1400,7 @@ final class AppState: ObservableObject {
         rememberShelfAsDefault()
         guard shelfEnabled, shelfAutoOpenOnDrop, !isShelfDragActive else { return }
 
-        cancelAutoDismiss()
-        cancelFullExpandedDismiss()
-        previousModule = activeModule
-        activeModule = .builtIn(.shelf)
-        fullExpandedSelectedTab = .module(.builtIn(.shelf))
-
-        withAnimation(currentState == .compact ? notchAnimation : contentSwapAnimation) {
-            currentState = .fullExpanded
-        }
+        presentPage(.module(.builtIn(.shelf)), animation: currentState == .compact ? notchAnimation : contentSwapAnimation)
     }
 
     func beginShelfDragPresentation(owner: UUID) {
@@ -1539,17 +1410,7 @@ final class AppState: ObservableObject {
         guard !isShelfDragActive else { return }
 
         isShelfDragActive = true
-        cancelAutoDismiss()
-        cancelFullExpandedDismiss()
-        cancelHoverActivation()
-
-        previousModule = activeModule
-        activeModule = .builtIn(.shelf)
-        fullExpandedSelectedTab = .module(.builtIn(.shelf))
-
-        withAnimation(currentState == .compact ? notchAnimation : contentSwapAnimation) {
-            currentState = .fullExpanded
-        }
+        presentPage(.module(.builtIn(.shelf)), animation: currentState == .compact ? notchAnimation : contentSwapAnimation)
     }
 
     var allowsShelfDragApproach: Bool {
@@ -1572,17 +1433,7 @@ final class AppState: ObservableObject {
         guard !isKeyboardCleaningActive else { return }
         guard notificationsEnabled, NotificationManager.shared.latestNotification != nil else { return }
 
-        cancelAutoDismiss()
-        cancelFullExpandedDismiss()
-        cancelHoverActivation()
-
-        previousModule = activeModule
-        activeModule = .builtIn(.notifications)
-        fullExpandedSelectedTab = .module(.builtIn(.notifications))
-
-        withAnimation(notchAnimation) {
-            currentState = .fullExpanded
-        }
+        presentPage(.module(.builtIn(.notifications)), animation: notchAnimation)
     }
 
     func rememberShelfAsDefault() {

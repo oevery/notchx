@@ -173,12 +173,12 @@ final class ShelfDragApproachTests: XCTestCase {
                 beginFileDrag(monitor, pasteboard)
                 let surface = UUID()
                 state.beginShelfDragPresentation(owner: surface)
-                let previousModule = state.previousModule
+                let dragPresentation = state.presentationRevision
                 gate.deliver()
                 await fulfillment(of: [completed], timeout: 3)
                 XCTAssertEqual(store.visibleItems.map(\.textValue), ["deferred import"])
                 XCTAssertTrue(state.isShelfDragActive, "Old completion cannot release a later drag")
-                XCTAssertEqual(state.previousModule, previousModule)
+                XCTAssertEqual(state.presentationRevision, dragPresentation)
                 monitor.poll()
                 XCTAssertTrue(state.isShelfDragActive)
                 pointer.buttonDown = false

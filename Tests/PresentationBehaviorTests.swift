@@ -33,7 +33,7 @@ final class PresentationBehaviorTests: XCTestCase {
         try body(state, defaults, domain)
     }
 
-    private func withPlayingMedia(_ body: (NowPlayingManager) -> Void) {
+    private func withPlayingMedia(_ body: (AppState, NowPlayingManager, ModulePresentationBridge) -> Void) {
         let media = NowPlayingManager.shared
         let previous = (media.title, media.sourceName, media.isPlaying, media.providerStatus,
                         media.duration, media.elapsedTime)
@@ -47,101 +47,137 @@ final class PresentationBehaviorTests: XCTestCase {
         media.providerStatus = .playing("Test player")
         media.duration = 300
         media.elapsedTime = 60
-        body(media)
+        withState { state, _, _ in
+            let bridge = ModulePresentationBridge(state: state, calendarAccessDidChange: {})
+            defer { bridge.stop() }
+            bridge.reconcile()
+            body(state, media, bridge)
+        }
+    }
+
+    func testProgressIsLocalAndTrackIdentityReachesTheIsland() async throws {
+        let domain = "app.notchx.tests.playback.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        let media = NowPlayingManager.shared
+        let previous = (media.title, media.isPlaying, media.providerStatus, media.elapsedTime)
+        let bridge = ModulePresentationBridge(state: state, calendarAccessDidChange: {})
+        defer {
+            bridge.stop()
+            (media.title, media.isPlaying, media.providerStatus, media.elapsedTime) = previous
+        }
+        media.title = "First"
+        media.isPlaying = true
+        media.providerStatus = .playing("Fixture")
+        media.elapsedTime = 60
+        bridge.reconcile()
+        XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+        var changes = 0
+        let observation = state.objectWillChange.sink { changes += 1 }
+        defer { observation.cancel() }
+        for _ in 1...5 {
+            media.elapsedTime += 1
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(changes, 0)
+        let firstTrack = state.playbackArtworkTrackID
+        media.title = "Second"
+        try await NativeUI.waitFor("artwork identity refresh") { state.playbackArtworkTrackID != firstTrack }
+        XCTAssertEqual(state.playbackArtworkTrackID, media.presentationTrackID)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+        media.providerStatus = .unavailable("Fixture")
+        try await NativeUI.waitFor("player withdrawn") { state.layout.compactModule == .builtIn(.battery) }
     }
 
     func testCompactMusicPreferenceDoesNotDisableManualPlaybackOrStealOpenPages() {
-        withPlayingMedia { _ in
-            withState { state, defaults, _ in
-                state.compactMusicEnabled = false
-                XCTAssertFalse(defaults.bool(forKey: SettingsDefaults.NowPlaying.compactMusic.key))
-                state.setActiveModule(.nowPlaying)
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
-                state.presentNowPlaying()
-                XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
-                state.selectFullExpandedTab(.module(.builtIn(.shelf)))
-                state.setActiveModule(.nowPlaying)
-                XCTAssertEqual(state.activeModule, .builtIn(.shelf))
-                XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
-                state.dismiss()
-                state.compactMusicEnabled = true
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
-                state.currentState = .expanded
-                state.setActiveModule(.calendar, userInitiated: true)
-                state.setActiveModule(.nowPlaying)
-                XCTAssertEqual(state.activeModule, .builtIn(.calendar))
-            }
+        withPlayingMedia { state, _, _ in
+            state.compactMusicEnabled = false
+            XCTAssertFalse(state.modulePreferenceStore.bool(forKey: SettingsDefaults.NowPlaying.compactMusic.key))
+            state.setActiveModule(.nowPlaying)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
+            state.presentNowPlaying()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+            state.selectFullExpandedTab(.module(.builtIn(.shelf)))
+            state.setActiveModule(.nowPlaying)
+            XCTAssertEqual(state.activeModule, .builtIn(.shelf))
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
+            state.dismiss()
+            state.compactMusicEnabled = true
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            state.currentState = .expanded
+            state.setActiveModule(.calendar, userInitiated: true)
+            state.setActiveModule(.nowPlaying)
+            XCTAssertEqual(state.activeModule, .builtIn(.calendar))
         }
     }
 
     func testClosingShelfReturnsToCurrentMusicAndNextOpenStartsAtHome() {
-        withPlayingMedia { media in
-            withState { state, _, _ in
-                state.currentState = .fullExpanded
-                state.selectFullExpandedTab(.module(.builtIn(.shelf)))
-                state.dismiss()
-                XCTAssertNil(state.activeModule)
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
-                state.open()
-                XCTAssertEqual(state.fullExpandedSelectedTab, .home)
-                state.dismiss()
-                media.isPlaying = false
-                // An unavailable player yields immediately, regardless of the
-                // user's separate pause-retention preference.
-                media.providerStatus = .unavailable("Test player")
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
-                state.batteryEnabled = false
-                XCTAssertNil(state.compactPresentationModule)
-            }
+        withPlayingMedia { state, media, bridge in
+            state.currentState = .fullExpanded
+            state.selectFullExpandedTab(.module(.builtIn(.shelf)))
+            state.dismiss()
+            XCTAssertNil(state.activeModule)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            state.open()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .home)
+            state.dismiss()
+            media.isPlaying = false
+            // An unavailable player yields immediately, regardless of the
+            // user's separate pause-retention preference.
+            media.providerStatus = .unavailable("Test player")
+            bridge.reconcile()
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
+            state.batteryEnabled = false
+            XCTAssertNil(state.compactPresentationModule)
         }
     }
 
     func testStaleMediaYieldsButTimelineEndDoesNotOverrideSourcePlaybackState() {
-        withPlayingMedia { media in
-            withState { state, _, _ in
-                state.activeModule = .builtIn(.nowPlaying)
-                for status in [NowPlayingProviderStatus.stale("Test player"), .unavailable("Test player"), .paused("Test player")] {
-                    media.providerStatus = status
-                    XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
-                }
-                media.providerStatus = .paused("Test player")
-                XCTAssertNil(media.playbackStatusDescription)
-                media.providerStatus = .stale("Test player")
-                XCTAssertFalse(media.canControlPlayback)
-                XCTAssertNotNil(media.playbackStatusDescription)
-                media.providerStatus = .playing("Test player")
-                media.elapsedTime = media.duration
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
-                media.elapsedTime = 0
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+        withPlayingMedia { state, media, bridge in
+            state.setActiveModule(.nowPlaying)
+            for status in [NowPlayingProviderStatus.stale("Test player"), .unavailable("Test player"), .paused("Test player")] {
+                media.providerStatus = status
+                bridge.reconcile()
+                XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
             }
+            media.providerStatus = .paused("Test player")
+            XCTAssertNil(media.playbackStatusDescription)
+            media.providerStatus = .stale("Test player")
+            XCTAssertFalse(media.canControlPlayback)
+            XCTAssertNotNil(media.playbackStatusDescription)
+            media.providerStatus = .playing("Test player")
+            bridge.reconcile()
+            media.elapsedTime = media.duration
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            media.elapsedTime = 0
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
         }
     }
 
     func testClosingPreservesHeldActivityAndDoesNotInterruptLockedOrDraggingContent() {
-        withPlayingMedia { _ in
-            withState { state, _, _ in
-                state.teleprompterEnabled = true
-                state.holdPresentation(for: .builtIn(.teleprompter))
-                state.setActiveModule(.teleprompter, userInitiated: true)
-                state.dismiss()
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.teleprompter))
-                state.open()
-                XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.teleprompter)))
-                state.releasePresentationHold(for: .builtIn(.teleprompter))
-                state.selectFullExpandedTab(.module(.builtIn(.shelf)))
-                state.lockFullExpandedInPlace = true
-                state.dismiss()
-                XCTAssertEqual(state.currentState, .fullExpanded)
-                XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
-                state.lockFullExpandedInPlace = false
-                let interaction = state.beginControlInteraction()
-                state.dismiss()
-                XCTAssertEqual(state.currentState, .fullExpanded)
-                state.endControlInteraction(interaction)
-                state.dismiss()
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
-            }
+        withPlayingMedia { state, _, _ in
+            state.teleprompterEnabled = true
+            state.holdPresentation(for: .builtIn(.teleprompter))
+            state.setActiveModule(.teleprompter, userInitiated: true)
+            state.dismiss()
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.teleprompter))
+            state.open()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.teleprompter)))
+            state.releasePresentationHold(for: .builtIn(.teleprompter))
+            state.selectFullExpandedTab(.module(.builtIn(.shelf)))
+            state.lockFullExpandedInPlace = true
+            state.dismiss()
+            XCTAssertEqual(state.currentState, .fullExpanded)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
+            state.lockFullExpandedInPlace = false
+            let interaction = state.beginControlInteraction()
+            state.dismiss()
+            XCTAssertEqual(state.currentState, .fullExpanded)
+            state.endControlInteraction(interaction)
+            state.dismiss()
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
         }
     }
 
@@ -156,16 +192,14 @@ final class PresentationBehaviorTests: XCTestCase {
     }
 
     func testReleasingHeldActivityInvalidatesTheCompactViewImmediately() {
-        withPlayingMedia { _ in
-            withState { state, _, _ in
-                state.holdPresentation(for: .builtIn(.teleprompter))
-                var changes = 0
-                let observation = state.objectWillChange.sink { changes += 1 }
-                defer { observation.cancel() }
-                state.releasePresentationHold(for: .builtIn(.teleprompter))
-                XCTAssertGreaterThan(changes, 0)
-                XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
-            }
+        withPlayingMedia { state, _, _ in
+            state.holdPresentation(for: .builtIn(.teleprompter))
+            var changes = 0
+            let observation = state.objectWillChange.sink { changes += 1 }
+            defer { observation.cancel() }
+            state.releasePresentationHold(for: .builtIn(.teleprompter))
+            XCTAssertGreaterThan(changes, 0)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
         }
     }
 
@@ -283,19 +317,24 @@ final class PresentationBehaviorTests: XCTestCase {
     }
 
     func testHomeMusicVisibilityFollowsConfiguredEnabledPanels() {
-        withState { state, _, _ in
-            let home = IslandActivityState(islandState: .fullExpanded, activeModule: nil,
-                                           fullExpandedTab: .home, isHovering: false, isAppActive: false)
-            XCTAssertTrue(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying), state: home))
-            state.homeLeadingPanelRaw = HomePanel.none.rawValue
-            XCTAssertFalse(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying), state: home))
-            state.homeCenterPanelRaw = HomePanel.nowPlaying.rawValue
-            XCTAssertTrue(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying), state: home))
+        withState { state, defaults, _ in
+            state.open()
+            XCTAssertTrue(state.activityState.isVisible(.builtIn(.nowPlaying)))
+            state.setHomePanel(.none, for: .leading)
+            XCTAssertEqual(defaults.string(forKey: "home.leadingPanel"), "none")
+            XCTAssertFalse(state.activityState.isVisible(.builtIn(.nowPlaying)))
+            defaults.set("nowPlaying", forKey: "home.centerPanel")
+            defaults.set("nowPlaying", forKey: "home.trailingPanel")
+            state.reloadModulePreferences()
+            XCTAssertEqual(state.homePanels, [.nowPlaying])
+            XCTAssertTrue(state.activityState.isVisible(.builtIn(.nowPlaying)))
             state.nowPlayingEnabled = false
-            XCTAssertFalse(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying), state: home))
-            let anotherTab = IslandActivityState(islandState: .fullExpanded, activeModule: .builtIn(.nowPlaying),
-                                                 fullExpandedTab: .module(.builtIn(.calendar)), isHovering: false, isAppActive: true)
-            XCTAssertFalse(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying), state: anotherTab))
+            XCTAssertFalse(state.activityState.isVisible(.builtIn(.nowPlaying)))
+            defaults.set(true, forKey: "module.nowPlaying.enabled")
+            state.reloadModulePreferences()
+            XCTAssertEqual(state.homePanels, [.nowPlaying])
+            state.selectFullExpandedTab(.module(.builtIn(.calendar)))
+            XCTAssertFalse(state.activityState.isVisible(.builtIn(.nowPlaying)))
         }
     }
 
@@ -306,7 +345,7 @@ final class PresentationBehaviorTests: XCTestCase {
             state.presentNowPlaying()
             XCTAssertEqual(state.currentState, .fullExpanded)
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
-            XCTAssertTrue(state.isModuleVisibleForRefresh(.builtIn(.nowPlaying)))
+            XCTAssertTrue(state.activityState.isVisible(.builtIn(.nowPlaying)))
             state.showHomeTab()
             XCTAssertEqual(state.fullExpandedSelectedTab, .home)
             state.nowPlayingEnabled = false
@@ -345,6 +384,9 @@ final class PresentationBehaviorTests: XCTestCase {
     func testModuleOrderPersistsAndRestoreUndoDoesNotChangeSelectionOrEnablement() {
         withState { state, defaults, domain in
             state.agentEnabled = false
+            state.setHomePanel(.weather, for: .leading)
+            state.setHomePanel(.nowPlaying, for: .trailing)
+            state.compactMusicEnabled = false
             state.setActiveModule(.calendar, userInitiated: true)
             state.moveModule(.weather, to: .nowPlaying)
             let reordered = state.orderedModules
@@ -353,10 +395,19 @@ final class PresentationBehaviorTests: XCTestCase {
             XCTAssertEqual(state.availableModules.first, .builtIn(.weather))
             XCTAssertEqual(state.fullExpandedTabs[1], .module(.builtIn(.weather)))
             let session = SettingsRestoreSession(defaults: defaults, domainName: domain, appState: state)
+            session.requestModuleRestore(.nowPlaying)
+            session.cancelModuleRestore()
+            XCTAssertFalse(state.compactMusicEnabled)
+            session.requestModuleRestore(.nowPlaying)
+            session.confirmModuleRestore()
+            XCTAssertTrue(state.compactMusicEnabled)
+            XCTAssertEqual(state.orderedModules, reordered)
             session.restoreGroup(.moduleOrder)
             XCTAssertEqual(state.orderedModules, ModuleType.allCases)
             session.undo(.moduleOrder)
             XCTAssertEqual(state.orderedModules, reordered)
+            XCTAssertEqual(state.homePanels, [.weather, .calendar, .nowPlaying])
+            XCTAssertTrue(state.compactMusicEnabled)
             XCTAssertFalse(state.agentEnabled)
             XCTAssertEqual(state.compactPresentationModule, .builtIn(.calendar))
             session.restoreGroup(.moduleOrder)

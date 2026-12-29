@@ -74,6 +74,16 @@ final class NowPlayingManager: ObservableObject {
                 (!isPlaying && pausedPlaybackRetention.isActive(seconds: pauseRetentionSeconds, at: Date()))))
     }
 
+    /// Coalesce the fields of a single player update after their setters have finished.
+    var presentationChanges: some Publisher<Void, Never> {
+        let metadata = $title.combineLatest($artist, $album, $sourceName)
+        let playback = $isPlaying.combineLatest($providerStatus, $compactPlaybackGrace, $pauseRetentionSeconds)
+        return metadata.combineLatest(playback, $albumArt.map { $0 != nil }.removeDuplicates())
+            .dropFirst()
+            .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
+            .map { _ in () }
+    }
+
     var hasControllableTrack: Bool { !title.isEmpty && providerStatus.canControlPlayback }
     var canControlPlayback: Bool { hasControllableTrack && !isControlPending }
     var canSeek: Bool {
@@ -206,7 +216,7 @@ final class NowPlayingManager: ObservableObject {
             do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
             guard let self, !Task.isCancelled, self.lifecycleGeneration == generation else { return }
             // Keep the original pause instant: changing the setting must not restart its timer.
-            self.objectWillChange.send()
+            self.compactPlaybackGrace.clear()
             self.compactPlaybackGraceTask = nil
         }
     }

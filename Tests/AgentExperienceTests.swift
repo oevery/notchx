@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import NotchX
@@ -255,16 +256,52 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(state.order, [a])
     }
 
-    func testApprovalQueuesWhileEditingWithoutStealingTheSelectedSession() {
+    func testApprovalQueuesWhileEditingWithoutStealingTheSelectedSession() async throws {
+        let domain = "app.notchx.tests.agent-editing.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { preferences.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: preferences)
+        state.agentEnabled = true
         let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { manager.setEnabled(false) }
+        let bridge = ModulePresentationBridge(state: state, agent: { manager }, calendarAccessDidChange: {})
+        defer {
+            bridge.stop()
+            manager.setEnabled(false)
+            state.endSystemEmojiInteraction()
+            state.cancelFullExpandedDismiss()
+        }
+        bridge.reconcile()
+        manager.setEnabled(true)
         publish(a, source: source); publish(b, source: source)
+        state.presentFullExpandedModule(.agent)
+        let input = state.beginControlInteraction(for: .agent)
         manager.selectSession(a); manager.setPanelEditing(true)
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(b, key: "b")])))
+        try await Task.sleep(for: .milliseconds(25))
+        var changes = 0
+        let observation = state.objectWillChange.sink { changes += 1 }
+        for step in 1...5 {
+            manager.setMessageDraft("draft \(step)", for: a)
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        observation.cancel()
+        XCTAssertEqual(changes, 0)
+        let second = approval(b, key: "second")
+        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(b, key: "first"), second])))
         XCTAssertEqual(manager.panel.route, .detail(a)); XCTAssertNil(manager.attentionRequestID)
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
         manager.setPanelEditing(false)
-        XCTAssertEqual(manager.panel.route, .approval("b"))
-        XCTAssertEqual(manager.attentionRequestID, "b")
+        state.endControlInteraction(input)
+        try await NativeUI.waitFor("first approval") { manager.attentionRequestID == "first" }
+        XCTAssertEqual(manager.panel.route, .approval("first"))
+        await NativeUI.drainMainQueue()
+        state.dismiss()
+        XCTAssertEqual(state.currentState, .compact)
+        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [second])))
+        try await NativeUI.waitFor("second approval reopens Agent") { state.currentState == .fullExpanded }
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
+        XCTAssertEqual(manager.panel.route, .approval("second"))
+        XCTAssertEqual(manager.attentionRequestID, "second")
+        XCTAssertEqual(manager.draft(for: a).text, "draft 5")
     }
 
     func testCatalogueHistoryIsNotDisplayedAndOnlyConfirmedIdleSessionsAreFolded() {

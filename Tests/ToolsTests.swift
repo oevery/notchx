@@ -133,6 +133,10 @@ final class ToolsTests: XCTestCase {
             state.setModuleEnabled(.tools, enabled: false)
             XCTAssertTrue(state.toolsEnabled && manager.isEnabled && manager.isKeepingAwake)
             XCTAssertNotNil(manager.awakeError)
+            state.modulePreferenceStore.set(false, forKey: "module.tools.enabled")
+            state.reloadModulePreferences()
+            XCTAssertTrue(state.modulePreferenceStore.bool(forKey: "module.tools.enabled"))
+            XCTAssertTrue(state.toolsEnabled && manager.isKeepingAwake)
             assertion.releaseSucceeds = true
             state.setModuleEnabled(.tools, enabled: false)
             XCTAssertFalse(state.toolsEnabled || manager.isEnabled || manager.isKeepingAwake || state.isKeepAwakeActive)

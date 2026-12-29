@@ -166,8 +166,7 @@ final class AgentInteractionViewTests: XCTestCase {
             defaults.removePersistentDomain(forName: domain)
         }
         state.holdPresentation(for: .builtIn(.agent))
-        state.fullExpandedSelectedTab = .module(.builtIn(.agent))
-        state.currentState = .fullExpanded
+        state.open()
         let view = NSHostingView(rootView: IslandContainerView().environmentObject(state))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 650), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view

@@ -289,19 +289,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             pendingPreferences = nil
             let state = AppState.shared
-            let changed = state.moduleConfiguration.reloadExternalChanges()
-            if didBootstrapApp && !changed.isEmpty {
-                for module in changed where !state.isModuleEnabled(module) {
-                    state.clearPendingEvents(for: module)
-                    if module == .shelf { state.cancelShelfDragPresentation() }
-                }
-                activateModules()
-            }
+            state.reloadModulePreferences()
             let next = MenuPreferences(state)
             guard menuPreferences != next else { return }
             let needsRebuild = menuPreferences?.visible == true && next.visible
+            if menuPreferences?.language != next.language || menuPreferences?.visible != next.visible {
+                state.objectWillChange.send()
+            }
             menuPreferences = next
-            state.objectWillChange.send()
             applyMenuBarVisibility()
             if needsRebuild { rebuildStatusMenu() }
         }

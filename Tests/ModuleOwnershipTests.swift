@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import XCTest
 @testable import NotchX
 
@@ -127,7 +128,7 @@ final class ModuleOwnershipTests: XCTestCase {
             let sharedScheduler = ModuleRefreshScheduler(isolatedForTesting: true)
             var sharedRuns = 0
             sharedScheduler.register(id: "shared", name: "Shared", policy: .interval(60, tolerance: 1)) { sharedRuns += 1 }
-            defer { bridge.stop(); sharedScheduler.shutdown() }
+            defer { bridge.stop(); manager.setEnabled(false); sharedScheduler.shutdown() }
             bridge.reconcile()
             XCTAssertTrue(bridge.subscribedModules.isEmpty)
             XCTAssertEqual(factoryCalls, 0)
@@ -137,18 +138,29 @@ final class ModuleOwnershipTests: XCTestCase {
                 bridge.reconcile()
                 XCTAssertEqual(factoryCalls, cycle)
                 XCTAssertEqual(bridge.subscribedModules, [.agent])
-                let before = state.modulePresentationRevision
+                manager.setEnabled(true)
+                let generation = manager.lifecycleGeneration
+                manager.receive(.connection(.connected), generation: generation)
+                var changes = 0
+                let observation = state.objectWillChange.sink { changes += 1 }
+                defer { observation.cancel() }
                 for _ in 0..<5 { manager.objectWillChange.send() }
-                try await NativeUI.waitFor("one live host consumer") { state.modulePresentationRevision > before }
                 try await Task.sleep(for: .milliseconds(10))
-                XCTAssertEqual(state.modulePresentationRevision, before + 1, "Repeated reconciliation must not duplicate consumers")
+                XCTAssertEqual(changes, 0)
+                let event = AgentSessionEvent(id: CodexAgentState.id(AgentFixtures.thread), runID: "run",
+                    requestID: nil, eventID: "event", sequence: 1, parentID: nil, classification: .userSession,
+                    status: .waitingInput, title: "Fixture", summary: nil, updatedAt: Date())
+                manager.receive(event, generation: generation)
+                try await NativeUI.waitFor("injected Agent becomes visible") { state.compactPresentationModule == .builtIn(.agent) }
+                XCTAssertEqual(changes, 1, "Repeated reconciliation must not duplicate consumers")
                 state.agentEnabled = false
                 bridge.reconcile()
-                let stopped = state.modulePresentationRevision
-                manager.objectWillChange.send()
+                XCTAssertNil(state.compactPresentationModule)
+                let stopped = changes
+                manager.setEnabled(false)
                 try await Task.sleep(for: .milliseconds(25))
                 XCTAssertTrue(bridge.subscribedModules.isEmpty)
-                XCTAssertEqual(state.modulePresentationRevision, stopped)
+                XCTAssertEqual(changes, stopped)
                 sharedScheduler.runNow(id: "shared")
                 XCTAssertEqual(sharedRuns, cycle)
             }

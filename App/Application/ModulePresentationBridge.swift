@@ -10,6 +10,8 @@ final class ModulePresentationBridge {
     private let agent: @MainActor () -> AgentManager
     private let permissions: PermissionState
     private let calendarAccessDidChange: @MainActor () -> Void
+    private var playback: NowPlayingManager?
+    private var sessions: AgentManager?
     private var subscriptions: [ModuleType: Set<AnyCancellable>] = [:]
     var subscribedModules: Set<ModuleType> { Set(subscriptions.keys) }
 
@@ -28,29 +30,32 @@ final class ModulePresentationBridge {
         guard let state else { stop(); return }
         for module in Array(subscriptions.keys) where !state.isModuleEnabled(module) {
             subscriptions.removeValue(forKey: module)
+            if module == .nowPlaying { playback = nil }
+            if module == .agent { sessions = nil }
         }
         for module in [ModuleType.nowPlaying, .agent, .calendar] where state.isModuleEnabled(module) && subscriptions[module] == nil {
             var observers = Set<AnyCancellable>()
             switch module {
             case .nowPlaying:
-                music().objectWillChange
-                    .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
-                    .sink { [weak state] _ in
-                        guard let state, state.nowPlayingEnabled else { return }
-                        state.modulePresentationDidChange()
-                    }.store(in: &observers)
+                let manager = music()
+                playback = manager
+                manager.presentationChanges
+                    .sink { [weak self] in self?.publishActivity() }
+                    .store(in: &observers)
             case .agent:
                 let manager = agent()
-                manager.objectWillChange
+                sessions = manager
+                let liveSessions = manager.$interaction.map(\.liveSessionIDs).removeDuplicates()
+                manager.$groups.combineLatest(manager.$attentionCount, liveSessions)
+                    .dropFirst()
                     .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
-                    .sink { [weak state] _ in
-                        guard let state, state.agentEnabled else { return }
-                        state.modulePresentationDidChange()
-                    }.store(in: &observers)
+                    .sink { [weak self] _ in self?.publishActivity() }
+                    .store(in: &observers)
                 manager.$attentionRequestID.removeDuplicates()
                     .receive(on: RunLoop.main)
-                    .sink { [weak state] request in
-                        guard let state, state.agentEnabled, request != nil else { return }
+                    .sink { [weak state, weak manager] request in
+                        guard let state, state.agentEnabled, let manager, manager.isCodexActive,
+                              manager.connection == .connected, request != nil else { return }
                         state.presentAgentAttentionIfAvailable()
                     }.store(in: &observers)
                 manager.$codexEnabled.removeDuplicates()
@@ -70,6 +75,13 @@ final class ModulePresentationBridge {
             }
             subscriptions[module] = observers
         }
+        publishActivity()
+    }
+
+    private func publishActivity() {
+        let facts = ActivityFacts(music: playback, agent: sessions)
+        let trackID = facts.hasMedia ? playback?.presentationTrackID : nil
+        state?.updateActivity(facts, trackID: trackID ?? "")
     }
 
     private var eventModules: Set<ModuleType> = []
@@ -95,7 +107,7 @@ final class ModulePresentationBridge {
     private func configurePresentation(for module: ModuleType, state: AppState) {
         switch module {
         case .nowPlaying:
-            NowPlayingManager.shared.onPlaybackAvailable = { [weak state] in state?.setActiveModule(.nowPlaying) }
+            playback?.onPlaybackAvailable = { [weak state] in state?.setActiveModule(.nowPlaying) }
         case .volumeHUD:
             VolumeManager.shared.onVolumeChanged = { [weak state] in state?.presentEvent(.volume) }
         case .battery:
@@ -122,6 +134,9 @@ final class ModulePresentationBridge {
 
     func stop() {
         subscriptions.removeAll()
+        playback = nil
+        sessions = nil
+        publishActivity()
         if eventModules.contains(.volumeHUD) {
             VolumeManager.shared.onVolumeChanged = nil
             MediaAppVolumeManager.shared.stop()

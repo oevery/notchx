@@ -15,6 +15,49 @@ private final class ShortcutRegistrationProbe: TeleprompterShortcutControlling {
 
 @MainActor
 final class TeleprompterSessionTests: XCTestCase {
+    func testShortcutPauseRestoresCompactMusicAndItsProgressTimer() throws {
+        try withPreferences { preferences in
+            let state = AppState(preferenceStore: preferences)
+            state.teleprompterEnabled = true
+            let music = NowPlayingManager.shared
+            let oldMedia = (music.title, music.providerStatus, music.isPlaying)
+            let bridge = ModulePresentationBridge(state: state, calendarAccessDidChange: {})
+            let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+            let shortcuts = ShortcutRegistrationProbe()
+            let manager = TeleprompterManager(preferences: preferences, globalShortcuts: shortcuts, appState: state)
+            defer {
+                manager.setEnabled(false)
+                bridge.stop()
+                state.refreshScheduler = nil
+                scheduler.shutdown()
+                (music.title, music.providerStatus, music.isPlaying) = oldMedia
+            }
+            music.title = "Test track"
+            music.providerStatus = .playing("Fixture")
+            music.isPlaying = true
+            bridge.reconcile()
+            scheduler.register(id: "progress", name: "Progress", module: .builtIn(.nowPlaying),
+                               policy: .presentationOnly(1, tolerance: 0.2), action: {})
+            state.refreshScheduler = scheduler
+            state.refreshEnergyState()
+            XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+            manager.globalShortcutsEnabled = true
+            manager.setEnabled(true)
+            manager.setScript("First paragraph\nSecond paragraph")
+            manager.countdownSeconds = 0
+            manager.play()
+            state.dismiss()
+            XCTAssertTrue(manager.isPlaying)
+            XCTAssertEqual(state.layout.compactModule, .builtIn(.teleprompter))
+            XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
+            let action = try XCTUnwrap(shortcuts.action)
+            action(.pause)
+            XCTAssertFalse(manager.isPlaying)
+            XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+            XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        }
+    }
+
     func testCountdownDisableRestoreAndParagraphNavigationPreserveUserContent() {
         withPreferences { preferences in
             let state = AppState(preferenceStore: preferences)
