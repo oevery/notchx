@@ -288,6 +288,12 @@ enum AgentPanelRoute: Hashable {
     case approval(String)
 }
 
+extension AgentInteractionSnapshot {
+    func inputRequestID(for session: AgentSessionID) -> String? {
+        contexts[session]?.pendingInput.map { "input-" + session.sessionID + "-" + $0.id }
+    }
+}
+
 /// One bounded presentation state shared across hover lifetimes.
 /// Attention and list order are independent from transient progress updates.
 struct AgentPanelState: Equatable {
@@ -329,8 +335,8 @@ struct AgentPanelState: Equatable {
             pendingAttention.removeFirst(); route = .approval(request); return request
         }
         let inputs = groups.compactMap { group -> (AgentSessionID, String)? in
-            guard let input = interaction.contexts[group.id]?.pendingInput else { return nil }
-            return (group.id, "input-" + group.id.sessionID + "-" + input.id)
+            guard let request = interaction.inputRequestID(for: group.id) else { return nil }
+            return (group.id, request)
         }
         if case .detail(let id) = route, let input = inputs.first(where: { $0.0 == id }), shownInputs.contains(input.1) { return nil }
         if let input = inputs.first(where: { !shownInputs.contains($0.1) }) {

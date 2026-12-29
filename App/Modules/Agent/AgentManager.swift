@@ -125,6 +125,7 @@ final class AgentManager: ObservableObject {
             guard connection != state else { return }
             connection = state
             if state != .connected {
+                attentionRequestID = nil
                 store.reset()
                 navigationTargets.removeAll()
                 publishSnapshot()
@@ -281,7 +282,23 @@ final class AgentManager: ObservableObject {
     }
 
     private func reconcilePanel() {
-        if let request = panel.reconcile(groups: groups, interaction: interaction) { attentionRequestID = request }
+        if let request = panel.reconcile(groups: groups, interaction: interaction) {
+            attentionRequestID = request
+        } else if let attentionRequestID, !isCurrentAttention(attentionRequestID) {
+            self.attentionRequestID = nil
+        }
+    }
+
+    func isCurrentAttention(_ request: String) -> Bool {
+        guard isCodexActive, connection == .connected, attentionRequestID == request else { return false }
+        switch panel.route {
+        case .approval(let id):
+            return request == id && interaction.approvals.contains { $0.id == id && $0.expiresAt > Date() }
+        case .detail(let session):
+            return interaction.inputRequestID(for: session) == request
+        case .sessions:
+            return false
+        }
     }
 
     func respondToApproval(_ id: String, decision: AgentHookDecision) {

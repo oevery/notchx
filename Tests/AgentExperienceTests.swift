@@ -149,6 +149,34 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(restored.interaction.receivedEvents, 0)
     }
 
+    func testWithdrawnAttentionCannotOpenAgentOnTheNextRunLoop() async throws {
+        let domain = "app.notchx.tests.agent-withdraw.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { preferences.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: preferences)
+        state.agentEnabled = true
+        let source = AgentMessageFixtureSource()
+        let manager = AgentManager(sourceFactory: { source })
+        let bridge = ModulePresentationBridge(state: state, agent: { manager }, calendarAccessDidChange: {})
+        bridge.reconcile()
+        manager.setEnabled(true)
+        defer { bridge.stop(); manager.setEnabled(false); state.endCompactControlInteraction() }
+        publish(a, source: source)
+        let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "q", text: "Pick one", asynchronous: true))
+        for snapshot in [AgentInteractionSnapshot(approvals: [approval(a, key: "withdrawn")]),
+                         AgentInteractionSnapshot(liveSessionIDs: [a], contexts: [a: context])] {
+            source.receive?(.interaction(snapshot))
+            XCTAssertNotNil(manager.attentionRequestID)
+            source.receive?(.interaction(AgentInteractionSnapshot()))
+            XCTAssertNil(manager.attentionRequestID)
+            await NativeUI.drainMainQueue()
+            XCTAssertEqual(state.currentState, .compact)
+        }
+        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(a, key: "live")])))
+        try await NativeUI.waitFor("a current request still opens Agent") { state.currentState == .fullExpanded }
+        XCTAssertEqual(manager.panel.route, .approval("live"))
+    }
+
     func testQuestionAttentionWaitsForInteractionAndIsShownOnce() {
         let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
         manager.setEnabled(true); defer { manager.setEnabled(false) }

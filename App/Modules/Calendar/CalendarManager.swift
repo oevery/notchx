@@ -397,6 +397,7 @@ final class CalendarManager: ObservableObject {
             name: .NSCalendarDayChanged,
             object: nil
         )
+        notifications.addObserver(self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
 
         notifications.addObserver(
             self,
@@ -412,12 +413,24 @@ final class CalendarManager: ObservableObject {
         scheduler.unregister(clockRefreshToken)
         clockRefreshToken = nil
         notifications.removeObserver(self, name: .NSCalendarDayChanged, object: nil)
+        notifications.removeObserver(self, name: .NSSystemTimeZoneDidChange, object: nil)
         notifications.removeObserver(self, name: .EKEventStoreChanged, object: nil)
         isObservingStoreChanges = false
     }
 
     @objc nonisolated private func dayChanged() {
         Task { @MainActor [weak self] in self?.fetchTodayEvents() }
+    }
+
+    @objc nonisolated private func timeZoneChanged() {
+        Task { @MainActor [weak self] in
+            // A pending catalog load will start its ranges in the new zone.
+            guard let self, self.isEnabled, self.hasAccess, self.hasLoadedCalendars else { return }
+            self.cancelFetches()
+            self.clearEventRanges()
+            self.fetchTodayEvents()
+            self.prefetchDatesWithEventsIfNeeded()
+        }
     }
 
     @objc nonisolated private func eventStoreChanged() {
@@ -572,6 +585,10 @@ final class CalendarManager: ObservableObject {
     private func clearEvents() {
         hasLoadedCalendars = false
         calendarSourceGroups = []
+        clearEventRanges()
+    }
+
+    private func clearEventRanges() {
         todayEvents = []
         nextEvent = nil
         currentEvent = nil

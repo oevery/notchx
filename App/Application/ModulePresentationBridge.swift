@@ -54,8 +54,8 @@ final class ModulePresentationBridge {
                 manager.$attentionRequestID.removeDuplicates()
                     .receive(on: RunLoop.main)
                     .sink { [weak state, weak manager] request in
-                        guard let state, state.agentEnabled, let manager, manager.isCodexActive,
-                              manager.connection == .connected, request != nil else { return }
+                        guard let state, state.agentEnabled, let request,
+                              manager?.isCurrentAttention(request) == true else { return }
                         state.presentAgentAttentionIfAvailable()
                     }.store(in: &observers)
                 manager.$codexEnabled.removeDuplicates()

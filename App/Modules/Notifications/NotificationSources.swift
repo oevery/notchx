@@ -239,11 +239,11 @@ final class NotificationSources: NSObject {
 
             let bannerSnapshot = banner.capture()
             if banner.snapshotHasSignal(bannerSnapshot) {
-                let notif = buildWhatsAppNotification(event: event, snapshot: bannerSnapshot)
-                receive?(notif)
+                // The feed can merge this ID away synchronously during delivery.
                 if !banner.snapshotIsComplete(bannerSnapshot) {
                     scheduleWhatsAppEnrichment(for: event, emitFallbackIfNeeded: false)
                 }
+                receive?(buildWhatsAppNotification(event: event, snapshot: bannerSnapshot))
             } else {
                 // Delay the generic fallback slightly so we can capture sender/preview
                 // from the live banner before it disappears.

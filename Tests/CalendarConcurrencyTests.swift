@@ -141,6 +141,26 @@ final class CalendarConcurrencyTests: XCTestCase {
         XCTAssertTrue(manager.todayEvents.isEmpty && manager.datesWithEvents.isEmpty)
     }
 
+    func testTimeZoneChangeReplacesRangesAndRetainsTheCatalog() async throws {
+        let service = GatedCalendarService([calendar()])
+        let notifications = NotificationCenter()
+        let manager = CalendarManager(service: service, preferences: preferences(), authorization: { .fullAccess },
+                                      scheduler: ModuleRefreshScheduler(isolatedForTesting: true), notifications: notifications)
+        addTeardownBlock { @MainActor in manager.setEnabled(false); await service.completeAll() }
+        manager.setEnabled(true)
+        try await eventually { await service.count == 2 }
+        notifications.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        try await eventually { await service.count == 4 }
+        manager.refreshAccessStatus()
+        await service.complete(0, [event("old day")])
+        await service.complete(1, [event("old month")])
+        try await eventually { await service.cancelledReads == 2 }
+        let catalogs = await service.catalogReads
+        XCTAssertEqual(catalogs, 1)
+        XCTAssertEqual(manager.calendarSourceGroups.count, 1)
+        XCTAssertTrue(manager.todayEvents.isEmpty && manager.datesWithEvents.isEmpty)
+    }
+
     func testLatestDateWinsAndDisableAndRevocationRejectPendingQueries() async throws {
         let service = GatedCalendarService([calendar()])
         var access = EKAuthorizationStatus.fullAccess

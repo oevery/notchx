@@ -406,6 +406,10 @@ final class NotificationManager: ObservableObject {
         let mergedSourceID = sourcePriority(for: secondary.sourceID) > sourcePriority(for: preferred.sourceID)
             ? secondary.sourceID
             : preferred.sourceID
+        if existing.sourceID != incoming.sourceID {
+            let discarded = mergedSourceID == existing.sourceID ? incoming.sourceID : existing.sourceID
+            sources?.cancelEnrichment(for: discarded)
+        }
 
         return IslandNotification(
             sourceID: mergedSourceID,
