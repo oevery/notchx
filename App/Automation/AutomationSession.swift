@@ -161,17 +161,22 @@ final class AutomationSession: ObservableObject {
         }
     }
 
-    private func sendConfiguration() {
+    func requestIdleLock(for id: UUID) {
+        guard status == .ready, inputs.rules.contains(where: { $0.id == id && $0.idleLockMinutes != nil }) else { return }
+        sendConfiguration(requestLock: id)
+    }
+
+    private func sendConfiguration(requestLock: UUID? = nil) {
         revision += 1
         let request = AutomationRequest(session: generation, revision: revision, rules: inputs.rules,
                                         listUSB: inputs.listUSB, observePower: inputs.observePower,
                                         batteryDevices: inputs.batteryDevices, nativeSupply: inputs.nativeSupply,
-                                        preview: inputs.preview)
+                                        preview: inputs.preview, requestLock: requestLock)
         guard let data = try? JSONEncoder().encode(request), data.count <= AutomationFrames.maximum else {
             failed(generation, reason: .incompatible)
             return
         }
-        if !awaitingBaseline { status = .syncing }
+        if !awaitingBaseline && requestLock == nil { status = .syncing }
         sentAt = ProcessInfo.processInfo.systemUptime
         channel?.send(data)
         watchdog?.cancel()

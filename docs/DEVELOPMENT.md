@@ -56,7 +56,7 @@ Xcode 共享计划为 Core 和 DesktopUI，默认选中 Core。Core 保留协议
 - 首次检出或切换版本后执行 `git submodule update --init Vendor/Hammerspoon2`。上游 SHA 应与 `Config/Hammerspoon2.json` 一致。Xcode Run 和正式构建共用 `scripts/automation.py`。缓存存放在 `build/Automation/`。
 - 在构建副本中替换入口、加入共享通道、修改标识与 Info.plist、跳过上游开发用的文档和 SwiftLint 任务。按 Package.resolved 解析包。应用仅保留引擎程序与链接所需的 Sparkle 库，移除上游 CLI、启动代理、脚本 XPC、默认配置与更新程序。
 - 升级时同时核查上游入口、引擎设置、模块 API、私有接口、授权主体、包依赖、许可和签名清单。工程覆盖匹配数、资源或身份变化时先查明差异。
-- `mise run test:automation` 是显式集成入口。原生测试宿主启动包内辅助程序，验证规则快照、重连、退出与受控设备回执。默认 Core 与 `--full` 跳过需要真实子进程的用例。常规 UI 测试仍须显式 `--ui`。
+- `mise run test:automation` 是显式集成入口。原生测试宿主启动包内辅助程序，验证规则快照、闲置时长读取、重连、退出与受控设备回执。锁屏动作测试用 JavaScriptCore 加载包内原始脚本，替换系统输入和锁屏函数，实际锁屏留给人工验收。默认 Core 与 `--full` 跳过需要真实子进程的用例。常规 UI 测试仍须显式 `--ui`。
 
 ## 测试维护
 

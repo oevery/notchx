@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarDefaultsObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
     private var connectivityPermissions: AnyCancellable?
+    private var lockPause: AnyCancellable?
     private var quitHotkeyMonitor: Any?
     private var didBootstrapApp = false
     private let moduleRegistry = NativeModuleRegistry()
@@ -49,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isUnitTestHost else { return }
         didBootstrapApp = false
         connectivityPermissions = nil
+        lockPause = nil
         BluetoothManager.shared.requestBatteries = nil
         AppState.shared.automation.stop()
         modulePresentationBridge?.stop()
@@ -147,6 +149,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             state?.automation.requestBatteries(devices)
         }
         state.automation.demandChanged = { [weak self] in self?.activateModules() }
+        lockPause = state.$isKeepAwakeActive.combineLatest(state.$isKeyboardCleaningActive)
+            .map { $0 || $1 }
+            .removeDuplicates()
+            .sink { [weak state] in state?.automation.setLockPaused($0) }
         state.automation.start()
         connectivityPermissions = PermissionState.shared.$snapshot
             .map { $0?.granted.intersection([.bluetooth, .location]) }

@@ -1119,10 +1119,10 @@
 "Rules could not be loaded" = "Rules could not be loaded";
 "The saved file is preserved." = "The saved file is preserved.";
 "Changes could not be saved." = "Changes could not be saved.";
-"Volume rules" = "Volume rules";
-"Add a rule to adjust a specific output when your conditions change." = "Add a rule to adjust a specific output when your conditions change.";
+"Automation rules" = "Automation rules";
+"Set the volume or lock the screen after inactivity based on your current conditions." = "Set the volume or lock the screen after inactivity based on your current conditions.";
 "Priority" = "Priority";
-"The first matching rule wins. Manual changes last until you leave the scene." = "The first matching rule wins. Manual changes last until you leave the scene.";
+"Volume and screen lock each use the first matching rule for that action." = "Volume and screen lock each use the first matching rule for that action.";
 "Add Rule…" = "Add Rule…";
 "Delete rule?" = "Delete rule?";
 "Delete" = "Delete";
@@ -1130,12 +1130,12 @@
 "Not matched" = "Not matched";
 "Lower priority" = "Lower priority";
 "Matched" = "Matched";
-"Apply Now" = "Apply Now";
+"Apply Volume Now" = "Apply Volume Now";
 "Edit…" = "Edit…";
 "Delete…" = "Delete…";
 "Move up" = "Move up";
 "Move down" = "Move down";
-"Volume rule" = "Volume rule";
+"Automation rule" = "Automation rule";
 "Rule name" = "Rule name";
 "Match" = "Match";
 "All conditions" = "All conditions";
@@ -1146,7 +1146,7 @@
 "Power adapter" = "Power adapter";
 "Action" = "Action";
 "Restore volume on exit if unchanged" = "Restore volume on exit if unchanged";
-"Saving establishes the current state. Use Apply Now to run a matching rule immediately." = "Saving establishes the current state. Use Apply Now to run a matching rule immediately.";
+"Volume changes on entry. Use Apply Volume Now to apply it immediately." = "Volume changes on entry. Use Apply Volume Now to apply it immediately.";
 "Save" = "Save";
 "Network name (SSID)" = "Network name (SSID)";
 "Grant Location Access…" = "Grant Location Access…";
@@ -1187,3 +1187,14 @@
 "Last sync time" = "Last sync time";
 "%d ms" = "%d ms";
 "Last engine error" = "Last engine error";
+
+"Only volume wins priority" = "Only volume wins priority";
+"Only screen lock wins priority" = "Only screen lock wins priority";
+"Paused by Tools" = "Paused by Tools";
+"Idle time unavailable" = "Idle time unavailable";
+"Lock after %d min of inactivity" = "Lock after %d min of inactivity";
+"Lock requested at %@" = "Lock requested at %@";
+"Lock Screen" = "Lock Screen";
+"Both" = "Both";
+"Lock after inactivity" = "Lock after inactivity";
+"Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end.";

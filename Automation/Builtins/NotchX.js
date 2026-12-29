@@ -1,12 +1,13 @@
 "use strict";
 
-// The host supplies facts, never source code. Only the host knows network
-// names, write targets, or the action associated with a matching rule.
+// The host supplies derived network and time facts and owns action scheduling.
+// The only command accepted here is a one-shot request for an idle screen lock.
 (() => {
     let configuration;
     let sequence = 0;
     let watchingUSB = false;
     let watchingPower = false;
+    let watchingScreen = false;
 
     function devices() {
         return hs.usb.attachedDevices().map(device => ({
@@ -54,7 +55,28 @@
         return { bluetoothAllowed: true, levels };
     }
 
-    function publish() {
+    function screenState(requestLock, matched, unknown) {
+        if (!watchingScreen) return undefined;
+        const seconds = hs.hostinfo.idleTime();
+        const idleSeconds = Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+        const screen = { idleSeconds, locked: hs.power.isScreenLocked };
+        if (!requestLock || screen.locked || idleSeconds == null) return screen;
+
+        // Check again at the hardware boundary. The user may have resumed work
+        // or unplugged a device since the host received the preceding snapshot.
+        const first = configuration.rules.find(rule => rule.idleLockMinutes != null &&
+            (matched.includes(rule.id) || unknown.includes(rule.id)));
+        if (first?.id === requestLock && matched.includes(requestLock) &&
+            first.idleLockMinutes >= 1 && idleSeconds >= first.idleLockMinutes * 60) {
+            hs.power.lockScreen();
+            screen.requested = requestLock;
+        }
+        return screen;
+    }
+
+    function publish() { sendSnapshot(); }
+
+    function sendSnapshot(requestLock) {
         const draft = configuration.preview;
         const usb = watchingUSB || draft?.usb ? devices() : [];
         const power = watchingPower ? {
@@ -86,12 +108,13 @@
             revision: configuration.revision,
             sequence: ++sequence,
             matched, unknown, power, preview,
+            screen: screenState(requestLock, matched, unknown),
             ...bluetoothBatteries(configuration.batteryDevices),
             devices: configuration.listUSB ? usb : []
         }));
     }
 
-    function subscribe(wantUSB, wantPower) {
+    function subscribe(wantUSB, wantPower, wantScreen) {
         if (wantUSB !== watchingUSB) {
             const method = wantUSB ? "on" : "off";
             hs.usb[method]("added", publish);
@@ -103,19 +126,28 @@
             else hs.power.off("change", publish);
             watchingPower = wantPower;
         }
+        if (wantScreen !== watchingScreen) {
+            const method = wantScreen ? "on" : "off";
+            hs.power[method]("screensDidLock", publish);
+            hs.power[method]("screensDidUnlock", publish);
+            watchingScreen = wantScreen;
+        }
     }
 
     globalThis.notchxReceive = text => {
         const request = JSON.parse(text);
         if (request.version !== 1 || !Array.isArray(request.rules)) return false;
         if (configuration && request.session !== configuration.session) return false;
-        if (configuration && request.revision < configuration.revision) return true;
+        if (configuration && request.revision <= configuration.revision) return true;
+        const requestLock = request.requestLock;
+        delete request.requestLock;
         configuration = request;
         subscribe(request.listUSB || request.rules.some(rule => rule.usb),
-                  request.observePower || (!request.nativeSupply && request.rules.some(rule => rule.powerSource)));
-        publish();
+                  request.observePower || (!request.nativeSupply && request.rules.some(rule => rule.powerSource)),
+                  request.rules.some(rule => rule.idleLockMinutes != null));
+        sendSnapshot(requestLock);
         return true;
     };
 
-    hs.onShutdown = () => subscribe(false, false);
+    hs.onShutdown = () => subscribe(false, false, false);
 })();

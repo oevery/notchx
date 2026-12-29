@@ -18,6 +18,7 @@ struct USBDevice: Codable, Equatable, Identifiable {
 
 struct AutomationRule: Codable, Equatable, Identifiable {
     enum PowerSource: String, Codable, CaseIterable { case ac, battery }
+    static let lockMinuteRange = 1...1440
 
     struct Hours: Codable, Equatable {
         var start: Int
@@ -44,6 +45,11 @@ struct AutomationRule: Codable, Equatable, Identifiable {
     var selectOutput = false
     var volume = 30
     var restoreOnExit = false
+    // Existing volume rules decode with no lock action. A lock-only rule has
+    // no audio target and must never acquire the audio service.
+    var idleLockMinutes: Int?
+    var adjustsVolume: Bool { !outputUID.isEmpty }
+    var locksScreen: Bool { idleLockMinutes != nil }
 
     var hasValidConditions: Bool {
         guard hours?.valid != false, wifi?.isEmpty != true, (wifi?.utf8.count ?? 0) <= 32,
@@ -53,8 +59,11 @@ struct AutomationRule: Codable, Equatable, Identifiable {
 
     var valid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && name.count <= 80 && !outputUID.isEmpty && (0...100).contains(volume)
-            && (!selectOutput || (usb != nil && !matchAny)) && hasValidConditions
+            && name.count <= 80 && (adjustsVolume || locksScreen) && hasValidConditions
+            && (idleLockMinutes.map(Self.lockMinuteRange.contains) ?? true)
+            && (!adjustsVolume || (0...100).contains(volume))
+            && (!selectOutput || (adjustsVolume && usb != nil && !matchAny))
+            && (!restoreOnExit || adjustsVolume)
     }
 }
 
@@ -65,6 +74,16 @@ struct AutomationPreferences: Codable, Equatable {
 
     var activeRules: [AutomationRule] {
         enabled ? rules.filter(\.enabled) : []
+    }
+
+    /// Lock-only edits must keep a confirmed volume restoration and any
+    /// manual override for the current scene.
+    var volumeRules: [AutomationRule] {
+        activeRules.filter(\.adjustsVolume).map { rule in
+            var volume = rule
+            volume.idleLockMinutes = nil
+            return volume
+        }
     }
 
     var valid: Bool {
@@ -83,8 +102,9 @@ struct AutomationCondition: Codable, Equatable {
     let timeMatch: Bool?
     let usb: USBDevice?
     let powerSource: AutomationRule.PowerSource?
+    let idleLockMinutes: Int?
 
-    init(rule: AutomationRule, network: WiFiIdentity, minute: Int) {
+    init(rule: AutomationRule, network: WiFiIdentity, minute: Int, lockPaused: Bool = false) {
         id = rule.id
         matchAny = rule.matchAny
         requiresWiFi = rule.wifi != nil
@@ -94,6 +114,7 @@ struct AutomationCondition: Codable, Equatable {
             USBDevice(vendorID: $0.vendorID, productID: $0.productID, locationID: $0.locationID, name: nil)
         }
         powerSource = rule.powerSource
+        idleLockMinutes = lockPaused ? nil : rule.idleLockMinutes
     }
 }
 
@@ -105,6 +126,7 @@ struct AutomationInputs: Equatable {
     var nativeSupply: String?
     var preview: AutomationCondition?
     var needed: Bool { !rules.isEmpty || listUSB || observePower || !batteryDevices.isEmpty || preview != nil }
+    var needsIdle: Bool { rules.contains { $0.idleLockMinutes != nil } }
     var needsPower: Bool {
         observePower || (nativeSupply == nil && rules.contains { $0.powerSource != nil })
     }
@@ -121,10 +143,18 @@ struct AutomationRequest: Encodable {
     let batteryDevices: [String]
     let nativeSupply: String?
     let preview: AutomationCondition?
+    // A single delivery, deliberately outside the state replayed on reconnect.
+    var requestLock: UUID?
 }
 
 struct AutomationSnapshot: Decodable {
     enum Match: String, Decodable { case matched, unmatched, unknown }
+
+    struct Screen: Decodable, Equatable {
+        let idleSeconds: TimeInterval?
+        let locked: Bool
+        var requested: UUID?
+    }
 
     struct Power: Decodable, Equatable {
         let source: String
@@ -143,13 +173,16 @@ struct AutomationSnapshot: Decodable {
     var levels: [String: Int]?
     var engineVersion: String?
     var preview: Match?
+    var screen: Screen?
 
     func isValid(for inputs: AutomationInputs) -> Bool {
         let ids = Set(inputs.rules.map(\.id))
         let returned = matched + unknown
         guard (preview == nil) == (inputs.preview == nil),
               (power != nil) == inputs.needsPower,
+              (screen != nil) == inputs.needsIdle,
               (bluetoothAllowed == nil) == inputs.batteryDevices.isEmpty else { return false }
+        if let seconds = screen?.idleSeconds, seconds < 0 || !seconds.isFinite { return false }
         if let power {
             guard ["ac", "battery", "ups", "unknown"].contains(power.source),
                   (-1...100).contains(power.level) else { return false }

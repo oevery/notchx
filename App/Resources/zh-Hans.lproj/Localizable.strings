@@ -1119,10 +1119,10 @@
 "Rules could not be loaded" = "无法载入规则";
 "The saved file is preserved." = "已保留原有规则文件。";
 "Changes could not be saved." = "无法保存更改。";
-"Volume rules" = "音量规则";
-"Add a rule to adjust a specific output when your conditions change." = "添加规则，在条件变化时调整指定输出设备的音量。";
+"Automation rules" = "自动化规则";
+"Set the volume or lock the screen after inactivity based on your current conditions." = "根据 Wi-Fi、时段、USB 设备或供电方式调整音量和闲置锁屏时间。";
 "Priority" = "优先级";
-"The first matching rule wins. Manual changes last until you leave the scene." = "按顺序应用第一条匹配的规则。手动调整会保留到离开场景时。";
+"Volume and screen lock each use the first matching rule for that action." = "音量和锁屏分别按列表顺序使用第一条匹配该动作的规则。";
 "Add Rule…" = "添加规则…";
 "Delete rule?" = "删除这条规则？";
 "Delete" = "删除";
@@ -1130,12 +1130,12 @@
 "Not matched" = "未匹配";
 "Lower priority" = "优先级较低";
 "Matched" = "已匹配";
-"Apply Now" = "立即应用";
+"Apply Volume Now" = "立即应用音量";
 "Edit…" = "编辑…";
 "Delete…" = "删除…";
 "Move up" = "上移";
 "Move down" = "下移";
-"Volume rule" = "音量规则";
+"Automation rule" = "自动化规则";
 "Rule name" = "规则名称";
 "Match" = "匹配方式";
 "All conditions" = "全部条件";
@@ -1146,7 +1146,7 @@
 "Power adapter" = "外接电源";
 "Action" = "操作";
 "Restore volume on exit if unchanged" = "离开时恢复未手动调整的音量";
-"Saving establishes the current state. Use Apply Now to run a matching rule immediately." = "保存后从当前状态开始监听。要执行已匹配的规则，请点按“立即应用”。";
+"Volume changes on entry. Use Apply Volume Now to apply it immediately." = "进入场景时自动调整音量。已在场景中时，可在列表点按“立即应用音量”。";
 "Save" = "保存";
 "Network name (SSID)" = "网络名称（SSID）";
 "Grant Location Access…" = "授予定位权限…";
@@ -1187,3 +1187,14 @@
 "Last sync time" = "上次同步耗时";
 "%d ms" = "%d 毫秒";
 "Last engine error" = "上次引擎错误";
+
+"Only volume wins priority" = "此规则仅音量生效，锁屏由更高优先级的规则控制";
+"Only screen lock wins priority" = "此规则仅锁屏生效，音量由更高优先级的规则控制";
+"Paused by Tools" = "工具运行中，已暂停";
+"Idle time unavailable" = "无法读取闲置时间";
+"Lock after %d min of inactivity" = "闲置 %d 分钟后锁屏";
+"Lock requested at %@" = "已请求锁屏 · %@";
+"Lock Screen" = "锁屏";
+"Both" = "两者";
+"Lock after inactivity" = "闲置后锁屏";
+"Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "使用“保持唤醒”或“键盘清洁”时暂停自动锁屏，结束后重新计时。";

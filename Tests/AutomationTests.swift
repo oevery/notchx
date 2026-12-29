@@ -1,5 +1,6 @@
 import Combine
 import Darwin
+import JavaScriptCore
 import XCTest
 @testable import NotchX
 
@@ -65,6 +66,10 @@ final class AutomationTests: XCTestCase {
         registry.activateEnabledModules(in: state, rules: [one])
         XCTAssertEqual(running, [audio, wifi])
         XCTAssertEqual(registry.owners[.volumeHUD], [.rule(one.id)])
+        let lock = AutomationRule(name: "Idle", wifi: "Wi-Fi", idleLockMinutes: 5)
+        registry.activateEnabledModules(in: state, rules: [lock])
+        XCTAssertEqual(running, [wifi])
+        XCTAssertEqual(registry.owners[.connectivity], [.rule(lock.id)])
         registry.activateEnabledModules(in: state)
         XCTAssertTrue(running.isEmpty)
         registry.shutdown()
@@ -128,7 +133,7 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(policy.accept(snapshot([second.id, first.id]), rules: rules, baseline: false), .apply(first))
         XCTAssertEqual(policy.accept(snapshot([first.id]), rules: rules, baseline: false), .none)
         XCTAssertEqual(policy.accept(snapshot([second.id], unknown: [first.id]), rules: rules, baseline: false), .none)
-        XCTAssertFalse(policy.permits(second.id, rules: rules))
+        XCTAssertFalse(policy.permitsVolume(second.id, rules: rules))
         XCTAssertEqual(policy.accept(snapshot([first.id]), rules: rules, baseline: true), .none)
         XCTAssertEqual(policy.accept(snapshot([]), rules: rules, baseline: false), .leave(first))
         XCTAssertEqual(policy.accept(snapshot([]), rules: rules, baseline: false), .none)
@@ -158,6 +163,128 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(policy.preview(second, match: .matched, rules: rules), .lowerPriority(first.name))
         XCTAssertEqual(policy.accept(snapshot([]), rules: rules, baseline: false), .leave(first))
         XCTAssertEqual(policy.accept(snapshot([first.id]), rules: rules, baseline: false), .apply(first))
+    }
+
+    func testExistingRulesStayVolumeOnlyAndLockRulesCanSaveWithoutAnOutput() throws {
+        let volume = networkRule()
+        let old = try JSONEncoder().encode(volume)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("idleLockMinutes"))
+        let existing = try JSONDecoder().decode(AutomationRule.self, from: old)
+        XCTAssertTrue(existing.adjustsVolume)
+        XCTAssertFalse(existing.locksScreen)
+
+        var lock = AutomationRule(name: "Office", wifi: "Wi-Fi", idleLockMinutes: 5)
+        var both = volume
+        both.idleLockMinutes = 15
+        let prefs = AutomationPreferences(enabled: true, rules: [lock, both])
+        XCTAssertTrue(prefs.valid)
+        XCTAssertEqual(try JSONDecoder().decode(AutomationPreferences.self, from: JSONEncoder().encode(prefs)), prefs)
+        for invalid in [0, -1, 1441] {
+            lock.idleLockMinutes = invalid
+            XCTAssertFalse(lock.valid)
+        }
+        lock.idleLockMinutes = nil
+        XCTAssertFalse(lock.valid)
+    }
+
+    func testVolumeAndLockChooseTheirOwnFirstMatchingRule() {
+        let lock = AutomationRule(name: "Lock", wifi: "Wi-Fi", idleLockMinutes: 5)
+        var both = networkRule("Volume and lock")
+        both.idleLockMinutes = 15
+        let rules = [lock, both]
+        var policy = AutomationPolicy()
+        _ = policy.accept(snapshot([]), rules: rules, baseline: true)
+        let decision = policy.accept(snapshot([lock.id, both.id]), rules: rules, baseline: false)
+        XCTAssertEqual(decision, .apply(both))
+        XCTAssertEqual(policy.lockWinner, lock)
+        XCTAssertFalse(policy.permitsVolume(lock.id, rules: rules))
+        XCTAssertEqual(policy.preview(both, match: .matched, rules: rules), .volumeOnly)
+        policy.setManualOverride(both)
+        XCTAssertEqual(policy.accept(snapshot([both.id], unknown: [lock.id]), rules: rules, baseline: false), .none)
+        XCTAssertNil(policy.lockWinner)
+        XCTAssertEqual(policy.accept(snapshot([both.id]), rules: rules, baseline: false), .none)
+        XCTAssertEqual(policy.lockWinner, both)
+        XCTAssertEqual(policy.volumeWinner, both)
+        XCTAssertEqual(policy.accept(snapshot([lock.id]), rules: rules, baseline: false), .leave(both))
+        XCTAssertEqual(policy.lockWinner, lock)
+    }
+
+    func testIdleDeadlineUsesNewInputAndStartsFreshOnUnlockOrSceneChange() {
+        let office = AutomationRule(name: "Office", wifi: "Wi-Fi", idleLockMinutes: 5)
+        let home = AutomationRule(name: "Home", wifi: "Home", idleLockMinutes: 30)
+        var schedule = IdleLockSchedule()
+        let alreadyIdle = AutomationSnapshot.Screen(idleSeconds: 1800, locked: false)
+        XCTAssertEqual(schedule.next(rule: office, screen: alreadyIdle, now: 0), .sample(after: 300))
+        let recent = AutomationSnapshot.Screen(idleSeconds: 4, locked: false)
+        XCTAssertEqual(schedule.next(rule: office, screen: recent, now: 300), .sample(after: 296))
+        let due = AutomationSnapshot.Screen(idleSeconds: 300, locked: false)
+        XCTAssertEqual(schedule.next(rule: office, screen: due, now: 596), .request(office.id))
+        XCTAssertEqual(schedule.next(rule: office, screen: alreadyIdle, now: 600), .sample(after: 300))
+        let locked = AutomationSnapshot.Screen(idleSeconds: 310, locked: true)
+        XCTAssertEqual(schedule.next(rule: office, screen: locked, now: 606), .stopped)
+        XCTAssertEqual(schedule.next(rule: office, screen: alreadyIdle, now: 700), .sample(after: 300))
+        XCTAssertEqual(schedule.next(rule: home, screen: alreadyIdle, now: 999), .sample(after: 1800))
+        XCTAssertEqual(schedule.next(rule: nil, screen: alreadyIdle, now: 2800), .stopped)
+        XCTAssertEqual(schedule.next(rule: office, screen: nil, now: 2900), .stopped)
+        XCTAssertEqual(schedule.next(rule: office, screen: alreadyIdle, now: 3000), .sample(after: 300))
+    }
+
+    func testBundledScriptRechecksInactivityAndConsumesLockRequestsOnlyOnce() throws {
+        // Run the exact bundled script in JavaScriptCore. This context contains
+        // only controlled hardware functions, with no access to the real lock API.
+        let context = try XCTUnwrap(JSContext())
+        let script = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/NotchXAutomation.app/Contents/Resources/NotchX.js")
+        context.evaluateScript("""
+            var notchxEngineVersion = "fixture";
+            var reply, calls = 0, seconds = 1800;
+            var observers = {};
+            function notchxReply(text) { reply = text; }
+            const hs = {
+                hostinfo: { idleTime: () => seconds },
+                power: {
+                    isScreenLocked: false,
+                    on: (event, fn) => { observers[event] = fn; },
+                    off: event => { delete observers[event]; },
+                    lockScreen: () => { calls++; }
+                }
+            };
+            """)
+        context.evaluateScript(try String(contentsOf: script, encoding: .utf8))
+        XCTAssertNil(context.exception)
+        let receive = try XCTUnwrap(context.objectForKeyedSubscript("notchxReceive"))
+        let session = UUID()
+        let rule = AutomationRule(name: "Office", wifi: "Wi-Fi", idleLockMinutes: 5)
+        let condition = AutomationCondition(rule: rule, network: .network("Wi-Fi"), minute: 0)
+        @discardableResult
+        func send(_ revision: Int, rules: [AutomationCondition], request: UUID? = nil) throws -> AutomationSnapshot {
+            let message = AutomationRequest(session: session, revision: revision, rules: rules,
+                                            listUSB: false, observePower: false, batteryDevices: [],
+                                            nativeSupply: nil, preview: condition, requestLock: request)
+            let json = String(decoding: try JSONEncoder().encode(message), as: UTF8.self)
+            XCTAssertEqual(receive.call(withArguments: [json])?.toBool(), true)
+            let reply = try XCTUnwrap(context.objectForKeyedSubscript("reply")?.toString())
+            return try JSONDecoder().decode(AutomationSnapshot.self, from: Data(reply.utf8))
+        }
+        XCTAssertNil(try send(1, rules: []).screen)
+        XCTAssertNil(try send(2, rules: [condition]).screen?.requested)
+        context.evaluateScript("seconds = 2")
+        XCTAssertNil(try send(3, rules: [condition], request: rule.id).screen?.requested)
+        context.evaluateScript("seconds = 300; hs.power.isScreenLocked = true")
+        XCTAssertNil(try send(4, rules: [condition], request: rule.id).screen?.requested)
+        context.evaluateScript("hs.power.isScreenLocked = false")
+        let other = AutomationRule(name: "Other", wifi: "Other", idleLockMinutes: 1)
+        let uncertain = AutomationCondition(rule: other, network: .hidden, minute: 0)
+        try send(5, rules: [uncertain, condition], request: rule.id)
+        XCTAssertEqual(context.evaluateScript("calls")?.toInt32(), 0)
+        XCTAssertEqual(try send(6, rules: [condition], request: rule.id).screen?.requested, rule.id)
+        try send(6, rules: [condition], request: rule.id)
+        context.evaluateScript("observers.screensDidUnlock()")
+        try send(7, rules: [condition])
+        let paused = AutomationCondition(rule: rule, network: .network("Wi-Fi"), minute: 0, lockPaused: true)
+        XCTAssertNil(try send(8, rules: [paused], request: rule.id).screen)
+        XCTAssertEqual(context.evaluateScript("Object.keys(observers).length")?.toInt32(), 0)
+        XCTAssertEqual(context.evaluateScript("calls")?.toInt32(), 1)
+        XCTAssertNil(context.exception)
     }
 
     func testUSBSelectionWaitsForDiscoveryAndNeverRetriesARejectedWrite() async throws {
@@ -403,6 +530,18 @@ final class AutomationTests: XCTestCase {
         session.configure(.init(rules: facts, nativeSupply: "ac"))
         try await NativeUI.waitFor("native AC power") { session.status == .ready && policy.matched == [rule.id] }
         XCTAssertEqual(selections, [rule.id, rule.id])
+        // Only subscribe to real idle data. A standalone session has no host
+        // scheduler and cannot issue lock commands on its own.
+        var screen: AutomationSnapshot.Screen?
+        session.onSnapshot = { response, _ in screen = response.screen }
+        let idleRule = AutomationRule(name: "Idle", wifi: "Wi-Fi", idleLockMinutes: 5)
+        let idle = AutomationCondition(rule: idleRule, network: .network("Wi-Fi"), minute: 120)
+        session.configure(.init(rules: [idle]))
+        try await NativeUI.waitFor("HS2 idle sample") { session.status == .ready && screen != nil }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(screen?.idleSeconds), 0)
+        XCTAssertNil(screen?.requested)
+        session.configure(.init(rules: facts, nativeSupply: "ac"))
+        try await NativeUI.waitFor("idle observation released") { session.status == .ready && screen == nil }
         let lastPID = try XCTUnwrap(session.processIdentifier)
         session.configure(AutomationInputs())
         XCTAssertEqual(session.status, .stopped)
@@ -449,7 +588,7 @@ final class AutomationTests: XCTestCase {
         XCTAssertFalse(state.volumeHUDEnabled)
         XCTAssertFalse(state.connectivityEnabled)
         XCTAssertEqual(running, [ObjectIdentifier(VolumeManager.self), ObjectIdentifier(WiFiManager.self)])
-        try await NativeUI.waitFor("saved baseline") { controller.policy.winner == rule }
+        try await NativeUI.waitFor("saved baseline") { controller.policy.volumeWinner == rule }
         XCTAssertTrue(audio.writes.isEmpty)
         controller.applyNow(rule.id)
         try await NativeUI.waitFor("confirmed explicit action") { controller.receipt?.result == .applied }
@@ -458,13 +597,24 @@ final class AutomationTests: XCTestCase {
         audio.changes.send()
         XCTAssertEqual(controller.receipt?.result, .overridden)
         network.identity = .disconnected
-        try await NativeUI.waitFor("leave overridden scene") { controller.policy.winner == nil }
+        try await NativeUI.waitFor("leave overridden scene") { controller.policy.volumeWinner == nil }
         XCTAssertEqual(audio.writes, [0.2])
         network.identity = .network("Wi-Fi")
         network.identity = .disconnected
         network.identity = .network("Wi-Fi")
         try await NativeUI.waitFor("debounced entry") { controller.receipt?.result == .applied }
         XCTAssertEqual(audio.writes, [0.2, 0.2])
+        // Adding an independent lock rule while Tools is holding the screen
+        // must preserve the existing volume scene's eventual restoration.
+        controller.setLockPaused(true)
+        let lock = AutomationRule(name: "Idle", wifi: "Wi-Fi", idleLockMinutes: 5)
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [lock, rule])))
+        try await NativeUI.waitFor("separate lock and volume priorities") {
+            session.status == .ready && controller.policy.lockWinner == lock && controller.policy.volumeWinner == rule
+        }
+        XCTAssertFalse(session.inputs.needsIdle)
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [rule])))
+        controller.setLockPaused(false)
         network.identity = .hidden
         try await NativeUI.waitFor("redacted identity") { controller.policy.unknown.contains(rule.id) }
         XCTAssertEqual(audio.writes.count, 2)
@@ -477,13 +627,13 @@ final class AutomationTests: XCTestCase {
         let pid = try XCTUnwrap(session.processIdentifier)
         XCTAssertEqual(kill(pid, SIGTERM), 0)
         try await NativeUI.waitFor("fresh process baseline", timeout: .seconds(8)) {
-            session.restartCount == 1 && controller.policy.winner == rule
+            session.restartCount == 1 && controller.policy.volumeWinner == rule
         }
         XCTAssertEqual(audio.writes.count, 4)
         XCTAssertTrue(controller.save(.init(enabled: false, rules: [rule])))
         XCTAssertTrue(running.isEmpty)
         XCTAssertEqual(session.status, .stopped)
-        XCTAssertNil(controller.policy.winner)
+        XCTAssertNil(controller.policy.volumeWinner)
         XCTAssertEqual(audio.writes.count, 4)
     }
 }

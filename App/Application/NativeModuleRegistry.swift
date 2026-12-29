@@ -70,7 +70,7 @@ final class NativeModuleRegistry {
             requested[module] = [.module]
         }
         for rule in rules where rule.enabled {
-            requested[.volumeHUD, default: []].insert(.rule(rule.id))
+            if rule.adjustsVolume { requested[.volumeHUD, default: []].insert(.rule(rule.id)) }
             if rule.wifi != nil { requested[.connectivity, default: []].insert(.rule(rule.id)) }
         }
         let wantsBluetooth = state.connectivityEnabled && bluetoothAllowed()

@@ -21,6 +21,9 @@ final class AutomationController: ObservableObject {
     @Published private(set) var policy = AutomationPolicy()
     @Published private(set) var receipt: AutomationReceipt?
     @Published private(set) var previewResult: AutomationPolicy.Preview?
+    @Published private(set) var lockPaused = false
+    @Published private(set) var lastLockRequest: (ruleID: UUID, date: Date)?
+    @Published private(set) var idleUnavailable = false
     @Published private(set) var readFailed = false
     @Published private(set) var writeFailed = false
     let session = AutomationSession()
@@ -37,6 +40,8 @@ final class AutomationController: ObservableObject {
     private var observingOutput: AnyCancellable?
     private var clockObservers = Set<AnyCancellable>()
     private var deadline: Timer?
+    private var idleLock = IdleLockSchedule()
+    private var idleCheck: Task<Void, Never>?
     private var pendingOutput: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var listingDevices = false
@@ -88,8 +93,9 @@ final class AutomationController: ObservableObject {
             try store.save(next)
             writeFailed = false
             let changed = preferences.activeRules != next.activeRules
+            let keepVolume = preferences.volumeRules == next.volumeRules
             preferences = next
-            if changed { reconfigure() }
+            if changed { reconfigure(keepVolume: keepVolume) }
             return true
         } catch {
             writeFailed = true
@@ -131,6 +137,14 @@ final class AutomationController: ObservableObject {
         refresh(force: rule != nil)
     }
 
+    func setLockPaused(_ paused: Bool) {
+        guard lockPaused != paused else { return }
+        lockPaused = paused
+        guard preferences.activeRules.contains(where: \.locksScreen) else { return }
+        resetIdleLock()
+        refresh()
+    }
+
     func stop() {
         observingPower = nil
         observingNetwork = nil
@@ -160,17 +174,30 @@ final class AutomationController: ObservableObject {
     }
 
     private func resetActivity() {
+        resetIdleLock()
         policy = AutomationPolicy()
         previewResult = nil
         cancelPendingOutput()
         actions.cancel()
     }
 
-    private func reconfigure() {
+    private func resetIdleLock() {
+        idleCheck?.cancel()
+        idleCheck = nil
+        idleLock = IdleLockSchedule()
+        idleUnavailable = false
+    }
+
+    private func reconfigure(keepVolume: Bool = false) {
         configuring = true
         refreshTask?.cancel()
         refreshTask = nil
-        resetActivity()
+        if keepVolume {
+            resetIdleLock()
+            previewResult = nil
+        } else {
+            resetActivity()
+        }
         observingNetwork = nil
         observingOutput = nil
         clockObservers.removeAll()
@@ -182,13 +209,13 @@ final class AutomationController: ObservableObject {
         if rules.contains(where: { $0.wifi != nil }) {
             observingNetwork = network().identityChanges.sink { [weak self] _ in self?.scheduleRefresh() }
         }
-        if !rules.isEmpty {
+        if rules.contains(where: \.adjustsVolume) {
             observingOutput = audio().outputChanges.sink { [weak self] _ in
                 guard let self, let rule = self.actions.observeOutput() else { return }
                 self.policy.setManualOverride(rule)
             }
-            observeClock()
         }
+        if !rules.isEmpty { observeClock() }
         configuring = false
         refresh(force: true)
     }
@@ -199,6 +226,7 @@ final class AutomationController: ObservableObject {
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 self?.sleeping = true
                 self?.cancelPendingOutput()
+                self?.resetIdleLock()
                 self?.refreshTask?.cancel()
                 self?.deadline?.invalidate()
             }.store(in: &clockObservers)
@@ -207,7 +235,10 @@ final class AutomationController: ObservableObject {
                           center.publisher(for: .NSSystemClockDidChange),
                           center.publisher(for: .NSSystemTimeZoneDidChange))
             .receive(on: RunLoop.main).sink { [weak self] event in
-                if event.name == NSWorkspace.didWakeNotification { self?.sleeping = false }
+                if event.name == NSWorkspace.didWakeNotification {
+                    self?.sleeping = false
+                    self?.resetIdleLock()
+                }
                 self?.scheduleRefresh()
             }.store(in: &clockObservers)
     }
@@ -249,7 +280,7 @@ final class AutomationController: ObservableObject {
         let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
         let identity: WiFiIdentity = observingNetwork != nil || draft?.wifi != nil ? network().readIdentity() : .unavailable
         func condition(_ rule: AutomationRule) -> AutomationCondition {
-            AutomationCondition(rule: rule, network: identity, minute: minute)
+            AutomationCondition(rule: rule, network: identity, minute: minute, lockPaused: lockPaused)
         }
         return AutomationInputs(rules: preferences.activeRules.map(condition), listUSB: listingDevices,
                                 batteryDevices: batteryDevices,
@@ -284,6 +315,7 @@ final class AutomationController: ObservableObject {
         let rules = preferences.activeRules
         if !batteryDevices.isEmpty { batteryLevelsChanged?(snapshot.levels ?? [:]) }
         let decision = policy.accept(snapshot, rules: rules, baseline: baseline)
+        updateIdleLock(snapshot.screen)
         if let draft, let match = snapshot.preview {
             previewResult = policy.preview(draft, match: match, rules: preferences.rules)
         }
@@ -293,10 +325,28 @@ final class AutomationController: ObservableObject {
         case .leave(let rule):
             cancelPendingOutput()
             pendingOutput = Task { [weak self] in
-                guard let self, !Task.isCancelled, self.policy.winner == nil,
+                guard let self, !Task.isCancelled, self.policy.volumeWinner == nil,
                       self.refreshTask == nil, self.session.inputs == self.inputs() else { return }
                 await self.actions.leave(rule)
             }
+        }
+    }
+
+    private func updateIdleLock(_ screen: AutomationSnapshot.Screen?) {
+        if let requested = screen?.requested { lastLockRequest = (requested, now()) }
+        idleCheck?.cancel()
+        idleCheck = nil
+        idleUnavailable = screen != nil && screen?.idleSeconds == nil
+        let step = idleLock.next(rule: policy.lockWinner, screen: screen, now: ProcessInfo.processInfo.systemUptime)
+        switch step {
+        case .stopped: break
+        case .sample(let delay):
+            idleCheck = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay), clock: .suspending) } catch { return }
+                self?.refresh(force: true)
+            }
+        case .request(let id):
+            session.requestIdleLock(for: id)
         }
     }
 
@@ -309,7 +359,7 @@ final class AutomationController: ObservableObject {
 
     private func eligible(_ rule: AutomationRule) -> Bool {
         !sleeping && refreshTask == nil && session.status == .ready
-            && policy.permits(rule.id, rules: preferences.activeRules)
+            && policy.permitsVolume(rule.id, rules: preferences.activeRules)
             && session.inputs == inputs()
     }
 
