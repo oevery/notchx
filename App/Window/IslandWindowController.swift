@@ -203,7 +203,7 @@ final class IslandWindowController {
         let sample = pointerSource()
         let moved = lastPointerSample.map { $0.location != sample.location } ?? false
         lastPointerSample = sample
-        appState.setPointerInputAvailable(true)
+        appState.setIslandVisible(true)
         shelfDragMonitor?.poll(snapshot: sample)
         let hit = IslandPointerRegion.hit(at: sample.location, regions: regions, keepingHover: appState.isHovering)
         appState.handlePointerSample(hovering: hit != nil, moved: moved, leftButtonDown: sample.leftButtonDown,
@@ -234,7 +234,7 @@ final class IslandWindowController {
         appState.cancelShelfDragPresentation()
         appState.pointerSamplingRequested = nil
         appState.pointerMovementResetRequested = nil
-        appState.setPointerInputAvailable(false)
+        appState.setIslandVisible(false)
     }
 
     private func updateShelfDragMonitoring() {

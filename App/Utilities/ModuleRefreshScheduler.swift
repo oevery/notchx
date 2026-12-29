@@ -50,10 +50,12 @@ struct IslandActivityState: Equatable {
     var fullExpandedTab: FullExpandedTab
     var isHovering: Bool
     var isAppActive: Bool
+    var hasVisibleIsland = true
     var compactModule: ActiveModule? = nil
     var homeModules: Set<ActiveModule> = []
 
     func isVisible(_ module: ActiveModule) -> Bool {
+        guard hasVisibleIsland else { return false }
         switch islandState {
         case .compact: return compactModule == module
         case .expanded: return activeModule == module
@@ -356,7 +358,7 @@ final class ModuleRefreshScheduler: ObservableObject {
 
     private func jobIsVisible(_ job: Job?, state: IslandActivityState) -> Bool {
         guard let module = job?.module else {
-            return state.isAppActive || state.isHovering
+            return state.hasVisibleIsland && (state.isAppActive || state.isHovering)
         }
         return state.isVisible(module)
     }

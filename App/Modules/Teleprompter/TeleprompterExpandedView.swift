@@ -137,7 +137,10 @@ struct TeleprompterScrollingTextView: View {
         .onChange(of: contentActive) { _, active in
             if active && manager.isPlaying { startScrolling() } else { stopScrolling() }
         }
-        .onAppear { if manager.isPlaying { startScrolling() } }
+        .onAppear {
+            appliedNudge = manager.scrollNudge
+            if manager.isPlaying { startScrolling() }
+        }
         .onDisappear { stopScrolling(); manager.captureClassicViewPosition() }
     }
 
@@ -186,7 +189,7 @@ struct TeleprompterScrollingTextView: View {
         let framesPerSecond: Double = appState.shouldReduceAnimations ? 24 : 30
         scrollTimer = Timer(timeInterval: 1.0 / framesPerSecond, repeats: true) { _ in
             Task { @MainActor in
-                guard manager.isPlaying, contentActive, scrollGeneration == generation else { return }
+                guard manager.isPlaying, contentActive, scrollGeneration == generation, maxOffset > 0 else { return }
                 let delta = CGFloat(manager.scrollSpeed / framesPerSecond)
                 let next = min(offset + delta, maxOffset)
                 offset = next
@@ -209,7 +212,10 @@ struct TeleprompterScrollingTextView: View {
         guard appliedSeekID != request.id, width > 1, maxOffset > 0 else { return }
         let position = TeleprompterLineLayout.position(forCharacterOffset: request.displayOffset, in: manager.wordTrackingDisplayText,
                                                      width: width, fontSize: manager.fontSize, lineSpacing: manager.fontSize * 0.35, alignment: manager.textAlignment)
-        offset = request.progress.map { min(maxOffset, max(0, CGFloat($0) * maxOffset)) }
+        // Another screen may have continued reading since the last seek.
+        let joiningPlayback = appliedSeekID == nil && manager.isPlaying
+        let progress = joiningPlayback ? manager.classicProgress : request.progress
+        offset = progress.map { min(maxOffset, max(0, CGFloat($0) * maxOffset)) }
             ?? min(maxOffset, max(0, position.top))
         appliedSeekID = request.id
         reportScrollPosition()
@@ -227,11 +233,12 @@ struct TeleprompterScrollingTextView: View {
     }
 
     private func reportScrollPosition() {
+        guard maxOffset > 0, appliedSeekID == manager.seekRequest.id else { return }
         let paragraph = manager.paragraphs.last { paragraph in
             guard let top = paragraphTops[paragraph.id] else { return false }
             return top <= offset + 0.5
         }
-        manager.reportProgress(maxOffset > 0 ? Double(offset / maxOffset) : 0, paragraphOffset: paragraph?.id)
+        manager.reportProgress(Double(offset / maxOffset), paragraphOffset: paragraph?.id)
     }
 }
 

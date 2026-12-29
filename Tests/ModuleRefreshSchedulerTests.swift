@@ -3,6 +3,28 @@ import XCTest
 
 @MainActor
 final class ModuleRefreshSchedulerTests: XCTestCase {
+    func testLastIslandHidesPageTimersButKeepsBackgroundRefresh() {
+        let domain = "app.notchx.tests.visibility.\(UUID())"
+        let preferences = UserDefaults(suiteName: domain)!
+        defer { preferences.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: preferences)
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        state.refreshScheduler = scheduler
+        defer { scheduler.shutdown(); state.cancelFullExpandedDismiss() }
+        state.presentNowPlaying()
+        state.endCompactControlInteraction()
+        for (id, policy) in [("progress", ModuleRefreshPolicy.presentationOnly(1, tolerance: 0)),
+                             ("visible", .visibleOnly(30, tolerance: 1)), ("background", .interval(60, tolerance: 1))] {
+            scheduler.register(id: id, name: id, module: .builtIn(.nowPlaying), policy: policy, action: {})
+        }
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 3)
+        state.setIslandVisible(false)
+        XCTAssertEqual(scheduler.diagnostics.filter { $0.nextFireDate != nil }.map(\.id), ["background"])
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+        state.setIslandVisible(true)
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 3)
+    }
+
     func testVisibilityComesOnlyFromTheSuppliedSnapshotAndStaysIsolated() {
         let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
         let other = ModuleRefreshScheduler(isolatedForTesting: true)

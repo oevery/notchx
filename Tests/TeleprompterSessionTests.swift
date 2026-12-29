@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import NotchX
 
@@ -229,6 +230,40 @@ final class TeleprompterSessionTests: XCTestCase {
             XCTAssertEqual(manager.seekRequest.displayOffset, paragraph.id)
             XCTAssertFalse(manager.speechRecognizer.isListening)
         }
+    }
+
+    func testRemountedReaderConsumesOnlyNewScrollDistance() async throws {
+        let domain = "app.notchx.tests.reader.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { preferences.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: preferences)
+        let manager = TeleprompterManager(preferences: preferences, appState: state)
+        manager.setEnabled(true)
+        defer { manager.setEnabled(false) }
+        manager.setScript(String(repeating: "Read this line.\n", count: 30))
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 160)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func mount() -> NSView {
+            let host = NSHostingView(rootView: TeleprompterScrollingTextView(containerHeight: frame.height, manager: manager)
+                .environmentObject(state).frame(width: frame.width, height: frame.height))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            return host
+        }
+        let first = mount()
+        await NativeUI.drainMainQueue()
+        manager.nudgeOffset(by: 100)
+        try await NativeUI.waitFor("initial scroll", in: first) { manager.classicProgress > 0 }
+        let initial = manager.classicProgress
+        window.contentView = nil
+        try await NativeUI.waitFor("capture on exit") { manager.seekRequest.progress == initial }
+        let restored = mount()
+        await NativeUI.drainMainQueue()
+        manager.nudgeOffset(by: 20)
+        try await NativeUI.waitFor("new scroll after remount", in: restored) { manager.classicProgress > initial }
+        XCTAssertEqual(manager.classicProgress, initial * 1.2, accuracy: 0.002)
     }
 
     func testClassicPauseCaptureAndManagerReloadKeepReadingFraction() {

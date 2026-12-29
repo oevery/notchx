@@ -151,6 +151,7 @@ struct TeleprompterWordTrackingTextView: View {
                 .frame(width: geo.size.width, alignment: .top)
                 .animation(.easeOut(duration: 0.22), value: activeLinePosition.index)
                 .onAppear {
+                    appliedNudge = manager.scrollNudge
                     syncLinePosition(width: width, force: true)
                 }
                 .onChange(of: width) { _, width in

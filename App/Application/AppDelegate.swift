@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func initializeManagers() {
         let state = AppState.shared
         state.refreshScheduler = .shared
+        state.setIslandVisible(false)
         modulePresentationBridge = ModulePresentationBridge(state: state)
         state.moduleEnablementDidChange = { [weak self] in self?.activateModules() }
         state.moduleEnablementWillChange = { module, enabled in
@@ -189,7 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         moduleRegistry.activateEnabledModules(in: state, refreshPermissions: refreshPermissions,
                                               demand: state.automation.serviceDemand)
         if refreshPermissions { refreshNetworkPermission() }
-        state.refreshEnergyState()
     }
 
     private func refreshNetworkPermission() {

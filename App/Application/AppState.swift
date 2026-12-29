@@ -210,7 +210,7 @@ final class AppState: ObservableObject {
     // A collapse must not bounce open from a geometry-only resample under the
     // same pointer. Real movement (not necessarily an exit) rearms hovering.
     private var hoverActivationAwaitsMovement = false
-    private var pointerInputAvailable = true
+    private var hasVisibleIsland = true
     var pointerSamplingRequested: (() -> Void)?
     var pointerMovementResetRequested: (() -> Void)?
     /// Set by IslandWindowController during overshoot animations to prevent
@@ -654,6 +654,7 @@ final class AppState: ObservableObject {
             fullExpandedTab: fullExpandedSelectedTab,
             isHovering: isHovering,
             isAppActive: isAppActive,
+            hasVisibleIsland: hasVisibleIsland,
             compactModule: compactPresentationModule,
             homeModules: Set(homePanels.compactMap { $0.module.map(ActiveModule.builtIn) })
         )
@@ -829,19 +830,21 @@ final class AppState: ObservableObject {
         handleHoverChange(hovering)
     }
 
-    func setPointerInputAvailable(_ available: Bool) {
-        pointerInputAvailable = available
-        if !available {
+    func setIslandVisible(_ visible: Bool) {
+        guard hasVisibleIsland != visible else { return }
+        hasVisibleIsland = visible
+        if !visible {
             if isHovering { isHovering = false }
             hoverActivationAwaitsMovement = false
         }
+        refreshVisibility()
         reconcileIslandInteraction()
     }
 
     /// All input and protection-release paths converge here. Repeated samples
     /// preserve pending deadlines instead of continually postponing them.
     func reconcileIslandInteraction() {
-        guard pointerInputAvailable, !isShelfDragActive, !isControlInteractionActive,
+        guard hasVisibleIsland, !isShelfDragActive, !isControlInteractionActive,
               !isKeyboardCleaningActive, !isCompactControlInteractionActive else {
             cancelAutoDismiss()
             cancelFullExpandedDismiss()
@@ -918,7 +921,7 @@ final class AppState: ObservableObject {
 
     func scheduleAutoDismiss(after delayOverride: TimeInterval? = nil) {
         cancelAutoDismiss()
-        guard pointerInputAvailable, !suppressDismissScheduling else { return }
+        guard hasVisibleIsland, !suppressDismissScheduling else { return }
         guard !isControlInteractionActive else { return }
         guard !isHovering else { return }
         guard !isShelfDragActive else { return }
@@ -930,7 +933,7 @@ final class AppState: ObservableObject {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, self.autoDismissGeneration == generation else { return }
             self.autoDismissWorkItem = nil
-            guard self.currentState == .expanded, !self.isHovering, self.pointerInputAvailable,
+            guard self.currentState == .expanded, !self.isHovering, self.hasVisibleIsland,
                   !self.suppressDismissScheduling, !self.isCompactControlInteractionActive,
                   !self.isPresentationHeld(self.activeModule) else { return }
             self.dismiss()
@@ -950,7 +953,7 @@ final class AppState: ObservableObject {
 
     func scheduleFullExpandedDismiss() {
         cancelFullExpandedDismiss()
-        guard pointerInputAvailable, !suppressDismissScheduling, !isHovering else { return }
+        guard hasVisibleIsland, !suppressDismissScheduling, !isHovering else { return }
         guard !isControlInteractionActive else { return }
         guard !isShelfDragActive else { return }
         guard !(currentState == .fullExpanded && lockFullExpandedInPlace) else { return }
@@ -962,7 +965,7 @@ final class AppState: ObservableObject {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, self.fullExpandedDismissGeneration == generation else { return }
             self.fullExpandedDismissWorkItem = nil
-            guard self.currentState == .fullExpanded, !self.isHovering, self.pointerInputAvailable,
+            guard self.currentState == .fullExpanded, !self.isHovering, self.hasVisibleIsland,
                   !self.suppressDismissScheduling, !self.isCompactControlInteractionActive,
                   !self.isPresentationHeld(self.fullExpandedSelectedModule) else { return }
             self.dismiss()
@@ -1044,7 +1047,7 @@ final class AppState: ObservableObject {
     }
 
     private func scheduleHoverActivation() {
-        guard pointerInputAvailable, !hoverActivationAwaitsMovement else { return }
+        guard hasVisibleIsland, !hoverActivationAwaitsMovement else { return }
         guard !isCompactControlInteractionActive else { return }
 
         cancelHoverActivation()
@@ -1054,7 +1057,7 @@ final class AppState: ObservableObject {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, self.hoverActivationGeneration == generation else { return }
             self.hoverActivationWorkItem = nil
-            guard self.pointerInputAvailable, self.isHovering, self.currentState != .fullExpanded,
+            guard self.hasVisibleIsland, self.isHovering, self.currentState != .fullExpanded,
                   !self.hoverActivationAwaitsMovement, !self.isControlInteractionActive,
                   !self.isShelfDragActive, !self.isKeyboardCleaningActive,
                   !self.isCompactControlInteractionActive else { return }

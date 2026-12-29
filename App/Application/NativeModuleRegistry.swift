@@ -67,7 +67,6 @@ final class NativeModuleRegistry {
 
     func activateEnabledModules(in state: AppState, refreshPermissions: Bool = false,
                                 demand: AutomationServiceDemand = .init()) {
-        state.reconcileEnabledModules()
         var requested: [ModuleType: Set<Owner>] = [:]
         for module in state.moduleConfiguration.enabled { requested[module] = [.module] }
         for id in demand.volumeRules { requested[.volumeHUD, default: []].insert(.rule(id)) }

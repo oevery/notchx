@@ -19,7 +19,7 @@ final class IslandPointerInputTests: XCTestCase {
         state.hoverExpandDelay = 0.02
         state.expandedAutoDismissDelay = 0.04
         defer {
-            state.setPointerInputAvailable(false)
+            state.setIslandVisible(false)
             state.endCompactControlInteraction()
             preferences.removePersistentDomain(forName: domain)
         }
