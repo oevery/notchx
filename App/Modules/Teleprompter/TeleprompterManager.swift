@@ -32,6 +32,10 @@ enum TeleprompterListeningMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum TeleprompterPresentation {
+    case recovery, playback, release
+}
+
 @MainActor
 final class TeleprompterManager: ObservableObject {
     static let shared = TeleprompterManager()
@@ -289,10 +293,10 @@ final class TeleprompterManager: ObservableObject {
     func play() {
         guard isEnabled, presentationState.teleprompterEnabled, hasScript, !isPlaying, !isCountingDown else { return }
         if pendingResumePosition != nil {
-            presentationState.presentFullExpandedModule(.teleprompter)
+            presentationState.presentTeleprompter(.recovery)
             return
         }
-        presentTeleprompter()
+        presentationState.presentTeleprompter(.playback)
         if pendingCountdown {
             pendingCountdown = false
             startCountdown()
@@ -308,7 +312,7 @@ final class TeleprompterManager: ObservableObject {
         cancelCountdown()
         isPlaying = false
         speechRecognizer.stop()
-        releaseTeleprompterPresentation()
+        presentationState.presentTeleprompter(.release)
     }
 
     func reset() {
@@ -323,7 +327,7 @@ final class TeleprompterManager: ObservableObject {
         seekRequest = TeleprompterSeekRequest(displayOffset: 0)
         resetToken = UUID()
         speechRecognizer.reset()
-        releaseTeleprompterPresentation()
+        presentationState.presentTeleprompter(.release)
     }
 
     func togglePlayPause() {
@@ -409,7 +413,7 @@ final class TeleprompterManager: ObservableObject {
             if speechRecognizer.error != nil, !speechRecognizer.isListening {
                 isPlaying = false
                 pendingCountdown = true
-                releaseTeleprompterPresentation()
+                presentationState.presentTeleprompter(.release)
                 return
             }
         }
@@ -421,24 +425,6 @@ final class TeleprompterManager: ObservableObject {
         countdownTimer?.invalidate()
         countdownTimer = nil
         countdownValue = nil
-    }
-
-    private func presentTeleprompter() {
-        let appState = presentationState
-        guard appState.teleprompterEnabled else { return }
-        let module = ActiveModule.builtIn(.teleprompter)
-        appState.holdPresentation(for: module)
-        if appState.currentState == .fullExpanded {
-            appState.selectFullExpandedTab(.module(module))
-            appState.cancelFullExpandedDismiss()
-        } else {
-            appState.showHUD(module: module, autoDismiss: false)
-            appState.cancelAutoDismiss()
-        }
-    }
-
-    private func releaseTeleprompterPresentation() {
-        presentationState.releasePresentationHold(for: .builtIn(.teleprompter))
     }
 
     private static func defaultSpeechLocale(stored: String?) -> String {

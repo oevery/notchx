@@ -31,6 +31,36 @@ final class ShelfExportLifecycleTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), Data("original".utf8))
     }
 
+    func testFailedProviderDoesNotDiscardEarlierFileBeforeBatchExport() async throws {
+        try await withFiles { root, source in
+            let domain = "app.notchx.tests.batch.\(UUID().uuidString)"
+            let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+            defer { preferences.removePersistentDomain(forName: domain) }
+            let state = AppState(preferenceStore: preferences)
+            let copied = expectation(description: "first item made it to the export copy")
+            let operations = ShelfFileOperations(copy: { file, target in
+                try FileManager.default.copyItem(at: file, to: target)
+                XCTAssertEqual(try Data(contentsOf: target), Data("original".utf8))
+                copied.fulfill()
+            })
+            let cache = ShelfExportCache(root: root.appendingPathComponent("exports"), operations: operations)
+            let managed = root.appendingPathComponent("managed")
+            let store = ShelfStore(preferences: preferences, managedRoot: managed,
+                                   exports: ShelfExportCoordinator(cache: cache), appState: state)
+            store.setEnabled(true)
+            defer { store.setEnabled(false) }
+            let file = NSItemProvider(object: source as NSURL)
+            XCTAssertTrue(store.handleAirDropDrop(providers: [file, NSItemProvider()]))
+            state.expand() // Supersede the handoff before the export can present a system service.
+            await fulfillment(of: [copied], timeout: 3)
+            try await NativeUI.waitFor("finished batch") { !store.isImporting }
+            XCTAssertEqual(store.importResults.map(\.status), [.ready, .failed])
+            XCTAssertTrue(store.operationMessage.isEmpty)
+            XCTAssertFalse(state.isControlInteractionActive)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: managed.path), [])
+        }
+    }
+
     func testSlowDeletionDoesNotBlockLeaseAcquisitionReleaseOrAnotherCleanup() async throws {
         try await withFiles { root, source in
             let clock = ExportClock()

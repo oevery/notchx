@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Quartz
 import UniformTypeIdentifiers
 
 enum ShelfItemKind: String, Codable, Hashable {
@@ -311,132 +310,6 @@ struct ShelfItem: Identifiable, Codable, Hashable {
     }
 }
 
-/// Provider callbacks can arrive after a drop is cancelled. Keep their progress and
-/// cancellation gate independent of the store's actor so they cannot create files late.
-private final class ShelfDropSession: @unchecked Sendable {
-    private let lock = NSLock()
-    private var active = true
-    private var progresses: [Progress] = []
-    private var cancellations: [() -> Void] = []
-    private var createdFiles: [URL] = []
-
-    var isActive: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return active
-    }
-
-    func track(_ progress: Progress) {
-        lock.lock()
-        if active {
-            progresses.append(progress)
-            lock.unlock()
-        } else {
-            lock.unlock()
-            progress.cancel()
-        }
-    }
-
-    func onCancel(_ action: @escaping () -> Void) {
-        lock.lock()
-        if active {
-            cancellations.append(action)
-            lock.unlock()
-        } else {
-            lock.unlock()
-            action()
-        }
-    }
-
-    func withActive<T>(_ action: () -> T?) -> T? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard active else { return nil }
-        return action()
-    }
-
-    func withCreatedFile(_ action: () -> URL?) -> URL? {
-        lock.lock()
-        guard active else { lock.unlock(); return nil }
-        lock.unlock()
-        let result = action()
-        lock.lock()
-        guard active else {
-            lock.unlock()
-            if let result {
-                try? FileManager.default.removeItem(at: result)
-                try? FileManager.default.removeItem(at: result.deletingLastPathComponent())
-            }
-            return nil
-        }
-        if let result {
-            createdFiles.append(result)
-            // Promised drops own this newly created UUID bucket as well as its file.
-            createdFiles.append(result.deletingLastPathComponent())
-        }
-        lock.unlock()
-        return result
-    }
-
-    func trackCreatedFile(_ url: URL) {
-        lock.lock()
-        if active {
-            createdFiles.append(url)
-            lock.unlock()
-        } else {
-            lock.unlock()
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
-    func commitCreatedFiles() {
-        lock.lock()
-        createdFiles.removeAll()
-        lock.unlock()
-    }
-
-    func discardCreatedFiles() {
-        lock.lock()
-        let discarded = createdFiles
-        createdFiles.removeAll()
-        lock.unlock()
-        discarded.forEach { try? FileManager.default.removeItem(at: $0) }
-    }
-
-    func cancel() {
-        lock.lock()
-        active = false
-        let pending = progresses
-        progresses.removeAll()
-        let actions = cancellations
-        cancellations.removeAll()
-        let abandonedFiles = createdFiles
-        createdFiles.removeAll()
-        lock.unlock()
-        actions.forEach { $0() }
-        pending.forEach { $0.cancel() }
-        abandonedFiles.forEach { try? FileManager.default.removeItem(at: $0) }
-    }
-}
-
-/// Resumes an async provider wait exactly once, even if cancellation wins the race.
-private final class ShelfDropRequest<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Value?, Never>?
-
-    init(_ continuation: CheckedContinuation<Value?, Never>) {
-        self.continuation = continuation
-    }
-
-    func finish(_ value: Value?) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: value)
-    }
-}
-
 @MainActor
 final class ShelfStore: ObservableObject {
     static let shared = ShelfStore()
@@ -479,7 +352,7 @@ final class ShelfStore: ObservableObject {
     private let preferences: UserDefaults
     private let fileStorage: ShelfFileStorage
     private let appState: AppState
-    private let quickLookController: ShelfQuickLookController
+    private let presentation: ShelfPresentation
     private var retryProviders: [UUID: NSItemProvider] = [:]
     private var transferTasks: [UUID: Task<Void, Never>] = [:]
     private let storageKey = "module.shelf.items"
@@ -488,10 +361,8 @@ final class ShelfStore: ObservableObject {
     private var lifecycleGeneration = UUID()
     private var dropTasks: [UUID: Task<Void, Never>] = [:]
     private var dropSessions: [UUID: ShelfDropSession] = [:]
-    private(set) var activeOpenPanel: NSOpenPanel?
-    private var panelHandoff: IslandPresentationHandoff?
-    private var sharingSessions: [UUID: ShelfSharingSession] = [:]
-    var activeSharingPicker: NSSharingServicePicker? { sharingSessions.values.compactMap(\.picker).first }
+    var activeOpenPanel: NSOpenPanel? { presentation.activeOpenPanel }
+    var activeSharingPicker: NSSharingServicePicker? { presentation.activeSharingPicker }
     private let exports: ShelfExportCoordinator
 
     init(preferences: UserDefaults = .standard, managedRoot: URL = ShelfFileStorage.defaultRoot,
@@ -499,7 +370,7 @@ final class ShelfStore: ObservableObject {
         self.preferences = preferences
         self.fileStorage = ShelfFileStorage(root: managedRoot, operations: fileOperations)
         self.appState = appState ?? .shared
-        self.quickLookController = ShelfQuickLookController(appState: appState ?? .shared)
+        self.presentation = ShelfPresentation(appState: appState ?? .shared)
         self.exports = exports ?? ShelfExportCoordinator()
         self.retentionDays = preferences.object(forKey: retentionKey) as? Int ?? ShelfRetentionOption.never.rawValue
         if let data = preferences.data(forKey: storageKey),
@@ -531,9 +402,7 @@ final class ShelfStore: ObservableObject {
             retryProviders.removeAll()
             transferTasks.values.forEach { $0.cancel() }
             transferTasks.removeAll()
-            cancelFileSelection()
-            Array(sharingSessions.values).forEach { $0.cancel() }
-            quickLookController.close()
+            presentation.close()
         }
     }
 
@@ -713,9 +582,10 @@ final class ShelfStore: ObservableObject {
     func reveal(_ item: ShelfItem) {
         guard item.isFileBacked else { return }
         withResolvedFileURL(for: item) { url in
-            guard let session = self.appState.beginPresentationHandoff(.external, for: .shelf) else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-            self.appState.finishPresentationHandoff(session, outcome: .completed)
+            self.appState.performExternalAction(for: .shelf) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return true
+            }
         }
     }
 
@@ -725,7 +595,7 @@ final class ShelfStore: ObservableObject {
             return
         }
         withResolvedFileURL(for: item) { url in
-            self.quickLookController.preview(url)
+            self.presentation.quickLook.preview(url)
         }
     }
 
@@ -864,14 +734,10 @@ final class ShelfStore: ObservableObject {
 
     func locateFile(_ item: ShelfItem) {
         guard isEnabled, item.ownership == .reference else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = item.kind == .folder
-        panel.canChooseFiles = item.kind != .folder
-        presentFileSelection(panel) { [weak self] response in
-            guard let self else { return }
-            guard response == .OK, let url = panel.url,
-                  let index = self.items.firstIndex(where: { $0.id == item.id }) else { return }
-            self.items[index] = item.replacingFile(with: url, ownership: .reference)
+        presentation.locate(item) { [weak self] url in
+            guard let self, self.isEnabled,
+                  let index = self.items.firstIndex(where: { $0.id == item.id && $0.path == item.path && $0.ownership == .reference }) else { return }
+            self.items[index] = self.items[index].replacingFile(with: url, ownership: .reference)
             self.persist()
         }
     }
@@ -889,7 +755,7 @@ final class ShelfStore: ObservableObject {
         let state = appState
         let revision = state.presentationRevision
         let interaction = forSharing ? state.beginControlInteraction(for: .shelf) : nil
-        let session = ShelfDropSession()
+        let session = ShelfDropSession(storage: fileStorage)
         let entries = providers.enumerated().map { index, provider in
             ShelfImportResult(id: UUID(), batchID: id,
                               name: provider.suggestedName ?? L10n.format("Item %d", index + 1), status: .waiting)
@@ -898,7 +764,6 @@ final class ShelfStore: ObservableObject {
         importResults.append(contentsOf: entries)
         for (entry, provider) in zip(entries, providers) { retryProviders[entry.id] = provider }
         dropSessions[id] = session
-        let storage = fileStorage
         dropTasks[id] = Task { [weak self] in
             defer { if let interaction { state.endControlInteraction(interaction) } }
             guard let self else { return }
@@ -913,10 +778,11 @@ final class ShelfStore: ObservableObject {
             for (entry, provider) in zip(entries, providers) {
                 guard self.isEnabled, self.lifecycleGeneration == generation, session.isActive, !Task.isCancelled else { return }
                 self.setImportStatus(entry.id, .importing)
-                let item = await Self.extractItem(from: provider, session: session, storage: storage)
+                let item = await session.extractItem(from: provider)
                 guard self.isEnabled, self.lifecycleGeneration == generation, session.isActive, !Task.isCancelled else { return }
                 guard let item else {
-                    session.discardCreatedFiles()
+                    // Sharing keeps earlier items alive until the batch export has copied them.
+                    if !forSharing { session.discardCreatedFiles() }
                     self.setImportStatus(entry.id, .failed)
                     continue
                 }
@@ -935,7 +801,7 @@ final class ShelfStore: ObservableObject {
             if forSharing, let payload = await self.prepareSharingPayload(sharingItems),
                self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled {
                 if state.presentationRevision == revision {
-                    self.shareViaAirDrop(rawItems: payload.items, export: payload.export)
+                    self.presentation.shareViaAirDrop(rawItems: payload.items, export: payload.export)
                 } else { payload.export.finish() }
             }
             completion?(added)
@@ -950,71 +816,24 @@ final class ShelfStore: ObservableObject {
 
     func openAirDropPicker() {
         guard isEnabled else { return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        presentFileSelection(panel) { [weak self] response in
-            guard let self else { return }
-            guard response == .OK else { return }
-            self.shareViaAirDrop(items: panel.urls.map { ShelfItem.file(from: $0) })
+        presentation.chooseAirDropItems { [weak self] items in
+            self?.shareViaAirDrop(items: items)
         }
-    }
-
-    private func presentFileSelection(_ panel: NSOpenPanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        let context = IslandWindowContext(sourceWindow: NSApp.currentEvent?.window, appState: appState)
-        guard activeOpenPanel == nil,
-              let session = appState.beginPresentationHandoff(.fileSelection, for: .shelf, returnsToSource: true) else { return }
-        let generation = lifecycleGeneration
-        activeOpenPanel = panel
-        panelHandoff = session
-        panel.begin { [weak self] response in
-            guard let self, self.activeOpenPanel === panel else { return }
-            self.activeOpenPanel = nil
-            self.panelHandoff = nil
-            let valid = self.isEnabled && self.lifecycleGeneration == generation && self.appState.isPresentationHandoffActive(session)
-            self.appState.finishPresentationHandoff(session, outcome: valid ? (response == .OK ? .completed : .cancelled) : .failed)
-            if valid { completion(response) }
-        }
-        if let context {
-            let minimum = IslandWindowPlacement.minimumFrameSize(for: panel)
-            let frame = IslandWindowPlacement.frame(size: panel.frame.size, savedFrame: panel.frame,
-                visibleFrame: context.screen.visibleFrame, islandFrame: context.islandFrame, minimumSize: minimum)
-            panel.setFrame(frame, display: false)
-        }
-    }
-
-    private func cancelFileSelection() {
-        let panel = activeOpenPanel
-        activeOpenPanel = nil
-        if let panelHandoff { appState.finishPresentationHandoff(panelHandoff, outcome: .failed) }
-        panelHandoff = nil
-        panel?.cancel(nil)
     }
 
     func shareViaAirDrop(items: [ShelfItem]) {
         let state = appState
         performPresentationExport(items) { [weak self] payload, export, interaction in
             defer { state.endControlInteraction(interaction) }
-            self?.shareViaAirDrop(rawItems: payload, export: export)
+            self?.presentation.shareViaAirDrop(rawItems: payload, export: export)
         }
     }
 
     func share(items: [ShelfItem], from sourceView: NSView? = nil) {
         guard isEnabled, let view = sourceView ?? (NSApp.currentEvent?.window as? IslandPanel)?.contentView
             ?? NSApp.windows.first(where: { $0 is IslandPanel && $0.isVisible })?.contentView else { return }
-        let state = appState
-        performPresentationExport(items) { [weak self, weak view] payload, export, interaction in
-            guard let self, let view, view.window?.isVisible == true else {
-                state.endControlInteraction(interaction)
-                export.finish()
-                return
-            }
-            let picker = NSSharingServicePicker(items: payload)
-            let session = self.sharingSession(export: export, interaction: interaction)
-            session.picker = picker
-            picker.delegate = session
-            picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        performPresentationExport(items) { [presentation, weak view] payload, export, interaction in
+            presentation.showPicker(payload, export: export, from: view, interaction: interaction)
         }
     }
 
@@ -1049,23 +868,10 @@ final class ShelfStore: ObservableObject {
     }
 
     private func prepareSharingPayload(_ items: [ShelfItem]) async -> (items: [Any], export: ShelfExportSession)? {
-        var payload: [Any] = []
         let export = exports.makeSession()
         operationMessage = L10n.text("Preparing export…")
         do {
-            for item in items {
-                try Task.checkCancellation()
-                if item.isFileBacked {
-                    guard let source = item.resolvedFileURL else { throw ShelfFileError.missingSource }
-                    refreshReferenceBookmark(item, url: source)
-                    let exported = try await withTaskCancellationHandler {
-                        try await Task.detached { try export.copy(source) }.value
-                    } onCancel: { export.finish() }
-                    try Task.checkCancellation()
-                    payload.append(exported)
-                } else if let url = item.resolvedURL { payload.append(url) }
-                else if let text = item.textValue { payload.append(text) }
-            }
+            let payload = try await export.prepare(items, refreshBookmark: refreshReferenceBookmark)
             operationMessage = ""
             return payload.isEmpty ? nil : (payload, export)
         } catch {
@@ -1197,294 +1003,5 @@ final class ShelfStore: ObservableObject {
             activeRemovalID = nil
             removingItemIDs.remove(id)
         }
-    }
-
-    private func sharingSession(export: ShelfExportSession, interaction: IslandInteractionToken? = nil, opensWindow: Bool = false) -> ShelfSharingSession {
-        let id = UUID()
-        let state = appState
-        var handoff = opensWindow ? state.beginPresentationHandoff(.window, for: .shelf) : nil
-        let session = ShelfSharingSession(export: export, onServiceChosen: {
-            if let interaction { state.endControlInteraction(interaction) }
-            if handoff == nil { handoff = state.beginPresentationHandoff(.window, for: .shelf) }
-        }) { [weak self] in
-            if let interaction { state.endControlInteraction(interaction) }
-            if let handoff { state.finishPresentationHandoff(handoff, outcome: .cancelled) }
-            self?.sharingSessions.removeValue(forKey: id)
-        }
-        sharingSessions[id] = session
-        return session
-    }
-
-    private func shareViaAirDrop(rawItems: [Any], export: ShelfExportSession) {
-        guard !rawItems.isEmpty,
-              let service = NSSharingService(named: .sendViaAirDrop),
-              service.canPerform(withItems: rawItems) else {
-            NSSound.beep()
-            return
-        }
-
-        let session = sharingSession(export: export, opensWindow: true)
-        session.service = service
-        service.delegate = session
-        service.perform(withItems: rawItems)
-    }
-
-    private static func extractItem(from provider: NSItemProvider, session: ShelfDropSession, storage: ShelfFileStorage) async -> ShelfItem? {
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-           let url = await loadURL(from: provider, type: .fileURL, session: session),
-           url.isFileURL {
-            return await importFileURL(url, session: session, storage: storage)
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-           let url = await loadURL(from: provider, type: .url, session: session) {
-            return url.isFileURL ? await importFileURL(url, session: session, storage: storage) : .link(url)
-        }
-
-        // Promised-file drag (Finder advertises only the content type, not
-        // public.file-url). loadFileRepresentation resolves it to a temp URL
-        // with the original filename, which we copy into shelf storage.
-        if let imageTypeIdentifier = provider.registeredTypeIdentifiers.first(where: { identifier in
-            guard let type = UTType(identifier) else { return false }
-            return type.conforms(to: .image)
-        }) {
-            if let url = await loadPromisedFile(from: provider, typeIdentifier: imageTypeIdentifier, session: session, storage: storage) {
-                return .file(from: url, ownership: .managedCopy)
-            }
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-           let data = await loadData(from: provider, type: .image, session: session),
-           session.isActive,
-           let item = imageItem(from: data, type: .image, suggestedName: provider.suggestedName, storage: storage) {
-            if let url = item.resolvedFileURL { session.trackCreatedFile(url) }
-            return item
-        }
-
-        for type in [UTType.utf8PlainText, .plainText, .text] {
-            guard provider.hasItemConformingToTypeIdentifier(type.identifier),
-                  let string = await loadString(from: provider, type: type, session: session) else {
-                continue
-            }
-
-            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-
-            if let url = recognizedURL(from: trimmed) {
-                return url.isFileURL ? await importFileURL(url, session: session, storage: storage) : .link(url)
-            }
-
-            return .text(trimmed)
-        }
-
-        if let identifier = provider.registeredTypeIdentifiers.first(where: {
-            guard let type = UTType($0) else { return false }
-            return type.conforms(to: .data) && !type.conforms(to: .text) && !type.conforms(to: .url)
-        }), let url = await loadPromisedFile(from: provider, typeIdentifier: identifier, session: session, storage: storage) {
-            return .file(from: url, ownership: .managedCopy)
-        }
-
-        return nil
-    }
-
-    private static func imageItem(from data: Data, type: UTType, suggestedName: String? = nil, storage: ShelfFileStorage) -> ShelfItem? {
-        let storageURL = storage.root
-        guard data.count <= 20 * 1024 * 1024 else {
-            return nil
-        }
-
-        let fileManager = FileManager.default
-        do {
-            try fileManager.createDirectory(at: storageURL, withIntermediateDirectories: true)
-            let fileExtension = type.preferredFilenameExtension ?? "png"
-            let fileURL = storageURL.appendingPathComponent("\(UUID().uuidString).\(fileExtension)")
-            try data.write(to: fileURL, options: [.atomic])
-            let trimmedName = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let display: String
-            if trimmedName.isEmpty {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-                display = "Image \(formatter.string(from: Date())).\(fileExtension)"
-            } else if (trimmedName as NSString).pathExtension.isEmpty {
-                display = "\(trimmedName).\(fileExtension)"
-            } else {
-                display = trimmedName
-            }
-            return ShelfItem(
-                kind: .image,
-                displayName: display,
-                path: fileURL.path,
-                ownership: .managedCopy
-            )
-        } catch {
-            return nil
-        }
-    }
-
-    private static func importFileURL(_ url: URL, session: ShelfDropSession, storage: ShelfFileStorage) async -> ShelfItem? {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let source = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let temporary = [FileManager.default.temporaryDirectory, URL(fileURLWithPath: "/tmp")]
-            .contains { source.hasPrefix($0.standardizedFileURL.resolvingSymlinksInPath().path + "/") }
-        guard temporary else { return .file(from: url) }
-        return await Task.detached {
-            session.withCreatedFile { try? storage.copyIn(url) }
-                .map { ShelfItem.file(from: $0, ownership: .managedCopy) }
-        }.value
-    }
-
-    private static func recognizedURL(from string: String) -> URL? {
-        guard let url = URL(string: string),
-              let scheme = url.scheme?.lowercased() else {
-            return nil
-        }
-
-        switch scheme {
-        case "http", "https", "mailto", "file":
-            return url
-        default:
-            return nil
-        }
-    }
-
-    private static func loadURL(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> URL? {
-        if let url = await loadObject(from: provider, as: NSURL.self, session: session) as URL?,
-           type != .fileURL || url.isFileURL {
-            return url
-        }
-        guard let data = await loadData(from: provider, type: type, session: session) else { return nil }
-        return URL(dataRepresentation: data, relativeTo: nil)
-    }
-
-    private static func loadString(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> String? {
-        if let text = await loadObject(from: provider, as: NSString.self, session: session) {
-            return text as String
-        }
-        guard let data = await loadData(from: provider, type: type, session: session) else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private static func loadObject<Value: NSItemProviderReading>(
-        from provider: NSItemProvider, as type: Value.Type, session: ShelfDropSession
-    ) async -> Value? {
-        guard provider.canLoadObject(ofClass: type) else { return nil }
-        return await withCheckedContinuation { continuation in
-            let request = ShelfDropRequest(continuation)
-            session.onCancel { request.finish(nil) }
-            guard session.isActive else { return }
-            let progress = provider.loadObject(ofClass: type) { item, error in
-                request.finish(session.isActive && error == nil ? item as? Value : nil)
-            }
-            session.track(progress)
-        }
-    }
-
-    private static func loadData(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> Data? {
-        await withCheckedContinuation { continuation in
-            let request = ShelfDropRequest(continuation)
-            session.onCancel { request.finish(nil) }
-            guard session.isActive else { return }
-            let progress = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
-                request.finish(session.isActive && error == nil ? data : nil)
-            }
-            session.track(progress)
-        }
-    }
-
-    /// Copy before the provider's URL expires; cancelled in-flight copies are discarded.
-    private static func loadPromisedFile(from provider: NSItemProvider, typeIdentifier: String, session: ShelfDropSession, storage: ShelfFileStorage) async -> URL? {
-        // Resolve actor-isolated storage state before entering the provider's callback.
-        return await withCheckedContinuation { continuation in
-            let request = ShelfDropRequest(continuation)
-            session.onCancel { request.finish(nil) }
-            guard session.isActive else { return }
-            let progress = provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { tempURL, error in
-                let result: URL? = session.withCreatedFile {
-                    guard let tempURL, error == nil else { return nil }
-                    return try? storage.copyIn(tempURL)
-                }
-                request.finish(result)
-            }
-            session.track(progress)
-        }
-    }
-}
-
-@MainActor
-final class ShelfQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    private let appState: AppState
-    private var handoff: IslandPresentationHandoff?
-
-    init(appState: AppState) { self.appState = appState }
-
-    private var previewURLs: [URL] = []
-    private var scopedURLs: [URL] = []
-
-    func close() {
-        if QLPreviewPanel.sharedPreviewPanelExists() {
-            if let panel = QLPreviewPanel.shared(), panel.delegate === self {
-                panel.orderOut(nil)
-                panel.dataSource = nil
-                panel.delegate = nil
-            }
-        }
-        if let handoff { appState.finishPresentationHandoff(handoff, outcome: .cancelled) }
-        handoff = nil
-        previewURLs.removeAll()
-        closeScopedURLs()
-    }
-
-    func preview(_ url: URL) {
-        let context = IslandWindowContext(sourceWindow: NSApp.currentEvent?.window, appState: appState)
-        closeScopedURLs()
-
-        let didAccess = url.startAccessingSecurityScopedResource()
-        if didAccess {
-            scopedURLs = [url]
-        }
-
-        previewURLs = [url]
-        guard let panel = QLPreviewPanel.shared() else {
-            closeScopedURLs()
-            NSSound.beep()
-            return
-        }
-        guard let session = appState.beginPresentationHandoff(.window, for: .shelf, replacing: handoff) else { closeScopedURLs(); return }
-        handoff = session
-        if let context {
-            let frame = IslandWindowPlacement.frame(size: panel.frame.size, savedFrame: panel.frame,
-                visibleFrame: context.screen.visibleFrame, islandFrame: context.islandFrame,
-                minimumSize: IslandWindowPlacement.minimumFrameSize(for: panel, contentMinimum: NSSize(width: 200, height: 200)))
-            panel.setFrame(frame, display: false)
-        }
-
-        panel.dataSource = self
-        panel.delegate = self
-        panel.reloadData()
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated {
-            previewURLs.count
-        }
-    }
-
-    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        MainActor.assumeIsolated {
-            previewURLs.indices.contains(index) ? previewURLs[index] as NSURL : nil
-        }
-    }
-
-    nonisolated func windowWillClose(_ notification: Notification) {
-        MainActor.assumeIsolated { close() }
-    }
-
-    private func closeScopedURLs() {
-        scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
-        scopedURLs.removeAll()
     }
 }

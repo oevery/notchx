@@ -1,8 +1,53 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import NotchX
 
 final class NowPlayingLifecycleTests: XCTestCase {
+    @MainActor
+    func testOwnedStreamReconnectsOnceAfterEOFAndStopsWithItsOwner() async throws {
+        let stream = MediaRemoteStream()
+        let script = #"print qq({"type":"data","payload":{"title":"Track"}}\n);"#
+        let source = MediaRemoteAdapter(executable: URL(fileURLWithPath: "/usr/bin/perl"), arguments: ["-e", script])
+        var titles: [String] = []
+        var disconnects = 0
+        defer { stream.stop() }
+        stream.start(source) { update in
+            if let title = update.payload.title { titles.append(title) }
+            if titles.count == 2 { stream.stop() }
+        } disconnected: {
+            disconnects += 1
+        }
+        try await NativeUI.waitFor("next stream after termination", timeout: .seconds(5)) { titles.count == 2 }
+        XCTAssertEqual(titles, ["Track", "Track"])
+        XCTAssertEqual(disconnects, 1)
+        await NativeUI.drainMainQueue()
+        XCTAssertEqual(disconnects, 1)
+        XCTAssertFalse(stream.isRunning)
+    }
+
+    @MainActor
+    func testNewStreamArtworkSupersedesBothOldDownloadAndDelayedClear() async throws {
+        let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in
+            NSColor.red.setFill()
+            rect.fill()
+            return true
+        }
+        let bytes = try XCTUnwrap(image.tiffRepresentation)
+        var pending: CheckedContinuation<Data, Never>?
+        let artwork = PlaybackArtworkLoader { _ in await withCheckedContinuation { pending = $0 } }
+        var results: [NSImage?] = []
+        artwork.load(resolve: { "https://example.invalid/old" }, resolved: { _ in }) { results.append($0) }
+        try await NativeUI.waitFor("artwork request started") { pending != nil }
+        artwork.receive(bytes.base64EncodedString(), clearMissing: true) { results.append($0) }
+        pending?.resume(returning: bytes)
+        artwork.receive(nil, clearMissing: true) { results.append($0) }
+        artwork.receive(bytes.base64EncodedString(), clearMissing: true) { results.append($0) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(results.count, 2)
+        XCTAssertTrue(results.allSatisfy { $0 != nil })
+    }
+
     func testCancellationBeforeAndAfterEnqueueFinishesWithoutExecutingQueuedWork() async {
         let queue = DispatchQueue(label: "notchx.tests.script-queue")
         let blocked = DispatchSemaphore(value: 0)

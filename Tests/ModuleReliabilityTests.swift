@@ -153,7 +153,7 @@ final class ModuleReliabilityTests: XCTestCase {
     }
 
     @MainActor
-    func testNotificationClearIsOrderedAndDismissedItemsDoNotReappear() {
+    func testNotificationClearIsOrderedAndDismissedItemsDoNotReappear() async {
         let domain = "app.notchx.tests.notifications.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -170,10 +170,18 @@ final class ModuleReliabilityTests: XCTestCase {
         XCTAssertEqual(presentations, 1)
         manager.addNotification(notification("second"))
         XCTAssertEqual(manager.latestNotification?.id, "second")
+        manager.updateNotificationAvatar(sourceID: "second", avatarURL: "file:///fixture.png")
+        manager.clearNotification("second")
+        manager.addNotification(notification("second", body: "Late preview"))
+        await NativeUI.drainMainQueue()
+        XCTAssertNil(manager.latestNotification)
+        XCTAssertTrue(manager.recentNotifications.isEmpty)
+        XCTAssertEqual(presentations, 2)
+        manager.addNotification(notification("third"))
         manager.setEnabled(false)
         manager.addNotification(notification("disabled"))
-        XCTAssertEqual(manager.latestNotification?.id, "second")
-        XCTAssertEqual(presentations, 2)
+        XCTAssertEqual(manager.latestNotification?.id, "third")
+        XCTAssertEqual(presentations, 3)
     }
 
     @MainActor

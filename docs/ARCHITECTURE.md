@@ -37,11 +37,12 @@
 - [IslandWindowController](../App/Window/IslandWindowController.swift) 负责面板、显示器、空间、全屏隐藏和共享指针采样。[IslandContainerView](../App/Views/IslandContainerView.swift) 上报交互与动画完成。查切页后弹回旧状态时，核对 [IslandInteraction](../App/Application/IslandInteraction.swift) 的所有者、交接类型和返回标签。
 - [ModuleManagementList](../App/Settings/ModuleManagementList.swift) 经拖动容器调用 `AppState.moveModules`。偏好持久化与拖动状态分别定位。[排序组件](REORDERING.md)
 
-## 媒体与文件生命周期
+## 模块会话与取消
 
-- 播放器来源和命令从 [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 查起。按字节分帧、快照合并和位置投影分别在 `MediaRemoteStream.swift`、`MediaRemoteProtocol.swift` 和 `PlaybackPosition.swift`。
-- [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 负责条目、导入和删除事务。`ShelfFileStorage.swift` 包含路径所有权和导出缓存，`ShelfExportSession` 持有复制与共享租约。历史目录回退见 [NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift)。
-- 提词器文稿与阅读恢复由 [TeleprompterSessionStore](../App/Modules/Teleprompter/TeleprompterSessionStore.swift) 和 `TeleprompterManager` 配合。设备、识别和快捷键的生命周期分别在模块内部处理。[原生模块契约](../.rsp/specs/modules.md)
+- [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 选择来源，按播放器确认命令、播放模式和进度。[MediaRemoteAdapter](../App/Modules/NowPlaying/MediaRemoteAdapter.swift) 定位适配器，同文件的 `MediaRemoteStream` 管子进程、管道和重连。字节分帧在 `MediaRemoteStream.swift`，快照合并在 `MediaRemoteProtocol.swift`。脚本补查与封面替换分别看 [NowPlayingScriptSource](../App/Modules/NowPlaying/NowPlayingScriptSource.swift) 和 [PlaybackArtworkLoader](../App/Modules/NowPlaying/PlaybackArtworkLoader.swift)。
+- [NotificationSources](../App/Modules/Notifications/NotificationSources.swift) 采集系统广播与 WhatsApp 事件，使用 `WhatsAppBannerReader` 读取横幅。[NotificationManager](../App/Modules/Notifications/NotificationManager.swift) 过滤、合并和清除列表，按来源 ID 取消补全并向宿主请求提示或交接。
+- [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 处理条目、撤销与串行删除。[ShelfDropSession](../App/Modules/Shelf/ShelfDropSession.swift) 持有导入进度和待提交文件，[ShelfExportSession](../App/Modules/Shelf/ShelfExportSession.swift) 准备导出副本并持有租约。[ShelfPresentation](../App/Modules/Shelf/ShelfPresentation.swift) 协调文件面板、共享与 Quick Look。路径所有权与历史回退见 [ShelfFileStorage](../App/Modules/Shelf/ShelfFileStorage.swift) 和 [NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift)。
+- 提词器文稿与阅读恢复由 [TeleprompterSessionStore](../App/Modules/Teleprompter/TeleprompterSessionStore.swift) 和 `TeleprompterManager` 配合。模块管理设备、识别和快捷键，`AppState.presentTeleprompter` 接收恢复、播放与释放请求。[原生模块契约](../.rsp/specs/modules.md)
 - 智能体的状态来源从 [AgentManager](../App/Modules/Agent/AgentManager.swift) 进入 [CodexLiveStatusSource](../App/Modules/Agent/CodexLiveStatusSource.swift)。[Agent 桥接程序](../Helpers/NotchXAgentBridge/main.swift)只服务于备用 Hooks。[原会话协议与确认](../.rsp/specs/agent.md)
 
 ## 验证边界

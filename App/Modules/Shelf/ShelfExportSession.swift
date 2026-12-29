@@ -16,6 +16,25 @@ final class ShelfExportSession: @unchecked Sendable {
 
     init(cache: ShelfExportCache) { self.cache = cache }
 
+    @MainActor
+    func prepare(_ items: [ShelfItem], refreshBookmark: (ShelfItem, URL) -> Void) async throws -> [Any] {
+        var payload: [Any] = []
+        for item in items {
+            try Task.checkCancellation()
+            if item.isFileBacked {
+                guard let source = item.resolvedFileURL else { throw ShelfFileError.missingSource }
+                refreshBookmark(item, source)
+                let exported = try await withTaskCancellationHandler {
+                    try await Task.detached { try self.copy(source) }.value
+                } onCancel: { self.finish() }
+                try Task.checkCancellation()
+                payload.append(exported)
+            } else if let url = item.resolvedURL { payload.append(url) }
+            else if let text = item.textValue { payload.append(text) }
+        }
+        return payload
+    }
+
     func copy(_ source: URL) throws -> URL {
         lock.lock()
         let canStart = !finished

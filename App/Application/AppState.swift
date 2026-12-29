@@ -735,6 +735,20 @@ final class AppState: ObservableObject {
         presentFullExpandedModule(.nowPlaying)
     }
 
+    func presentTeleprompter(_ request: TeleprompterPresentation) {
+        let module = ActiveModule.builtIn(.teleprompter)
+        switch request {
+        case .recovery:
+            presentFullExpandedModule(.teleprompter)
+        case .playback:
+            guard teleprompterEnabled else { return }
+            holdPresentation(for: module)
+            showHUD(module: module, autoDismiss: false)
+        case .release:
+            releasePresentationHold(for: module)
+        }
+    }
+
     func presentAgentAttentionIfAvailable() {
         guard agentEnabled, !isControlInteractionActive, !isHovering,
               presentationHoldModule == nil, presentationHandoffs.isEmpty, !isShelfDragActive,

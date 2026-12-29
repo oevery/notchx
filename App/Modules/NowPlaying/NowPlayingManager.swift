@@ -9,28 +9,8 @@ private typealias MRMediaRemoteSetElapsedTimeFunction = @convention(c) (Double) 
 // MediaRemote command constants
 private let kMRPlay: UInt32 = 0
 private let kMRPause: UInt32 = 1
-private let kMRTogglePlayPause: UInt32 = 2
-private let kMRStop: UInt32 = 3
 private let kMRNextTrack: UInt32 = 4
 private let kMRPreviousTrack: UInt32 = 5
-
-private let nowPlayingBrowserDetectionEnabledKey = SettingsDefaults.NowPlaying.browserDetection.key
-private let nowPlayingAllowedBrowserBundleIDsKey = SettingsDefaults.NowPlaying.allowedBrowsers.key
-private let nowPlayingDefaultAllowedBrowserBundleIDs = SettingsDefaults.NowPlaying.allowedBrowsers.value
-private let nowPlayingSupportedBrowserTargets = [
-    NowPlayingBrowserTarget(
-        id: "com.google.Chrome",
-        displayName: "Google Chrome",
-        applicationName: "Google Chrome",
-        processName: "Google Chrome"
-    ),
-    NowPlayingBrowserTarget(
-        id: "com.google.Chrome.canary",
-        displayName: "Google Chrome Canary",
-        applicationName: "Google Chrome Canary",
-        processName: "Google Chrome Canary"
-    )
-]
 
 @MainActor
 final class NowPlayingManager: ObservableObject {
@@ -113,7 +93,9 @@ final class NowPlayingManager: ObservableObject {
     @Published var browserDetectionTestMessage: String = ""
     @Published var browserDetectionEnabled: Bool = SettingsDefaults.NowPlaying.browserDetection.read() {
         didSet {
-            UserDefaults.standard.set(browserDetectionEnabled, forKey: nowPlayingBrowserDetectionEnabledKey)
+            UserDefaults.standard.set(browserDetectionEnabled, forKey: SettingsDefaults.NowPlaying.browserDetection.key)
+            browserDetectionTask?.cancel()
+            providerRefreshTask?.cancel()
             browserDetectionTestMessage = ""
             if browserDetectionEnabled {
                 refreshPreferredSource()
@@ -123,12 +105,13 @@ final class NowPlayingManager: ObservableObject {
             }
         }
     }
-    @Published var allowedBrowserBundleIDs: Set<String> = Set(
-        UserDefaults.standard.stringArray(forKey: nowPlayingAllowedBrowserBundleIDsKey) ?? nowPlayingDefaultAllowedBrowserBundleIDs
-    ) {
+    @Published var allowedBrowserBundleIDs = Set(SettingsDefaults.NowPlaying.allowedBrowsers.read()) {
         didSet {
-            let ordered = nowPlayingSupportedBrowserTargets.map(\.id).filter { allowedBrowserBundleIDs.contains($0) }
-            UserDefaults.standard.set(ordered, forKey: nowPlayingAllowedBrowserBundleIDsKey)
+            browserDetectionTask?.cancel()
+            browserDetectionTestMessage = ""
+            if isBrowserPlaybackSource { controlRefreshTask?.cancel() }
+            let ordered = browserTargets.map(\.id).filter { allowedBrowserBundleIDs.contains($0) }
+            UserDefaults.standard.set(ordered, forKey: SettingsDefaults.NowPlaying.allowedBrowsers.key)
             if browserDetectionEnabled {
                 refreshPreferredSource()
             }
@@ -163,31 +146,20 @@ final class NowPlayingManager: ObservableObject {
     private var providerRefreshTask: Task<Void, Never>?
     private var browserDetectionTask: Task<Void, Never>?
     private var controlRefreshTask: Task<Void, Never>?
-    private var artworkClearTask: Task<Void, Never>?
-    private var artworkLookupTask: Task<Void, Never>?
-    private var artworkDownloadTask: URLSessionDataTask?
-    private var artworkRequestID = UUID()
+    private let artwork = PlaybackArtworkLoader()
     private var albumArtColorRequestID = UUID()
     private var pendingAppleScriptJobs: [UUID: () -> Void] = [:]
-    private var adapterStartupTask: Task<Void, Never>?
-    private var adapterAttemptID = UUID()
-    private var adapterEventRevision = 0
-    private var adapterRetryCount = 0
-    private var adapterRestartTask: Task<Void, Never>?
+    private let stream = MediaRemoteStream()
     private var adapterReadTask: Task<Void, Never>?
     private var adapterControlTask: Task<Void, Never>?
     private var modeConfirmationTask: Task<Void, Never>?
     private var pendingModeCommand: PlaybackModeCommand?
     private var seekTask: Task<Void, Never>?
     private var endpointCalibrationKey: String?
-    private var adapterProcess: Process?
-    private var adapterPipeHandler: JSONLinesPipeHandler?
-    private var adapterStreamTask: Task<Void, Never>?
     private var adapterDidDeliverUpdate = false
     private var publication = NetEasePlaybackPublication()
     private var publicationTask: Task<Void, Never>?
     private var publicationRevision = UUID()
-    private var artworkDecoder = PlaybackArtworkDecoder()
     private var adapterSnapshot: NowPlayingPayload?
     private var adapterPositionAnchor: NowPlayingPayload?
     private let appleScriptQueue = DispatchQueue(label: "app.notchx.applescript", qos: .userInitiated)
@@ -240,57 +212,25 @@ final class NowPlayingManager: ObservableObject {
             observeSourceTermination()
             startPolling()
             refreshPreferredSource()
-            let generation = lifecycleGeneration
-            adapterStartupTask = Task { [weak self] in
-                await self?.startMediaRemoteAdapterObserver(generation: generation)
-            }
+            startMediaRemoteStream()
         } else {
             onPlaybackAvailable = nil
-            cancelSeek()
             NotificationCenter.default.removeObserver(self)
             DistributedNotificationCenter.default().removeObserver(self)
             ModuleRefreshScheduler.shared.unregister(sourceRefreshToken)
-            ModuleRefreshScheduler.shared.unregister(playbackRefreshToken)
             sourceRefreshToken = nil
-            playbackRefreshToken = nil
-            lastPlaybackTickDate = nil
             providerRefreshTask?.cancel()
             providerRefreshTask = nil
             browserDetectionTask?.cancel()
             browserDetectionTask = nil
-            controlRefreshTask?.cancel()
-            controlRefreshTask = nil
-            cancelArtworkRequests()
             cancellables.removeAll()
             albumArtColorRequestID = UUID()
             for cancel in pendingAppleScriptJobs.values { cancel() }
             pendingAppleScriptJobs.removeAll()
-            adapterStartupTask?.cancel()
-            adapterStartupTask = nil
-            adapterRestartTask?.cancel()
-            adapterRestartTask = nil
-            adapterReadTask?.cancel()
-            adapterReadTask = nil
-            adapterControlTask?.cancel()
-            adapterControlTask = nil
-            cancelModeConfirmation()
-            adapterAttemptID = UUID()
-            adapterRetryCount = 0
-            isControlPending = false
-            controlError = ""
-            adapterStreamTask?.cancel()
-            adapterStreamTask = nil
-            let pipe = adapterPipeHandler
-            adapterPipeHandler = nil
-            if let process = adapterProcess {
-                AdapterProcessRunner.stopOwnedProcess(process)
-            }
-            adapterProcess = nil
+            stream.stop()
             adapterDidDeliverUpdate = false
             adapterSnapshot = nil
-            adapterPositionAnchor = nil
             clearCurrentTrack()
-            Task { await pipe?.close() }
         }
     }
 
@@ -317,6 +257,9 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func invalidateCurrentSource() {
+        cancelPendingPublication()
+        cancelControls()
+        artwork.cancel()
         adapterDidDeliverUpdate = false
         mediaRemoteActive = false
         if !showLastKnownSnapshotIfUseful() { clearCurrentTrack() }
@@ -446,101 +389,30 @@ final class NowPlayingManager: ObservableObject {
 
     // MARK: - MediaRemote Adapter
 
-    private func startMediaRemoteAdapterObserver(generation: UUID) async {
-        guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled, adapterProcess == nil else { return }
-        guard let resources = mediaRemoteAdapterResources() else {
+    private func startMediaRemoteStream() {
+        guard let adapter = MediaRemoteAdapter.bundled() else {
             print("[NowPlaying] MediaRemote adapter resources not found")
             return
         }
-
-        let attemptID = UUID()
-        adapterAttemptID = attemptID
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        // Keep position and timestamp together. Diff streams can omit an
-        // unchanged position when a new timestamp arrives (including real seeks).
-        process.arguments = [resources.scriptURL.path, resources.frameworkURL.path, "stream", "--no-diff"]
-
-        let pipeHandler = JSONLinesPipeHandler()
-        process.standardOutput = await pipeHandler.getPipe()
-        guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else {
-            await pipeHandler.close()
-            return
-        }
-
-        process.terminationHandler = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.adapterDisconnected(generation: generation, attemptID: attemptID)
-            }
-        }
-
-        adapterProcess = process
-        adapterPipeHandler = pipeHandler
-
-        do {
-            try process.run()
-            adapterStreamTask = Task { [weak self] in
-                await self?.processAdapterJSONStream(pipeHandler: pipeHandler, generation: generation, attemptID: attemptID)
-            }
-        } catch {
-            print("[NowPlaying] Failed to launch MediaRemote adapter: \(error)")
-            adapterDisconnected(generation: generation, attemptID: attemptID)
+        stream.start(adapter) { [weak self] update in
+            self?.handleAdapterUpdate(update)
+        } disconnected: { [weak self] in
+            guard let self else { return }
+            self.adapterSnapshot = nil
+            self.adapterPositionAnchor = nil
+            self.invalidateCurrentSource()
+            self.refreshPreferredSource()
         }
     }
 
-    private func processAdapterJSONStream(pipeHandler: JSONLinesPipeHandler, generation: UUID, attemptID: UUID) async {
-        guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else { return }
-        await pipeHandler.readJSONLines(as: NowPlayingUpdate.self) { [weak self] update in
-            guard let self, self.adapterAttemptID == attemptID else { return }
-            await self.handleAdapterUpdate(update, generation: generation)
-        }
-        adapterDisconnected(generation: generation, attemptID: attemptID)
-    }
-
-    private func adapterDisconnected(generation: UUID, attemptID: UUID) {
-        guard isEnabled, lifecycleGeneration == generation, adapterAttemptID == attemptID else { return }
-        cancelPendingPublication()
-        cancelSeek()
-        adapterAttemptID = UUID()
-        if let adapterProcess { AdapterProcessRunner.stopOwnedProcess(adapterProcess) }
-        adapterProcess = nil
-        let pipe = adapterPipeHandler
-        adapterPipeHandler = nil
-        adapterStreamTask?.cancel()
-        adapterStreamTask = nil
+    private func handleAdapterUpdate(_ update: NowPlayingUpdate, settled: Bool = false) {
+        guard isEnabled else { return }
         adapterReadTask?.cancel()
         adapterReadTask = nil
-        adapterControlTask?.cancel()
-        adapterControlTask = nil
-        cancelModeConfirmation()
-        isControlPending = false
-        adapterDidDeliverUpdate = false
-        adapterSnapshot = nil
-        adapterPositionAnchor = nil
-        invalidateCurrentSource()
-        refreshPreferredSource()
-        Task { await pipe?.close() }
-        adapterRetryCount = min(adapterRetryCount + 1, 6)
-        let delay = min(pow(2, Double(adapterRetryCount - 1)), 30)
-        adapterRestartTask?.cancel()
-        adapterRestartTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            guard let self, self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
-            await self.startMediaRemoteAdapterObserver(generation: generation)
-        }
-    }
-
-    private func handleAdapterUpdate(_ update: NowPlayingUpdate, generation: UUID, fromStream: Bool = true, settled: Bool = false) async {
-        guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else { return }
-        guard update.type == nil || update.type == "data" else { return }
-        if fromStream {
-            adapterReadTask?.cancel()
-            adapterReadTask = nil
-        }
-        adapterEventRevision += 1
-        adapterRetryCount = 0
         providerRefreshTask?.cancel()
         providerRefreshTask = nil
+        controlRefreshTask?.cancel()
+        controlRefreshTask = nil
         adapterDidDeliverUpdate = true
 
         if !settled {
@@ -553,7 +425,7 @@ final class NowPlayingManager: ObservableObject {
                 isPresentationPending = publication.pending != nil
                 if isPresentationPending { cancelSeek() }
                 if ready == nil {
-                    schedulePublication(generation: generation)
+                    schedulePublication(generation: lifecycleGeneration)
                     return
                 }
             }
@@ -594,16 +466,11 @@ final class NowPlayingManager: ObservableObject {
         }
 
         if trackChanged || resolvedTrackIdentifier != currentTrackIdentifier {
-            cancelArtworkRequests()
+            artwork.cancel()
             cancelSeek()
             controlError = ""
         }
-        if currentBundleIdentifier != bundleIdentifier {
-            adapterControlTask?.cancel()
-            adapterControlTask = nil
-            cancelModeConfirmation()
-            isControlPending = false
-        }
+        if currentBundleIdentifier != bundleIdentifier { cancelControls() }
         mediaRemoteActive = !resolvedTitle.isEmpty || !bundleIdentifier.isEmpty
         currentBundleIdentifier = bundleIdentifier
         currentAlbumArtist = resolvedAlbumArtist
@@ -637,28 +504,13 @@ final class NowPlayingManager: ObservableObject {
         }
 
         if trackChanged || update.payload.contains(.artworkData) || !diff {
-            let decoded = artworkDecoder.decode(payload.artworkData)
-            if let decoded {
-                artworkClearTask?.cancel()
-                artworkClearTask = nil
-                if albumArt !== decoded { albumArt = decoded }
-            } else if trackChanged || payload.artworkData != previousPayload?.artworkData {
-                artworkClearTask?.cancel()
-                artworkClearTask = nil
-                if albumArt != nil {
-                    // Retain the outgoing image briefly for a separate artwork event.
-                    let signature = currentTrackSignature
-                    artworkClearTask = Task { [weak self] in
-                        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                        guard let self, self.isEnabled, self.lifecycleGeneration == generation,
-                              self.currentTrackSignature == signature else { return }
-                        self.albumArt = nil
-                        self.artworkClearTask = nil
-                    }
-                }
+            let clearMissing = albumArt != nil && (trackChanged || payload.artworkData != previousPayload?.artworkData)
+            artwork.receive(payload.artworkData, clearMissing: clearMissing) { [weak self] image in
+                if self?.albumArt !== image { self?.albumArt = image }
             }
             currentArtworkURL = nil
         } else if resolvedTitle.isEmpty {
+            artwork.cancel()
             albumArt = nil
             currentArtworkURL = nil
         }
@@ -701,8 +553,7 @@ final class NowPlayingManager: ObservableObject {
                   let payload = self.publication.flush(at: Date()) else { return }
             self.publicationTask = nil
             self.isPresentationPending = false
-            await self.handleAdapterUpdate(NowPlayingUpdate(payload: payload, diff: false),
-                                           generation: generation, fromStream: false, settled: true)
+            self.handleAdapterUpdate(NowPlayingUpdate(payload: payload, diff: false), settled: true)
         }
     }
 
@@ -715,66 +566,68 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func requestAdapterCalibration() {
-        guard isEnabled, adapterReadTask == nil, let resources = mediaRemoteAdapterResources() else { return }
-        let generation = lifecycleGeneration
-        let attemptID = adapterAttemptID
-        let revision = adapterEventRevision
+        guard isEnabled, adapterReadTask == nil, let adapter = MediaRemoteAdapter.bundled() else { return }
         adapterReadTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.adapterAttemptID == attemptID, self.adapterEventRevision == revision { self.adapterReadTask = nil } }
             do {
-                let data = try await AdapterProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/perl"),
-                    arguments: [resources.scriptURL.path, resources.frameworkURL.path, "get"])
-                guard self.isEnabled, self.lifecycleGeneration == generation, self.adapterAttemptID == attemptID,
-                      self.adapterEventRevision == revision, !Task.isCancelled else { return }
+                let data = try await adapter.run(["get"])
+                guard let self, !Task.isCancelled else { return }
                 let payload = try JSONDecoder().decode(NowPlayingPayload?.self, from: data)
                 self.adapterReadTask = nil
                 if let payload {
-                    await self.handleAdapterUpdate(NowPlayingUpdate(payload: payload, diff: false), generation: generation, fromStream: false)
+                    self.handleAdapterUpdate(NowPlayingUpdate(payload: payload, diff: false))
                 } else {
                     self.adapterSnapshot = nil
                     self.clearCurrentTrack()
                 }
             } catch {
-                guard self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
+                self.adapterReadTask = nil
                 self.controlError = L10n.text("Unable to refresh playback. Waiting for the player.")
             }
         }
     }
 
+    /// Both the command and its readbacks belong to the outgoing player.
+    private func cancelControls() {
+        controlRefreshTask?.cancel()
+        controlRefreshTask = nil
+        adapterReadTask?.cancel()
+        adapterReadTask = nil
+        adapterControlTask?.cancel()
+        adapterControlTask = nil
+        cancelModeConfirmation()
+        cancelSeek()
+        isControlPending = false
+        controlError = ""
+        endpointCalibrationKey = nil
+    }
+
     private func sendAdapterControl(_ arguments: [String], confirming mode: PlaybackModeCommand? = nil) {
-        guard let resources = mediaRemoteAdapterResources() else {
+        guard let adapter = MediaRemoteAdapter.bundled() else {
             publication.cancelPlaybackIntent()
             controlError = L10n.text("Playback command failed. Please try again.")
             return
         }
         adapterControlTask?.cancel()
         cancelModeConfirmation()
-        let generation = lifecycleGeneration
         let source = currentBundleIdentifier
         isControlPending = true
         controlError = ""
         adapterControlTask = Task { [weak self] in
-            guard let self else { return }
-            guard self.currentBundleIdentifier == source, !Task.isCancelled else {
-                self.isControlPending = false
-                return
-            }
+            guard !Task.isCancelled else { return }
             do {
-                _ = try await AdapterProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/perl"),
-                    arguments: [resources.scriptURL.path, resources.frameworkURL.path] + arguments)
-                guard self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
+                _ = try await adapter.run(arguments)
+                guard let self, !Task.isCancelled, self.currentBundleIdentifier == source else { return }
+                self.adapterControlTask = nil
                 self.isControlPending = false
                 self.endpointCalibrationKey = nil
-                if self.currentBundleIdentifier == source {
-                    if let mode { self.waitForPlaybackMode(mode, source: source, generation: generation) }
-                    self.requestAdapterCalibration()
-                }
+                if let mode { self.waitForPlaybackMode(mode, source: source, generation: self.lifecycleGeneration) }
+                self.requestAdapterCalibration()
             } catch {
-                guard self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.currentBundleIdentifier == source else { return }
+                self.adapterControlTask = nil
                 self.publication.cancelPlaybackIntent()
                 self.isControlPending = false
-                guard self.currentBundleIdentifier == source else { return }
                 self.controlError = L10n.text("Playback command failed. Please try again.")
                 self.requestAdapterCalibration()
             }
@@ -808,55 +661,12 @@ final class NowPlayingManager: ObservableObject {
         pendingModeCommand = nil
     }
 
-    private func mediaRemoteAdapterResources() -> (scriptURL: URL, frameworkURL: URL)? {
-        let fm = FileManager.default
-
-        // Xcode copies the .pl script to Contents/Resources and the .framework to
-        // Contents/Frameworks — check those canonical bundle locations first.
-        if let resourceURL = Bundle.main.resourceURL,
-           let frameworksURL = Bundle.main.privateFrameworksURL {
-            let scriptURL = resourceURL.appendingPathComponent("mediaremote-adapter.pl")
-            let frameworkURL = frameworksURL.appendingPathComponent("MediaRemoteAdapter.framework")
-            if fm.fileExists(atPath: scriptURL.path),
-               fm.fileExists(atPath: frameworkURL.path) {
-                return (scriptURL, frameworkURL)
-            }
-        }
-
-        // Legacy layout: both files inside a MediaRemoteAdapter/ subfolder in Resources.
-        if let resourceURL = Bundle.main.resourceURL {
-            let dir = resourceURL.appendingPathComponent("MediaRemoteAdapter", isDirectory: true)
-            let scriptURL = dir.appendingPathComponent("mediaremote-adapter.pl")
-            let frameworkURL = dir.appendingPathComponent("MediaRemoteAdapter.framework")
-            if fm.fileExists(atPath: scriptURL.path),
-               fm.fileExists(atPath: frameworkURL.path) {
-                return (scriptURL, frameworkURL)
-            }
-        }
-
-        // Dev fallback: resolve relative to source file (only works on the build machine).
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let adapterDirectory = sourceRoot.appendingPathComponent("Resources/MediaRemoteAdapter", isDirectory: true)
-        let scriptURL = adapterDirectory.appendingPathComponent("mediaremote-adapter.pl")
-        let frameworkURL = adapterDirectory.appendingPathComponent("MediaRemoteAdapter.framework")
-
-        guard fm.fileExists(atPath: scriptURL.path),
-              fm.fileExists(atPath: frameworkURL.path) else {
-            return nil
-        }
-
-        return (scriptURL, frameworkURL)
-    }
-
     // MARK: - AppleScript Fallback
 
     private func refreshPreferredSource() {
         guard isEnabled else { return }
         if adapterDidDeliverUpdate, !title.isEmpty {
-            if adapterProcess?.isRunning == true, currentSourceIsRunning {
+            if stream.isRunning, currentSourceIsRunning {
                 if providerStatus.isHistory, !showLastKnownSnapshotIfUseful() { clearCurrentTrack() }
                 return
             }
@@ -875,10 +685,11 @@ final class NowPlayingManager: ObservableObject {
         guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else { return }
         var fallbackSnapshot: NowPlayingSnapshot?
 
-        for provider in scriptProviders(preferredSourceName: preferredSourceName) {
+        let providers = NowPlayingScriptSource.ordered(preferred: preferredSourceName, includeBrowser: browserDetectionEnabled)
+        for provider in providers {
             guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else { return }
             if title.isEmpty { providerStatus = .checking(provider.displayName) }
-            guard let snapshot = await provider.currentSnapshot() else { continue }
+            guard let snapshot = await runOnAppleScriptQueue(provider.snapshot) else { continue }
             guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled else { return }
 
             if snapshot.isPlaying {
@@ -908,75 +719,6 @@ final class NowPlayingManager: ObservableObject {
         clearCurrentTrack()
     }
 
-    private func scriptProviders(preferredSourceName: String) -> [any NowPlayingProvider] {
-        var providers: [any NowPlayingProvider] = []
-
-        switch preferredSourceName {
-        case "Spotify":
-            providers.append(spotifyProvider)
-        case "Apple Music":
-            providers.append(musicProvider)
-        case "YouTube", "YouTube Music", "SoundCloud", "Spotify Web", "Google Chrome", "Google Chrome Canary":
-            if browserDetectionEnabled {
-                providers.append(browserProvider)
-            }
-        default:
-            break
-        }
-
-        providers.append(spotifyProvider)
-        providers.append(musicProvider)
-
-        if browserDetectionEnabled {
-            providers.append(browserProvider)
-        }
-
-        var seen = Set<String>()
-        return providers.filter { seen.insert($0.id).inserted }
-    }
-
-    private var spotifyProvider: any NowPlayingProvider {
-        NowPlayingScriptProvider(
-            id: "spotify",
-            displayName: "Spotify",
-            requiresPermission: true,
-            currentSnapshot: { [weak self] in
-                guard let self else { return nil }
-                return await self.runOnAppleScriptQueue {
-                    self.spotifySnapshotViaAppleScript(allowPausedFallback: true)
-                }
-            }
-        )
-    }
-
-    private var musicProvider: any NowPlayingProvider {
-        NowPlayingScriptProvider(
-            id: "appleMusic",
-            displayName: "Apple Music",
-            requiresPermission: true,
-            currentSnapshot: { [weak self] in
-                guard let self else { return nil }
-                return await self.runOnAppleScriptQueue {
-                    self.musicSnapshotViaAppleScript(allowPausedFallback: true)
-                }
-            }
-        )
-    }
-
-    private var browserProvider: any NowPlayingProvider {
-        NowPlayingScriptProvider(
-            id: "browser",
-            displayName: "Browser",
-            requiresPermission: true,
-            currentSnapshot: { [weak self] in
-                guard let self else { return nil }
-                return await self.runOnAppleScriptQueue {
-                    self.browserSnapshotViaAppleScript(allowPausedFallback: true)
-                }
-            }
-        )
-    }
-
     private func runOnAppleScriptQueue<T>(_ work: @escaping () -> T?) async -> T? {
         guard isEnabled, !Task.isCancelled else { return nil }
         let generation = lifecycleGeneration
@@ -1000,285 +742,20 @@ final class NowPlayingManager: ObservableObject {
         mediaRemoteActive || (adapterDidDeliverUpdate && !currentBundleIdentifier.isEmpty)
     }
 
-    nonisolated private func spotifySnapshotViaAppleScript(allowPausedFallback: Bool) -> NowPlayingSnapshot? {
-        guard PermissionsManager.hasAutomationAccess(to: "com.spotify.client"),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
-              isApplicationInstalled(bundleIdentifier: "com.spotify.client") else { return nil }
-        let pausedReturn = allowPausedFallback ? "or player state is paused" : ""
-        let script = """
-        tell application "System Events"
-            if not (exists process "Spotify") then return "NOT_RUNNING"
-        end tell
-        tell application "Spotify"
-            if player state is playing \(pausedReturn) then
-                set playbackState to player state as string
-                set trackName to name of current track
-                set trackArtist to artist of current track
-                set trackAlbum to album of current track
-                set trackDuration to duration of current track
-                set trackPosition to player position
-                set trackURL to ""
-                try
-                    set trackURL to spotify url of current track
-                end try
-                return playbackState & "||" & trackName & "||" & trackArtist & "||" & trackAlbum & "||" & (trackDuration / 1000) & "||" & trackPosition & "||" & trackURL
-            else
-                return "NOT_PLAYING"
-            end if
-        end tell
-        """
-
-        guard let result = runAppleScript(script), result != "NOT_RUNNING", result != "NOT_PLAYING" else {
-            return nil
-        }
-
-        let parts = result.components(separatedBy: "||")
-        guard parts.count >= 7 else { return nil }
-
-        let trackURL = parts[6]
-        return NowPlayingSnapshot(
-            providerID: "spotify",
-            title: parts[1],
-            artist: parts[2],
-            album: parts[3],
-            duration: TimeInterval(parts[4]) ?? 0,
-            elapsedTime: TimeInterval(parts[5]) ?? 0,
-            playbackRate: parts[0] == "playing" ? 1 : 0,
-            isPlaying: parts[0] == "playing",
-            sourceName: "Spotify",
-            bundleIdentifier: "com.spotify.client",
-            albumArtist: parts[2],
-            artworkURL: nil,
-            trackIdentifier: trackURL,
-            isLocalFile: trackURL.isEmpty,
-            browserTabURL: "",
-            capturedAt: Date()
-        )
-    }
-
-    private func fetchSpotifyArtwork() {
-        guard isEnabled else { return }
-        artworkLookupTask?.cancel()
-        let generation = lifecycleGeneration
+    private func refreshBrowserAfterControl() async {
         let signature = currentTrackSignature
-        artworkLookupTask = Task { [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            let urlString = await self.runOnAppleScriptQueue {
-                guard PermissionsManager.hasAutomationAccess(to: "com.spotify.client"),
-                      self.isApplicationInstalled(bundleIdentifier: "com.spotify.client") else { return nil as String? }
-                return self.runAppleScript("tell application \"Spotify\" to return artwork url of current track")
-            }
-            guard self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled,
-                  self.currentTrackSignature == signature, let urlString else { return }
-            self.fetchRemoteArtwork(from: urlString)
-        }
-    }
-
-    nonisolated private func musicSnapshotViaAppleScript(allowPausedFallback: Bool) -> NowPlayingSnapshot? {
-        guard PermissionsManager.hasAutomationAccess(to: "com.apple.Music"),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
-              isApplicationInstalled(bundleIdentifier: "com.apple.Music") else { return nil }
-        let pausedReturn = allowPausedFallback ? "or player state is paused" : ""
-        let script = """
-        tell application "System Events"
-            if not (exists process "Music") then return "NOT_RUNNING"
-        end tell
-        tell application "Music"
-            if player state is playing \(pausedReturn) then
-                set playbackState to player state as string
-                set trackName to name of current track
-                set trackArtist to artist of current track
-                set trackAlbum to album of current track
-                set trackDuration to duration of current track
-                set trackPosition to player position
-                set trackAlbumArtist to ""
-                try
-                    set trackAlbumArtist to album artist of current track
-                end try
-                set trackPersistentID to ""
-                try
-                    set trackPersistentID to persistent ID of current track
-                end try
-                set trackLocation to ""
-                try
-                    set trackLocation to POSIX path of (location of current track)
-                end try
-                return playbackState & "||" & trackName & "||" & trackArtist & "||" & trackAlbum & "||" & trackDuration & "||" & trackPosition & "||" & trackAlbumArtist & "||" & trackPersistentID & "||" & trackLocation
-            else
-                return "NOT_PLAYING"
-            end if
-        end tell
-        """
-
-        guard let result = runAppleScript(script), result != "NOT_RUNNING", result != "NOT_PLAYING" else {
-            return nil
-        }
-
-        let parts = result.components(separatedBy: "||")
-        guard parts.count >= 9 else { return nil }
-
-        return NowPlayingSnapshot(
-            providerID: "appleMusic",
-            title: parts[1],
-            artist: parts[2],
-            album: parts[3],
-            duration: TimeInterval(parts[4]) ?? 0,
-            elapsedTime: TimeInterval(parts[5]) ?? 0,
-            playbackRate: parts[0] == "playing" ? 1 : 0,
-            isPlaying: parts[0] == "playing",
-            sourceName: "Apple Music",
-            bundleIdentifier: "com.apple.Music",
-            albumArtist: parts[6],
-            artworkURL: nil,
-            trackIdentifier: parts[7],
-            isLocalFile: !parts[8].isEmpty,
-            browserTabURL: "",
-            capturedAt: Date()
-        )
-    }
-
-    private func fetchChromeViaAppleScript(allowPausedFallback: Bool = true) async {
-        let generation = lifecycleGeneration
-        let snapshot = await runOnAppleScriptQueue {
-            self.browserSnapshotViaAppleScript(allowPausedFallback: allowPausedFallback)
-        }
-        guard isEnabled, lifecycleGeneration == generation, !Task.isCancelled, let snapshot else { return }
+        guard let snapshot = await runOnAppleScriptQueue(NowPlayingScriptSource.browser.snapshot),
+              !Task.isCancelled, currentTrackSignature == signature, browserDetectionEnabled,
+              isBrowserAllowed(snapshot.bundleIdentifier) else { return }
         applySnapshot(snapshot)
         fetchArtworkIfNeeded(for: snapshot)
-    }
-
-    nonisolated private func browserSnapshotViaAppleScript(allowPausedFallback: Bool) -> NowPlayingSnapshot? {
-        guard UserDefaults.standard.bool(forKey: nowPlayingBrowserDetectionEnabledKey) else { return nil }
-
-        var pausedSnapshot: NowPlayingSnapshot?
-        let allowedBundleIDs = Set(
-            UserDefaults.standard.stringArray(forKey: nowPlayingAllowedBrowserBundleIDsKey) ?? nowPlayingDefaultAllowedBrowserBundleIDs
-        )
-        let targets = nowPlayingSupportedBrowserTargets.filter { allowedBundleIDs.contains($0.id) }
-
-        for target in targets {
-            guard let snapshot = browserSnapshotViaAppleScript(for: target, allowPausedFallback: allowPausedFallback) else {
-                continue
-            }
-            if snapshot.isPlaying {
-                return snapshot
-            }
-            if pausedSnapshot == nil {
-                pausedSnapshot = snapshot
-            }
-        }
-        return pausedSnapshot
-    }
-
-    nonisolated private func browserSnapshotViaAppleScript(
-        for target: NowPlayingBrowserTarget,
-        allowPausedFallback: Bool
-    ) -> NowPlayingSnapshot? {
-        guard PermissionsManager.hasAutomationAccess(to: target.id),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
-              isApplicationInstalled(bundleIdentifier: target.id) else { return nil }
-        let pausedReturn = allowPausedFallback
-            ? "if pausedURL is not \"\" then return \"PAUSED_TAB||\" & pausedTitle & \"||\" & pausedURL & \"||\" & pausedInfo"
-            : ""
-        let processName = escapeAppleScriptString(target.processName)
-        let applicationName = escapeAppleScriptString(target.applicationName)
-        let script = """
-        tell application "System Events"
-            if not (exists process "\(processName)") then return "NOT_RUNNING"
-        end tell
-        tell application "\(applicationName)"
-            set playingTitle to ""
-            set playingURL to ""
-            set playingInfo to ""
-            set pausedTitle to ""
-            set pausedURL to ""
-            set pausedInfo to ""
-            repeat with w in windows
-                repeat with t in tabs of w
-                    try
-                        set mediaInfo to execute t javascript "
-                            (function() {
-                                var media = Array.from(document.querySelectorAll('video,audio'));
-                                if (!media.length) return 'NO_MEDIA';
-                                var active = media.find(function(item) { return !item.paused && !item.ended; });
-                                var candidate = active || media.find(function(item) { return !item.ended; }) || media[0];
-                                if (!candidate) return 'NO_MEDIA';
-                                var metaImage = document.querySelector('meta[property=\"og:image\"], meta[name=\"twitter:image\"], link[rel=\"image_src\"]');
-                                var thumbnail = candidate.poster || (metaImage ? (metaImage.content || metaImage.href || '') : '');
-                                return (active ? 'PLAYING' : 'PAUSED') + '||' + candidate.currentTime + '||' + candidate.duration + '||' + thumbnail;
-                            })();
-                        "
-                        if mediaInfo starts with "PLAYING||" then
-                            set playingTitle to title of t
-                            set playingURL to URL of t
-                            set playingInfo to mediaInfo
-                            exit repeat
-                        else if mediaInfo starts with "PAUSED||" then
-                            if pausedURL is "" then
-                                set pausedTitle to title of t
-                                set pausedURL to URL of t
-                                set pausedInfo to mediaInfo
-                            end if
-                        end if
-                    end try
-                end repeat
-                if playingURL is not "" then exit repeat
-            end repeat
-            if playingURL is not "" then return "PLAYING_TAB||" & playingTitle & "||" & playingURL & "||" & playingInfo
-            \(pausedReturn)
-            return "NOT_FOUND"
-        end tell
-        """
-
-        guard let result = runAppleScript(script), result != "NOT_RUNNING", result != "NOT_FOUND" else {
-            return nil
-        }
-
-        let parts = result.components(separatedBy: "||")
-        guard parts.count >= 5 else { return nil }
-
-        let rawTitle = parts[1]
-        let url = parts[2]
-        let playbackState = parts[3]
-        let artworkURL = parts.count >= 7 ? parts[6] : ""
-
-        var mediaCurrentTime: TimeInterval = 0
-        var mediaDuration: TimeInterval = 0
-        let mediaIsPlaying = playbackState == "PLAYING"
-
-        mediaCurrentTime = TimeInterval(parts[4]) ?? 0
-        if parts.count >= 6 {
-            mediaDuration = TimeInterval(parts[5]) ?? 0
-        }
-
-        // Parse YouTube title format: "Song Name - Artist - YouTube"
-        let parsed = parseYouTubeTitle(rawTitle)
-        let chromeSourceName = chromeSourceName(for: url, fallback: target.displayName)
-
-        return NowPlayingSnapshot(
-            providerID: "browser",
-            title: parsed.title,
-            artist: parsed.artist,
-            album: "",
-            duration: mediaDuration,
-            elapsedTime: mediaCurrentTime,
-            playbackRate: mediaIsPlaying ? 1 : 0,
-            isPlaying: mediaIsPlaying,
-            sourceName: chromeSourceName,
-            bundleIdentifier: target.id,
-            albumArtist: "",
-            artworkURL: artworkURL.isEmpty ? nil : artworkURL,
-            trackIdentifier: url,
-            isLocalFile: url.hasPrefix("file://"),
-            browserTabURL: url,
-            capturedAt: Date()
-        )
     }
 
     private func applySnapshot(_ snapshot: NowPlayingSnapshot, stale: Bool = false) {
         guard isEnabled else { return }
         cancelPendingPublication()
-        cancelModeConfirmation()
+        if stale || currentBundleIdentifier != snapshot.bundleIdentifier { cancelControls() }
+        else { cancelModeConfirmation() }
         shuffleMode = nil
         repeatMode = nil
         let incomingSignature = trackSignature(
@@ -1287,11 +764,10 @@ final class NowPlayingManager: ObservableObject {
         let retainedElapsed = stale && currentTrackSignature == incomingSignature
             ? projectedElapsedTime(at: Date()) : nil
         if currentTrackSignature != incomingSignature {
-            cancelArtworkRequests()
+            artwork.cancel()
             cancelSeek()
             albumArt = nil
         }
-        if stale { cancelSeek() }
         currentChromeTabURL = snapshot.browserTabURL
         currentBundleIdentifier = snapshot.bundleIdentifier
         currentAlbumArtist = snapshot.albumArtist
@@ -1338,18 +814,19 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func fetchArtworkIfNeeded(for snapshot: NowPlayingSnapshot) {
-        guard isEnabled else { return }
-        switch snapshot.providerID {
-        case "spotify":
-            fetchSpotifyArtwork()
-        case "browser":
-            if let artworkURL = snapshot.artworkURL, !artworkURL.isEmpty {
-                fetchRemoteArtwork(from: artworkURL)
-            } else if snapshot.browserTabURL.contains("youtube.com") {
-                fetchYouTubeThumbnail(from: snapshot.browserTabURL)
+        guard isEnabled, snapshot.providerID == "spotify" || snapshot.providerID == "browser" else { return }
+        let signature = currentTrackSignature
+        artwork.load { [weak self] in
+            if snapshot.providerID == "spotify" {
+                return await self?.runOnAppleScriptQueue(NowPlayingScriptSource.spotifyArtworkURL)
             }
-        default:
-            break
+            return PlaybackArtworkLoader.browserArtworkURL(for: snapshot)
+        } resolved: { [weak self] address in
+            guard self?.currentTrackSignature == signature else { return }
+            self?.currentArtworkURL = address
+        } display: { [weak self] image in
+            guard self?.currentTrackSignature == signature else { return }
+            self?.albumArt = image
         }
     }
 
@@ -1380,7 +857,7 @@ final class NowPlayingManager: ObservableObject {
     private func showLastKnownSnapshotIfUseful() -> Bool {
         guard let snapshot = lastKnownSnapshot else { return false }
         guard snapshot.canRetainAsHistory(at: Date()) else { return false }
-        if snapshot.providerID == "browser", !browserDetectionEnabled {
+        if snapshot.providerID == "browser", !browserDetectionEnabled || !isBrowserAllowed(snapshot.bundleIdentifier) {
             return false
         }
 
@@ -1388,94 +865,9 @@ final class NowPlayingManager: ObservableObject {
         return true
     }
 
-    // MARK: - YouTube Helpers
-
-    nonisolated private func parseYouTubeTitle(_ rawTitle: String) -> (title: String, artist: String) {
-        // YouTube titles are typically: "Song Name - Artist - YouTube"
-        // or "Song Name - YouTube"
-        let cleaned = rawTitle
-            .replacingOccurrences(of: " - YouTube Music", with: "")
-            .replacingOccurrences(of: " - YouTube", with: "")
-            .trimmingCharacters(in: .whitespaces)
-
-        // Try to split on " - " to get artist and title
-        let dashParts = cleaned.components(separatedBy: " - ")
-        if dashParts.count >= 2 {
-            // Could be "Artist - Song" or "Song - Artist"
-            // YouTube Music usually does "Song - Artist"
-            return (title: dashParts[0].trimmingCharacters(in: .whitespaces),
-                    artist: dashParts[1...].joined(separator: " - ").trimmingCharacters(in: .whitespaces))
-        }
-
-        return (title: cleaned, artist: "")
-    }
-
-    private func fetchYouTubeThumbnail(from urlString: String) {
-        // Extract video ID and fetch thumbnail
-        guard let videoID = extractYouTubeVideoID(from: urlString) else { return }
-
-        let thumbnailURL = "https://img.youtube.com/vi/\(videoID)/mqdefault.jpg"
-        fetchRemoteArtwork(from: thumbnailURL)
-    }
-
-    private func cancelArtworkRequests() {
-        artworkClearTask?.cancel()
-        artworkClearTask = nil
-        artworkLookupTask?.cancel()
-        artworkLookupTask = nil
-        artworkDownloadTask?.cancel()
-        artworkDownloadTask = nil
-        artworkRequestID = UUID()
-    }
-
     private var currentTrackSignature: String {
         trackSignature(title: title, artist: artist, album: album, bundleIdentifier: currentBundleIdentifier)
             + "||" + currentTrackIdentifier
-    }
-
-    private func fetchRemoteArtwork(from urlString: String) {
-        guard isEnabled, let url = URL(string: urlString) else { return }
-        artworkDownloadTask?.cancel()
-        let generation = lifecycleGeneration
-        let requestID = UUID()
-        artworkRequestID = requestID
-        let signature = currentTrackSignature
-        currentArtworkURL = urlString
-        artworkDownloadTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = NSImage(data: data) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.isEnabled, self.lifecycleGeneration == generation,
-                      self.artworkRequestID == requestID, self.currentTrackSignature == signature else { return }
-                self.artworkDownloadTask = nil
-                self.albumArt = image
-            }
-        }
-        artworkDownloadTask?.resume()
-    }
-
-    nonisolated private func extractYouTubeVideoID(from urlString: String) -> String? {
-        guard let url = URL(string: urlString),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
-        return components.queryItems?.first(where: { $0.name == "v" })?.value
-    }
-
-    // MARK: - AppleScript Runner
-
-    nonisolated private func runAppleScript(_ source: String) -> String? {
-        var error: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return nil }
-        let result = script.executeAndReturnError(&error)
-        if let error {
-            // Don't log "application not running" errors as they're expected
-            let errorNum = error[NSAppleScript.errorNumber] as? Int ?? 0
-            if errorNum != -600 && errorNum != -1728 {
-                print("[NowPlaying] AppleScript error: \(error)")
-            }
-            return nil
-        }
-        return result.stringValue
     }
 
     // MARK: - Playback Timer
@@ -1566,66 +958,35 @@ final class NowPlayingManager: ObservableObject {
             // Chrome "Allow JavaScript from Apple Events" disabled).
         }
 
-        if shouldUseMediaRemoteControls {
-            sendAdapterControl(["send", String(shouldPlay ? kMRPlay : kMRPause)])
-            return
-        }
-
-        // Fallback to AppleScript
-        switch sourceName {
-        case "Spotify":
-            _ = runAppleScript("tell application \"Spotify\" to \(shouldPlay ? "play" : "pause")")
-        case "Apple Music":
-            _ = runAppleScript("tell application \"Music\" to \(shouldPlay ? "play" : "pause")")
-        default:
-            _ = sendCommandFunc?(shouldPlay ? kMRPlay : kMRPause, nil)
-        }
-
-        refreshPlaybackStateAfterControlAction()
+        sendTransport(shouldPlay ? kMRPlay : kMRPause, script: shouldPlay ? "play" : "pause")
     }
 
-    func nextTrack() {
-        guard isEnabled, canControlPlayback else { return }
-        publication.expectTrackChange(at: Date())
-        schedulePublication(generation: lifecycleGeneration)
-        cancelSeek()
-        if shouldUseMediaRemoteControls {
-            sendAdapterControl(["send", String(kMRNextTrack)])
-            return
-        }
-        switch sourceName {
-        case "Spotify":
-            _ = runAppleScript("tell application \"Spotify\" to next track")
-        case "Apple Music":
-            _ = runAppleScript("tell application \"Music\" to next track")
-        default:
-            _ = sendCommandFunc?(kMRNextTrack, nil)
-        }
-        refreshPlaybackStateAfterControlAction()
-    }
-
-    func previousTrack() {
-        guard isEnabled, canControlPlayback else { return }
-        publication.expectTrackChange(at: Date())
-        schedulePublication(generation: lifecycleGeneration)
-        cancelSeek()
-        if shouldUseMediaRemoteControls {
-            sendAdapterControl(["send", String(kMRPreviousTrack)])
-            return
-        }
-        switch sourceName {
-        case "Spotify":
-            _ = runAppleScript("tell application \"Spotify\" to previous track")
-        case "Apple Music":
-            _ = runAppleScript("tell application \"Music\" to previous track")
-        default:
-            _ = sendCommandFunc?(kMRPreviousTrack, nil)
-        }
-        refreshPlaybackStateAfterControlAction()
-    }
+    func nextTrack() { skipTrack(forward: true) }
+    func previousTrack() { skipTrack(forward: false) }
 
     func skipTrack(forward: Bool) {
-        if forward { nextTrack() } else { previousTrack() }
+        guard isEnabled, canControlPlayback else { return }
+        publication.expectTrackChange(at: Date())
+        schedulePublication(generation: lifecycleGeneration)
+        cancelSeek()
+        sendTransport(forward ? kMRNextTrack : kMRPreviousTrack, script: forward ? "next track" : "previous track")
+    }
+
+    private func sendTransport(_ command: UInt32, script: String) {
+        if shouldUseMediaRemoteControls {
+            sendAdapterControl(["send", String(command)])
+            return
+        }
+
+        switch sourceName {
+        case "Spotify":
+            _ = NowPlayingScriptSource.runAppleScript("tell application \"Spotify\" to \(script)")
+        case "Apple Music":
+            _ = NowPlayingScriptSource.runAppleScript("tell application \"Music\" to \(script)")
+        default:
+            _ = sendCommandFunc?(command, nil)
+        }
+        refreshPlaybackStateAfterControlAction()
     }
 
     func seek(to time: TimeInterval) {
@@ -1648,17 +1009,16 @@ final class NowPlayingManager: ObservableObject {
                     // interpreted its return value as command success/failure.
                     if let setElapsedTime = self.setElapsedTimeFunc {
                         setElapsedTime(request.target)
-                    } else if let resources = self.mediaRemoteAdapterResources() {
+                    } else if let adapter = MediaRemoteAdapter.bundled() {
                         let micros = Int64(min(request.target * 1_000_000, Double(Int64.max - 1024)))
-                        _ = try await AdapterProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/perl"),
-                            arguments: [resources.scriptURL.path, resources.frameworkURL.path, "seek", String(micros)])
+                        _ = try await adapter.run(["seek", String(micros)])
                     } else {
                         throw NowPlayingProviderError.unsupported
                     }
                 } else {
                     let application = player == "Spotify" ? "Spotify" : "Music"
                     let result = await self.runOnAppleScriptQueue {
-                        self.runAppleScript("tell application \"\(application)\" to set player position to \(request.target)\nreturn \"OK\"")
+                        NowPlayingScriptSource.runAppleScript("tell application \"\(application)\" to set player position to \(request.target)\nreturn \"OK\"")
                     }
                     guard result == "OK" else { throw NowPlayingProviderError.unsupported }
                 }
@@ -1744,7 +1104,7 @@ final class NowPlayingManager: ObservableObject {
     }
 
     var browserTargets: [NowPlayingBrowserTarget] {
-        nowPlayingSupportedBrowserTargets
+        NowPlayingScriptSource.browserTargets
     }
 
     var emptyTitle: String {
@@ -1779,13 +1139,15 @@ final class NowPlayingManager: ObservableObject {
             return
         }
 
-        let generation = lifecycleGeneration
+        let signature = currentTrackSignature
         browserDetectionTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            let snapshot = await self.runOnAppleScriptQueue {
-                self.browserSnapshotViaAppleScript(allowPausedFallback: true)
+            let snapshot = await self.runOnAppleScriptQueue(NowPlayingScriptSource.browser.snapshot)
+            guard self.isEnabled, !Task.isCancelled else { return }
+            guard self.currentTrackSignature == signature else {
+                self.browserDetectionTestMessage = ""
+                return
             }
-            guard self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
 
             guard let snapshot else {
                 self.providerStatus = .permissionNeeded("Browser media")
@@ -1831,10 +1193,10 @@ final class NowPlayingManager: ObservableObject {
             } catch { return }
             guard let self, self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled else { return }
             if preferChromeRefresh {
-                await self.fetchChromeViaAppleScript()
+                await self.refreshBrowserAfterControl()
                 return
             }
-            if self.shouldUseMediaRemoteControls, self.adapterProcess?.isRunning == true { self.requestAdapterCalibration() }
+            if self.shouldUseMediaRemoteControls, self.stream.isRunning { self.requestAdapterCalibration() }
             else { self.refreshPreferredSource() }
         }
     }
@@ -1846,9 +1208,9 @@ final class NowPlayingManager: ObservableObject {
         let js = chromeControlJavaScript(shouldPlay: shouldPlay)
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
-        let escapedPreferredURL = escapeAppleScriptString(preferredURL)
-        let processName = escapeAppleScriptString(target.processName)
-        let applicationName = escapeAppleScriptString(target.applicationName)
+        let escapedPreferredURL = NowPlayingScriptSource.escapeAppleScriptString(preferredURL)
+        let processName = NowPlayingScriptSource.escapeAppleScriptString(target.processName)
+        let applicationName = NowPlayingScriptSource.escapeAppleScriptString(target.applicationName)
 
         let script = """
         tell application "System Events"
@@ -1880,7 +1242,7 @@ final class NowPlayingManager: ObservableObject {
         end tell
         """
 
-        guard let result = runAppleScript(script), result.hasPrefix("OK||") else {
+        guard let result = NowPlayingScriptSource.runAppleScript(script), result.hasPrefix("OK||") else {
             return false
         }
 
@@ -1897,7 +1259,7 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func browserTarget(for bundleIdentifier: String) -> NowPlayingBrowserTarget? {
-        nowPlayingSupportedBrowserTargets.first { $0.id == bundleIdentifier }
+        browserTargets.first { $0.id == bundleIdentifier }
     }
 
     private func chromeControlJavaScript(shouldPlay: Bool) -> String {
@@ -1932,14 +1294,6 @@ final class NowPlayingManager: ObservableObject {
             return handled ? 'OK' : 'NO_MATCH';
         })();
         """
-    }
-
-    nonisolated private func chromeSourceName(for url: String, fallback: String = "Google Chrome") -> String {
-        if url.contains("music.youtube.com") { return "YouTube Music" }
-        if url.contains("youtube.com") { return "YouTube" }
-        if url.contains("soundcloud.com") { return "SoundCloud" }
-        if url.contains("spotify.com") { return "Spotify Web" }
-        return fallback
     }
 
     private func sourceName(forBundleIdentifier bundleIdentifier: String) -> String {
@@ -2040,37 +1394,22 @@ final class NowPlayingManager: ObservableObject {
         bundleIdentifier == "com.google.Chrome" || bundleIdentifier == "com.google.Chrome.canary"
     }
 
-    nonisolated private func escapeAppleScriptString(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-    }
-
     private func isApplicationRunning(_ name: String) -> Bool {
         NSWorkspace.shared.runningApplications.contains { app in
             app.localizedName == name && !app.isTerminated
         }
     }
 
-    nonisolated private func isApplicationInstalled(bundleIdentifier: String) -> Bool {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-            return false
-        }
-        return FileManager.default.fileExists(atPath: url.path)
-    }
-
     private func clearCurrentTrack() {
         cancelPendingPublication()
-        artworkDecoder = PlaybackArtworkDecoder()
+        artwork.reset()
         defer {
             compactPlaybackGraceTask?.cancel()
             compactPlaybackGraceTask = nil
             compactPlaybackGrace.clear()
             pausedPlaybackRetention = PausedPlaybackRetention()
         }
-        cancelArtworkRequests()
-        cancelModeConfirmation()
-        cancelSeek()
+        cancelControls()
         adapterPositionAnchor = nil
         lastKnownSnapshot = nil
         mediaRemoteActive = false
@@ -2105,10 +1444,8 @@ final class NowPlayingManager: ObservableObject {
         providerRefreshTask?.cancel()
         browserDetectionTask?.cancel()
         controlRefreshTask?.cancel()
-        artworkLookupTask?.cancel()
-        artworkDownloadTask?.cancel()
-        adapterStartupTask?.cancel()
-        adapterRestartTask?.cancel()
+        publicationTask?.cancel()
+        compactPlaybackGraceTask?.cancel()
         adapterReadTask?.cancel()
         adapterControlTask?.cancel()
         modeConfirmationTask?.cancel()
@@ -2120,31 +1457,8 @@ final class NowPlayingManager: ObservableObject {
             ModuleRefreshScheduler.shared.unregister(sourceToken)
             ModuleRefreshScheduler.shared.unregister(playbackToken)
         }
-        adapterStreamTask?.cancel()
-        if let adapterPipeHandler {
-            Task {
-                await adapterPipeHandler.close()
-            }
-        }
-        if let adapterProcess { AdapterProcessRunner.stopOwnedProcess(adapterProcess) }
         if let handle {
             dlclose(handle)
         }
-    }
-}
-
-/// Preserve the displayed image identity across repeated full media snapshots.
-/// Keeping this at the decode boundary also avoids repeated image decompression.
-struct PlaybackArtworkDecoder {
-    private var encodedData: String?
-    private var image: NSImage?
-
-    mutating func decode(_ value: String?) -> NSImage? {
-        guard value != encodedData else { return image }
-        encodedData = value
-        image = value.flatMap {
-            Data(base64Encoded: $0.trimmingCharacters(in: .whitespacesAndNewlines))
-        }.flatMap { NSImage(data: $0) }
-        return image
     }
 }
