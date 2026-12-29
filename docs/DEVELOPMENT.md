@@ -51,7 +51,8 @@ Core、引擎集成、DesktopUI 和[人工验收](ACCEPTANCE.md)分别记录结�
 - 增删、移动 Swift 源文件或调整测试方法与分组后，运行 `mise exec -- python3 scripts/generate-xcode-project.py`，检查工程、共享 scheme 和测试计划差异。下一步运行 `mise run check` 检查同步。
 - `-only-testing:` 和 `-skip-testing:` 只缩小当前组的范围。混合套件须指定组内方法。脚本拒绝跨组选择和覆盖 scheme、配置、计划或隔离标志。Core 的 Debug 测试宿主使用 `.prohibited` 并跳过普通引导。只有 DesktopUI 计划设置 `NOTCHX_DESKTOP_UI=1`。
 - 在 `Tests/` 直接测试内部协作。只替换文件、时钟、权限、硬件和外部服务等边界。关注启停、过期结果、取消、选择、置顶及真实副作用。日历与语音夹具使用隔离服务，避免访问个人日历、麦克风或请求权限。
-- 设置布局覆盖中英文和宽窄窗口。管理操作在各语言窄窗口中执行，宽窗口继续核对布局。等待页面、控件或状态变化，动画轨迹和真实超时才采样时间。错误推送用隔离 socket 的有序推送、ACK 与 EOF 验证，另测无推送超时。显式设置 `NOTCHX_CAPTURE_TEST_IMAGES=1` 后生成 PNG 到 `build/verification/compact-polish/`，供人工查看。
+- 设置布局覆盖中英文和宽窄窗口。管理操作在各语言窄窗口中执行，宽窗口继续核对布局。等待页面、控件或状态变化，动画轨迹和真实超时才采样时间。错误推送用隔离 socket 的有序推送、ACK 与 EOF 验证，另测无推送超时。
+- 布局断言默认执行。显式设置 `NOTCHX_CAPTURE_TEST_IMAGES=1` 后，CompactSlotLayoutTests 和 MusicLayoutTests 分别将 PNG 写入 `build/verification/compact-polish/` 和 `build/verification/music-layout/`，供人工查看。
 
 | 受影响的行为 | 相关测试 |
 | --- | --- |

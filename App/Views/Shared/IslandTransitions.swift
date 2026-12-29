@@ -35,9 +35,3 @@ struct DisclosureTrigger<Label: View>: View {
         .accessibilityValue(expanded ? L10n.text("Expanded") : L10n.text("Collapsed"))
     }
 }
-
-/// Natural heights are measured without implicit row-layout animation. Only
-/// the host animates the enclosing viewport; inner controls can animate locally.
-struct IslandNaturalLayout: ViewModifier {
-    func body(content: Content) -> some View { content.transaction { $0.animation = nil } }
-}

@@ -3,6 +3,15 @@ import SwiftUI
 struct HomeScreenView: View {
     let panels: [HomePanel]
     let weatherPreferences: WeatherPreferences
+    let availableWidth: CGFloat
+
+    private let spacing: CGFloat = 14
+
+    private var stacked: Bool {
+        guard !panels.isEmpty else { return false }
+        let required = panels.reduce(CGFloat.zero) { $0 + $1.minimumWidth }
+        return availableWidth < required + CGFloat(panels.count - 1) * (2 * spacing + 1)
+    }
 
     var body: some View {
         Group {
@@ -14,13 +23,19 @@ struct HomeScreenView: View {
                     fillsAvailableSpace: true
                 )
             } else {
-                HStack(alignment: .top, spacing: 14) {
+                let vertical = stacked
+                let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+                                      : AnyLayout(HStackLayout(alignment: .top, spacing: spacing))
+                layout {
                     ForEach(Array(panels.enumerated()), id: \.element.id) { index, panel in
-                        let width = preferredWidth(for: panel)
+                        let fixed = !vertical && panels.count == 3 && panel != .calendar
                         panelView(for: panel)
-                            .frame(width: width, alignment: .topLeading)
-                            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .topLeading)
-                        if index < panels.count - 1 { homeDivider }
+                            .frame(minWidth: vertical ? nil : panel.minimumWidth,
+                                   maxWidth: fixed ? panel.minimumWidth : .infinity, alignment: .topLeading)
+                        if index < panels.count - 1 {
+                            if vertical { IslandDivider() }
+                            else { homeDivider }
+                        }
                     }
                 }
             }
@@ -48,15 +63,14 @@ struct HomeScreenView: View {
             .frame(width: 1)
             .padding(.vertical, 4)
     }
+}
 
-    private func preferredWidth(for panel: HomePanel) -> CGFloat? {
-        switch panel {
-        case .nowPlaying:
-            return panels.count == 3 ? 228 : nil
-        case .weather:
-            return panels.count == 3 ? 150 : nil
-        case .calendar, .none:
-            return nil
+extension HomePanel {
+    var minimumWidth: CGFloat {
+        switch self {
+        case .nowPlaying: 228
+        case .calendar, .weather: 150
+        case .none: 0
         }
     }
 }
@@ -106,7 +120,7 @@ extension HomeMusicPresentation {
                   canOpenPlayer: manager.canOpenCurrentPlayer, shuffleMode: manager.shuffleMode,
                   repeatMode: manager.repeatMode, favoriteContext: manager.favoriteContext, isControlPending: manager.isControlPending, isPresentationPending: manager.isPresentationPending, canChangeMode: manager.canChangePlaybackMode,
                   artworkGlowEnabled: appState.musicArtworkGlowEnabled,
-                  reduceAnimations: appState.shouldReduceAnimations,
+                  reduceAnimations: appState.shouldReduceMotion,
                   contentAnimation: appState.contentSwapAnimation,
                   feedbackAnimation: appState.motion.feedback)
     }
@@ -179,7 +193,7 @@ struct HomeNowPlayingContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    IslandStatusLabel(title: Text("Now Playing"))
+                    IslandSectionHeading(title: Text("Now Playing"))
                     metadata
                     HStack(spacing: 18) {
                         artwork(size: 68)
@@ -353,7 +367,7 @@ private struct HomeCalendarPanel: View {
                 )
             } else {
                 VStack(alignment: .leading, spacing: 9) {
-                    IslandStatusLabel(title: Text("Up Next"))
+                    IslandSectionHeading(title: Text("Up Next"))
                     ForEach(Array(upcomingEvents.prefix(3).enumerated()), id: \.offset) { _, event in
                         HomeEventRow(
                             event: event,
@@ -406,7 +420,7 @@ private struct HomeWeatherPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             WeatherFreshnessView(manager: manager)
-            if isWeatherUnavailable {
+            if !manager.hasWeatherData {
                 IslandEmptyState(
                     icon: "cloud.sun",
                     title: manager.isLoading ? Text("Fetching weather") : Text("Weather unavailable"),
@@ -460,14 +474,6 @@ private struct HomeWeatherPanel: View {
                 }
             }
         }
-    }
-
-    private var isWeatherUnavailable: Bool {
-        !hasWeatherData
-    }
-
-    private var hasWeatherData: Bool {
-        manager.hasWeatherData
     }
 
     private func weatherStat(title: Text, value: String, icon: String, tint: Color) -> some View {
@@ -558,11 +564,10 @@ private enum HomeTypography {
     static let heroFont = Font.system(size: 18, weight: .semibold)
     static let temperatureFont = Font.system(size: 24, weight: .semibold)
     static let panelTitleFont = Font.system(size: 15, weight: .semibold)
-    static let bodyTitleFont = Font.system(size: 14, weight: .semibold)
+    static let bodyTitleFont = IslandTypography.heading
     static let valueFont = Font.system(size: 14, weight: .semibold)
     static let secondaryFont = IslandTypography.secondary
     static let badgeFont = IslandTypography.metadata
-    static let metaFont = Font.system(size: 10, weight: .medium, design: .monospaced)
 
     static let primaryText = IslandPalette.primary
     static let secondaryText = IslandPalette.secondary

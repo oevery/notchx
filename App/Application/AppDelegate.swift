@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindowController: OnboardingWindowController?
     private var statusItem: NSStatusItem?
     private var menuBarDefaultsObserver: NSObjectProtocol?
-    private var powerStateObserver: NSObjectProtocol?
+    private var displayPreferences: AnyCancellable?
     private var connectivityPermissions = Set<AnyCancellable>()
     private var lockPause: AnyCancellable?
     private var quitHotkeyMonitor: Any?
@@ -92,10 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.removeObserver(menuBarDefaultsObserver)
             self.menuBarDefaultsObserver = nil
         }
-        if let powerStateObserver {
-            NotificationCenter.default.removeObserver(powerStateObserver)
-            self.powerStateObserver = nil
-        }
+        displayPreferences = nil
     }
 
     isolated deinit {
@@ -109,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupIslandWindow()
         applyMenuBarVisibility()
         observeMenuBarSetting()
-        observePowerState()
+        observeDisplayPreferences()
         SettingsWindowController.shared.restoreAfterPermissionReturn(isLaunching: true)
     }
 
@@ -321,15 +318,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func observePowerState() {
-        guard powerStateObserver == nil else { return }
-        powerStateObserver = NotificationCenter.default.addObserver(
-            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
-            object: nil,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { AppState.shared.refreshEnergyState() }
-        }
+    private func observeDisplayPreferences() {
+        let power = NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+        let accessibility = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+        displayPreferences = Publishers.Merge(power, accessibility)
+            .receive(on: RunLoop.main)
+            .sink { _ in
+                let state = AppState.shared
+                state.objectWillChange.send()
+                state.refreshEnergyState()
+            }
     }
 
     private func makeMenuItem(title: String, action: Selector, keyEquivalent: String = "") -> NSMenuItem {

@@ -39,7 +39,7 @@ struct ToolsView: View {
             HStack(spacing: 12) {
                 toolIcon("cup.and.saucer.fill", color: .orange)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Keep Awake").font(IslandTypography.heading).foregroundStyle(IslandPalette.primary)
+                    IslandSectionHeading(title: Text("Keep Awake"))
                         .accessibilityIdentifier("tools-awake-title")
                     HStack(spacing: 8) {
                         if manager.isKeepingAwake {
@@ -62,7 +62,7 @@ struct ToolsView: View {
             HStack(spacing: 12) {
                 toolIcon("keyboard", color: .cyan)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Keyboard Cleaning").font(IslandTypography.heading).foregroundStyle(IslandPalette.primary)
+                    IslandSectionHeading(title: Text("Keyboard Cleaning"))
                         .accessibilityIdentifier("tools-cleaning-title")
                     Text("Lock the keyboard until you click End Cleaning.")
                         .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary).fixedSize(horizontal: false, vertical: true)
@@ -221,7 +221,7 @@ struct ToolsView: View {
     }
 
     private func errorText(_ error: String) -> some View {
-        Text(error).font(.caption).foregroundStyle(.orange)
+        IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -248,17 +248,6 @@ struct KeepAwakeDurationDraft {
     func confirm(in appState: AppState, locale: Locale) {
         appState.keepAwakeCustomMinutes = minutes(in: locale)
         appState.keepAwakeDuration = .custom
-    }
-}
-
-struct ToolsExpandedView: View {
-    @EnvironmentObject private var appState: AppState
-    var body: some View {
-        Button { appState.presentFullExpandedModule(.tools) } label: {
-            Label(L10n.text("Open Tools"), systemImage: "wrench.and.screwdriver")
-        }
-        .buttonStyle(IslandButtonStyle(.secondary))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

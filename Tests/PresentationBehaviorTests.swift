@@ -58,9 +58,11 @@ final class PresentationBehaviorTests: XCTestCase {
 
             state.agentEnabled = true
             state.presentFullExpandedModule(.agent)
-            builtIn.measureAgentPanel(140)
+            let builtInPage = builtIn.layout(for: state)
+            builtIn.measureReadingArea([CGSize(width: builtInPage.pageWidth, height: 140)], for: builtInPage.selection, in: state)
             let before = builtIn.layout(for: state).windowSize
-            external.measureAgentPanel(360)
+            let externalPage = external.layout(for: state)
+            external.measureReadingArea([CGSize(width: externalPage.pageWidth, height: 360)], for: externalPage.selection, in: state)
             XCTAssertEqual(external.layout(for: state).windowSize.height, 428)
             XCTAssertEqual(builtIn.layout(for: state).windowSize, before)
             XCTAssertEqual(builtIn.layout(for: state).tab, external.layout(for: state).tab)
@@ -69,6 +71,17 @@ final class PresentationBehaviorTests: XCTestCase {
             XCTAssertEqual(frame.minY, external.screen.visibleFrame.minY + 12)
             XCTAssertEqual(external.pointerRegion?.frame, frame)
             XCTAssertEqual(external.shelfApproachFrame(for: detail, keepingPresentation: true)?.height, detail.currentSize.height)
+            builtIn.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 720, height: 900)))
+            let narrow = builtIn.layout(for: state)
+            XCTAssertLessThan(narrow.pageWidth, builtInPage.pageWidth)
+            XCTAssertNil(narrow.readingSize)
+            builtIn.measureReadingArea([CGSize(width: builtInPage.pageWidth, height: 400)], for: builtInPage.selection, in: state)
+            XCTAssertNil(builtIn.layout(for: state).readingSize)
+            builtIn.measureReadingArea([CGSize(width: narrow.pageWidth, height: 160)], for: narrow.selection, in: state)
+            XCTAssertEqual(builtIn.layout(for: state).pageSize.height, 160)
+            builtIn.setActive(false, in: state)
+            builtIn.setActive(true, in: state)
+            XCTAssertNil(builtIn.layout(for: state).readingSize)
             state.updateDisplayTargets([external.screen])
             XCTAssertFalse(state.hasNotchedTarget)
             state.endCompactControlInteraction()
@@ -76,6 +89,219 @@ final class PresentationBehaviorTests: XCTestCase {
             state.handleSurfaceTap()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
             state.endCompactControlInteraction()
+        }
+    }
+
+    func testReadingAreaGrowsAndShrinksOnlyForTheCurrentPageAtItsFinalWidth() {
+        withState { state, _, _ in
+            state.weatherEnabled = true
+            state.presentFullExpandedModule(.weather)
+            let short = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: -1200, y: 50, width: 1200, height: 360),
+                visibleFrame: NSRect(x: -1200, y: 80, width: 1200, height: 306)))
+            let tall = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                notch: NSRect(x: 630, y: 868, width: 180, height: 32)))
+            let page = short.layout(for: state)
+            XCTAssertEqual(page.pageSize, CGSize(width: 578, height: 158))
+            XCTAssertEqual(tall.layout(for: state).pageSize, page.pageSize)
+
+            let long = CGSize(width: 578, height: 800)
+            short.measureReadingArea([long], for: page.selection, in: state)
+            let capped = short.layout(for: state)
+            XCTAssertEqual(short.windowFrame(for: capped).minY, 92)
+            XCTAssertEqual(capped.pageSize.height, 198)
+            XCTAssertEqual(tall.layout(for: state).pageSize.height, 158)
+            tall.measureReadingArea([long], for: page.selection, in: state)
+            XCTAssertEqual(tall.layout(for: state).currentContentSize.height, 420)
+
+            let controls = CGSize(width: 578, height: 55.2)
+            short.measureReadingArea([CGSize(width: 550, height: 120), controls], for: page.selection, in: state)
+            XCTAssertEqual(short.layout(for: state).windowSize, capped.windowSize)
+            short.measureReadingArea([CGSize(width: 578, height: 120), controls], for: page.selection, in: state)
+            XCTAssertEqual(short.layout(for: state).pageSize.height, 176)
+            short.measureReadingArea([CGSize(width: 578, height: 110)], for: page.selection, in: state)
+            XCTAssertEqual(short.layout(for: state).windowSize, page.windowSize)
+
+            state.selectFullExpandedTab(.module(.builtIn(.connectivity)))
+            let current = short.layout(for: state)
+            XCTAssertEqual(current.pageWidth, page.pageWidth)
+            short.measureReadingArea([CGSize(width: current.pageWidth, height: 170)], for: current.selection, in: state)
+            short.measureReadingArea([long], for: page.selection, in: state)
+            XCTAssertEqual(short.layout(for: state).pageSize.height, 170)
+            short.setActive(false, in: state)
+            short.measureReadingArea([long], for: current.selection, in: state)
+            XCTAssertNil(short.layout(for: state).readingSize)
+        }
+    }
+
+    func testHomeRetainsItsMeasurementWhenThePreviouslySelectedModuleIsDisabled() {
+        withState { state, _, _ in
+            let viewport = IslandViewport()
+            state.presentFullExpandedModule(.shelf)
+            state.showHomeTab()
+            defer { state.endCompactControlInteraction() }
+            let home = viewport.layout(for: state)
+            XCTAssertEqual(state.activeModule, .builtIn(.shelf))
+            viewport.measureReadingArea([CGSize(width: home.pageWidth, height: 260)], for: home.selection, in: state)
+            state.shelfEnabled = false
+            XCTAssertNil(state.activeModule)
+            XCTAssertEqual(viewport.layout(for: state).pageSize.height, 260)
+        }
+    }
+
+    func testNarrowHomeStacksTheThreeConfiguredPanels() {
+        withState { state, _, _ in
+            state.open()
+            XCTAssertEqual(state.homePanels.count, 3)
+            @MainActor func homeHeight(_ panels: [HomePanel], screenWidth: CGFloat) -> CGFloat {
+                let screen = IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: screenWidth, height: 900))
+                let width = IslandViewport(screen: screen).layout(for: state).pageWidth
+                let home = HomeScreenView(panels: panels, weatherPreferences: state.weatherPreferences, availableWidth: width)
+                    .frame(width: width).environmentObject(state)
+                return NSHostingView(rootView: home).fittingSize.height
+            }
+            let panels = state.homePanels
+            let combined = panels.reduce(CGFloat.zero) { $0 + homeHeight([$1], screenWidth: 720) }
+            XCTAssertGreaterThan(homeHeight(panels, screenWidth: 720), combined)
+            XCTAssertLessThan(homeHeight(panels, screenWidth: 1440), combined)
+        }
+    }
+
+    func testConnectivityPageMeasuresTheDeviceListAndRecoversItsShortHeight() async throws {
+        let domain = "app.notchx.tests.reading.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.presentFullExpandedModule(.connectivity)
+        defer { state.endCompactControlInteraction() }
+        let bluetooth = BluetoothManager.shared
+        let original = bluetooth.connectedDevices
+        defer { bluetooth.connectedDevices = original }
+        let viewport = IslandViewport()
+        bluetooth.connectedDevices = []
+        let host = NSHostingView(rootView: IslandContainerView(viewport: viewport).environmentObject(state))
+        let window = NativeUI.offscreenWindow(host, size: CGSize(width: 900, height: 500))
+        defer { window.close() }
+        try await NativeUI.waitFor("connection controls measured", in: host) {
+            viewport.layout(for: state).readingSize != nil
+        }
+        let initial = viewport.layout(for: state).pageSize
+        bluetooth.connectedDevices = (0..<30).map { index in
+            BluetoothDeviceInfo(id: "\(index)", name: "耳机 Headphones \(index)", isConnected: true,
+                                deviceType: .headphones, batteryLevel: nil)
+        }
+        try await NativeUI.waitFor("device document exceeds its viewport", in: host) {
+            let layout = viewport.layout(for: state)
+            return layout.pageSize.height > initial.height && (layout.readingSize?.height ?? 0) > layout.pageSize.height
+        }
+        viewport.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1200, height: 230)))
+        try await NativeUI.waitFor("short display keeps the device list scrollable below the controls", in: host) {
+            NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.contains { scroll in
+                let visible = scroll.contentView.bounds.height
+                return visible >= 32 && visible < 98 && (scroll.documentView?.bounds.height ?? 0) > 420
+            }
+        }
+        bluetooth.connectedDevices = []
+        try await NativeUI.waitFor("empty device list releases space for the settings buttons", in: host) {
+            guard let measured = viewport.layout(for: state).readingSize, measured.height <= 98 else { return false }
+            return NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.contains { scroll in
+                scroll.contentView.bounds.height >= measured.height && scroll.bounds.width == measured.width
+            }
+        }
+        viewport.updateScreen(IslandScreenGeometry())
+        try await NativeUI.waitFor("empty device list restores the initial size", in: host) {
+            viewport.layout(for: state).pageSize == initial
+        }
+    }
+
+    func testShortCalendarAndNotificationPagesScrollWithTheirControls() async throws {
+        let domain = "app.notchx.tests.short-pages.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        defer { state.endCompactControlInteraction() }
+        let notifications = NotificationManager.shared
+        let saved = notifications.recentNotifications
+        defer { notifications.recentNotifications = saved }
+        func meeting(_ index: Int) -> IslandNotification {
+            IslandNotification(sourceID: "fixture-\(index)", appName: "Calendar",
+                bundleIdentifier: nil, appIcon: "bell", appIconURL: nil, title: "Meeting", body: "Room \(index)",
+                senderName: nil, previewText: nil, avatarURL: nil, timestamp: Date(), tapAction: nil)
+        }
+        notifications.recentNotifications = [meeting(1)]
+        for module in [ModuleType.calendar, .notifications] {
+            state.setModuleEnabled(module, enabled: true)
+            state.presentFullExpandedModule(module)
+            let viewport = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: 0, y: 0, width: 1200, height: 180)))
+            let page = viewport.layout(for: state).pageSize
+            let host = NSHostingView(rootView: IslandContainerView(viewport: viewport).environmentObject(state))
+            let window = NativeUI.offscreenWindow(host, size: CGSize(width: 900, height: 500))
+            defer { window.close() }
+            func pageScroll() -> NSScrollView? {
+                NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first {
+                    $0.contentView.bounds.size == page && ($0.documentView?.bounds.height ?? 0) > page.height
+                }
+            }
+            try await NativeUI.waitFor("\(module) scrolls the complete page", in: host) { pageScroll() != nil }
+            let scroll = try XCTUnwrap(pageScroll())
+            let document = try XCTUnwrap(scroll.documentView)
+            let lastButton: String
+            if module == .notifications {
+                let singleHeight = document.bounds.height
+                notifications.recentNotifications = (1...6).map(meeting)
+                try await NativeUI.waitFor("additional notifications grow the document", in: host) {
+                    document.bounds.height > singleHeight + page.height
+                }
+                lastButton = L10n.text("Clear All")
+            } else {
+                let manager = CalendarManager.shared
+                let lastDay = try XCTUnwrap(manager.calendar.range(of: .day, in: .month, for: manager.displayedMonthStart)?.last)
+                lastButton = String(lastDay)
+            }
+            try await NativeUI.waitFor("\(module) shows \(lastButton) at the end", in: host) {
+                // Lazy rows refine the scroll extent as they enter the viewport.
+                if scroll.contentView.bounds.maxY < document.bounds.maxY - 1 {
+                    document.scroll(NSPoint(x: 0, y: document.bounds.maxY - page.height))
+                    return false
+                }
+                let visible = window.convertToScreen(scroll.convert(scroll.contentView.frame, to: nil))
+                return scroll.contentView.bounds.minY > 0 && NativeUI.elements(in: host).contains { element in
+                    guard element.accessibilityRole?() == .button, element.accessibilityLabel?() == lastButton,
+                          let frame = element.accessibilityFrame?() else { return false }
+                    return !frame.isEmpty && visible.contains(frame)
+                }
+            }
+        }
+    }
+
+    func testWideNotchFallsBackToInlineControlsAndAllStatesRespectTheDisplay() {
+        withState { state, _, _ in
+            let screen = IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 800, height: 300),
+                                              notch: NSRect(x: 240, y: 268, width: 320, height: 32))
+            let viewport = IslandViewport(screen: screen)
+            state.calendarEnabled = true
+            state.showHUD(module: .calendar, autoDismiss: false)
+            let summary = viewport.layout(for: state)
+            XCTAssertEqual(summary.pageSize, CGSize(width: 340, height: 70))
+            viewport.measureReadingArea([CGSize(width: 340, height: 100)], for: summary.selection, in: state)
+            XCTAssertEqual(viewport.layout(for: state).pageSize.height, 100)
+            state.open()
+            state.shelfEnabled = true
+            state.agentEnabled = true
+            for tab: FullExpandedTab in [.home, .module(.builtIn(.shelf)), .module(.builtIn(.agent))] {
+                state.selectFullExpandedTab(tab)
+                let layout = viewport.layout(for: state)
+                XCTAssertFalse(layout.hasFullExpandedShoulderBarSpace)
+                XCTAssertEqual(layout.fullExpandedShoulderGapWidth, 340)
+                XCTAssertEqual(layout.currentContentTopInset, 37)
+                XCTAssertEqual(layout.pageSize.height, tab == .home ? 135 : 131)
+                let frame = viewport.windowFrame(for: layout)
+                XCTAssertEqual(frame.minY, 12)
+                XCTAssertEqual(viewport.pointerRegion?.frame, frame)
+                XCTAssertEqual(layout.windowSize(for: .compact), layout.size(for: .compact))
+            }
         }
     }
 
@@ -622,10 +848,17 @@ final class SettingsPermissionReturnTests: XCTestCase {
 
 @MainActor
 final class MusicLayoutTests: XCTestCase {
-    func testMusicFitsNotchedAndInlineContentBudgetsAcrossStatesAndLanguages() throws {
+    func testMusicFitsHomeAndDetailBudgetsAcrossStatesAndLanguages() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("build/verification/music-layout")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if NativeUI.captureImages {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        let domain = "app.notchx.tests.music-layout." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.open()
         let cover = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
             NSColor.orange.setFill()
             rect.fill()
@@ -644,18 +877,30 @@ final class MusicLayoutTests: XCTestCase {
                     albumArt: index < 2 ? cover : nil, duration: 230, canSeek: index < 2, isSeeking: index == 1, trackID: "fixture-track",
                     sourceName: chinese ? "网易云音乐" : "NetEase Cloud Music", canOpenPlayer: true,
                     shuffleMode: .tracks, repeatMode: .playlist, canChangeMode: index < 2)
-                for width: CGFloat in [228, 594] {
-                    let panel = HomeNowPlayingContent(data: data, isDetailed: width > 300)
+                for detailed in [false, true] {
+                    state.selectFullExpandedTab(detailed ? .module(.builtIn(.nowPlaying)) : .home)
+                    let viewport = IslandViewport()
+                    let layout = viewport.layout(for: state)
+                    let width = detailed ? layout.pageWidth : HomePanel.nowPlaying.minimumWidth
+                    let panel = HomeNowPlayingContent(data: data, isDetailed: detailed)
+                        .environmentObject(state)
                         .environment(\.locale, Locale(identifier: language))
                         .environment(\.colorScheme, .dark)
                         .frame(width: width)
-                    let host = NSHostingView(rootView: panel)
-                    let required = host.fittingSize.height
-                    let budgets = [true, false].map { FullExpandedLayout.musicContentHeight(hasShoulderBar: $0) }
-                    for budget in budgets {
-                        XCTAssertLessThanOrEqual(required, budget, "\(language) status=\(index) width=\(width): music including both time labels exceeds the host budget")
+                    let required = NSHostingView(rootView: panel).fittingSize.height
+                    let page = IslandReadingArea { panel }
+                        .modifier(IslandPageLayout(layout: layout))
+                        .environmentObject(viewport).environmentObject(state)
+                    let host = NSHostingView(rootView: page)
+                    let window = NativeUI.offscreenWindow(host, size: layout.pageSize)
+                    defer { window.close() }
+                    try await NativeUI.waitFor("music page measurement", in: host) {
+                        viewport.layout(for: state).readingSize != nil
                     }
-                    let renderer = ImageRenderer(content: panel.frame(height: budgets.min()!, alignment: .top).clipped().padding(8).background(Color.black))
+                    let height = viewport.layout(for: state).pageSize.height
+                    XCTAssertLessThanOrEqual(required, height, "\(language) status=\(index) width=\(width)")
+                    guard NativeUI.captureImages else { continue }
+                    let renderer = ImageRenderer(content: panel.frame(height: height, alignment: .top).clipped().padding(8).background(Color.black))
                     renderer.scale = 2
                     let image = try XCTUnwrap(renderer.nsImage)
                     let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))

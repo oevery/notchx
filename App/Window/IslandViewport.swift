@@ -30,7 +30,7 @@ struct IslandScreenGeometry: Equatable {
 final class IslandViewport: ObservableObject {
     let owner = UUID()
     @Published private(set) var screen: IslandScreenGeometry
-    @Published private(set) var agentPanelContentHeight: CGFloat = 220
+    @Published private var readingMeasurement: (selection: IslandContentSelection, size: CGSize)?
     @Published private(set) var isActive = true
     private var activationID = UUID()
     private var hoverFrame: NSRect?
@@ -55,6 +55,7 @@ final class IslandViewport: ObservableObject {
             activationID = UUID()
             hoverFrame = nil
             renderedSize = nil
+            readingMeasurement = nil
             state.endShelfDragPresentation(owner: owner)
             state.removeSurfaceMotion(owner: owner)
         }
@@ -70,10 +71,20 @@ final class IslandViewport: ObservableObject {
         }
     }
 
-    func measureAgentPanel(_ height: CGFloat) {
-        guard isActive, height.isFinite, height > 0 else { return }
-        let next = max(100, ceil(height))
-        if next != agentPanelContentHeight { agentPanelContentHeight = next }
+    func measureReadingArea(_ sections: [CGSize], for selection: IslandContentSelection, in state: AppState) {
+        guard isActive else { return }
+        let current = layout(for: state)
+        guard current.selection == selection, current.currentState != .compact else { return }
+        // Independent scroll views can finish a width change on different layout passes.
+        let width = current.pageWidth
+        var height: CGFloat = 0
+        for section in sections where section.height != 0 {
+            guard section.height > 0, abs(width - section.width) < 1 else { return }
+            height += section.height
+        }
+        guard height.isFinite, height > 0 else { return }
+        let next = CGSize(width: width, height: ceil(height))
+        if current.readingSize != next { readingMeasurement = (selection, next) }
     }
 
     func hasPendingLayout(for state: AppState) -> Bool {
@@ -86,7 +97,7 @@ final class IslandViewport: ObservableObject {
                      compactIslandWidth: state.compactIslandWidth, compactIslandHeight: state.compactIslandHeight,
                      compactModule: state.compactPresentationModule, activeModule: state.activeModule,
                      tab: state.fullExpandedSelectedTab, hideSideSlots: state.hideSideSlots,
-                     agentPanelContentHeight: agentPanelContentHeight)
+                     readingMeasurement: readingMeasurement)
     }
 
     /// Keep the old and target hit regions during motion, excluding the unused
@@ -122,6 +133,8 @@ extension IslandLayout {
     var hostingSize: CGSize {
         let full = windowSize(for: .fullExpanded)
         let expanded = windowSize(for: .expanded)
-        return CGSize(width: max(full.width, expanded.width), height: max(full.height, expanded.height))
+        let compact = windowSize(for: .compact)
+        return CGSize(width: max(compact.width, full.width, expanded.width),
+                      height: max(compact.height, full.height, expanded.height))
     }
 }

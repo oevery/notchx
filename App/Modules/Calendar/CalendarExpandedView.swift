@@ -6,26 +6,44 @@ struct CalendarExpandedView: View {
     @Environment(\.islandPresentationState) private var presentationState
 
     private var calendar: Calendar { manager.calendar }
+    @State private var reminderHeight = BasicControlSize.small.islandHeight
+    private let reminderSpacing: CGFloat = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let reminder = manager.reminderEvent {
-                HStack {
-                    Text(reminder.title ?? L10n.text("Meeting reminder")).font(IslandTypography.secondary).lineLimit(1)
-                    Spacer()
-                    Button(L10n.text("Snooze up to 5 min")) { manager.snoozeReminder() }
-                    Button(L10n.text("Ignore this reminder")) { manager.ignoreReminder() }
-                }
-                .buttonStyle(IslandButtonStyle(.secondary))
-                .basicControlSize(.small)
-            }
+        Group {
             if (presentationState ?? appState.currentState) == .fullExpanded {
-                fullExpandedCalendar
+                GeometryReader { page in
+                    let reserved = manager.reminderEvent == nil ? 0 : reminderHeight + reminderSpacing
+                    let metrics = calendarGridMetrics(for: page.size.height - reserved)
+                    if metrics.scrollsTogether {
+                        StableScrollView(showsIndicators: false) { fullExpandedCalendar(metrics) }
+                    } else {
+                        fullExpandedCalendar(metrics)
+                    }
+                }
             } else {
-                mediumExpandedSummary
+                VStack(alignment: .leading, spacing: reminderSpacing) {
+                    reminderRow
+                    mediumExpandedSummary
+                }
             }
         }
         .onAppear { manager.updateClock() }
+    }
+
+    @ViewBuilder private var reminderRow: some View {
+        if let reminder = manager.reminderEvent {
+            HStack {
+                Text(reminder.title ?? L10n.text("Meeting reminder")).font(IslandTypography.secondary).lineLimit(1)
+                Spacer()
+                Button(L10n.text("Snooze up to 5 min")) { manager.snoozeReminder() }
+                Button(L10n.text("Ignore this reminder")) { manager.ignoreReminder() }
+            }
+            .buttonStyle(IslandButtonStyle(.secondary))
+            .basicControlSize(.small)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { reminderHeight = $0 }
+        }
     }
 
     // MARK: - Medium Expanded (Previous Behavior)
@@ -86,22 +104,18 @@ struct CalendarExpandedView: View {
 
     // MARK: - Full Expanded (Calendar Grid + Events + Upcoming)
 
-    private var fullExpandedCalendar: some View {
-        HStack(alignment: .top, spacing: 0) {
-            calendarGridPanel
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-
-            panelDivider
-
-            eventsPanel
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.horizontal, 12)
-
-            panelDivider
-
-            upcomingPanel
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.leading, 12)
+    private func fullExpandedCalendar(_ metrics: CalendarGridMetrics) -> some View {
+        VStack(alignment: .leading, spacing: reminderSpacing) {
+            reminderRow
+            HStack(alignment: .top, spacing: 0) {
+                calendarGridPanel(metrics)
+                panelDivider
+                eventsPanel(scrollsTogether: metrics.scrollsTogether)
+                    .padding(.horizontal, 12)
+                panelDivider
+                upcomingPanel(scrollsTogether: metrics.scrollsTogether)
+                    .padding(.leading, 12)
+            }
         }
     }
 
@@ -114,51 +128,59 @@ struct CalendarExpandedView: View {
 
     // MARK: - Calendar Grid (Left)
 
-    private var calendarGridPanel: some View {
-        GeometryReader { geometry in
-            let metrics = calendarGridMetrics(for: geometry.size.height)
+    @ViewBuilder
+    private func panelRows<Rows: View>(scrollsTogether: Bool, @ViewBuilder rows: () -> Rows) -> some View {
+        if scrollsTogether {
+            rows()
+        } else {
+            StableScrollView(showsIndicators: false) { rows() }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
 
-            VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
-                HStack(spacing: 6) {
-                    monthButton(icon: "chevron.left") {
-                        manager.showPreviousMonth()
+    private func calendarGridPanel(_ metrics: CalendarGridMetrics) -> some View {
+        VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
+            HStack(spacing: 6) {
+                monthButton(icon: "chevron.left") {
+                    manager.showPreviousMonth()
+                }
+
+                Text(monthTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+
+                Spacer(minLength: 4)
+
+                if !isCurrentMonthVisible {
+                    Button("Today") {
+                        manager.resetDisplayedMonthToCurrent()
+                        manager.selectDate(Date())
                     }
+                    .buttonStyle(IslandButtonStyle())
+                    .font(IslandTypography.metadata)
+                    .foregroundStyle(IslandPalette.label)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(Capsule())
+                }
 
-                    Text(monthTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
+                monthButton(icon: "chevron.right") {
+                    manager.showNextMonth()
+                }
+            }
+            .frame(height: metrics.headerHeight)
 
-                    Spacer(minLength: 4)
-
-                    if !isCurrentMonthVisible {
-                        Button("Today") {
-                            manager.resetDisplayedMonthToCurrent()
-                            manager.selectDate(Date())
-                        }
-                        .buttonStyle(IslandButtonStyle())
+            LazyVGrid(columns: dayColumns, spacing: metrics.gridSpacing) {
+                ForEach(Array(orderedWeekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
                         .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.label)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(Capsule())
-                    }
-
-                    monthButton(icon: "chevron.right") {
-                        manager.showNextMonth()
-                    }
+                        .foregroundStyle(IslandPalette.secondary)
+                        .frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight)
                 }
-                .frame(height: metrics.headerHeight)
+            }
 
-                LazyVGrid(columns: dayColumns, spacing: metrics.gridSpacing) {
-                    ForEach(Array(orderedWeekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                        Text(symbol)
-                            .font(IslandTypography.metadata)
-                            .foregroundStyle(IslandPalette.secondary)
-                            .frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight)
-                    }
-                }
-
+            panelRows(scrollsTogether: metrics.scrollsTogether) {
                 LazyVGrid(columns: dayColumns, spacing: metrics.gridSpacing) {
                     ForEach(Array(gridDays.enumerated()), id: \.offset) { _, day in
                         if let date = day {
@@ -170,18 +192,16 @@ struct CalendarExpandedView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Events Panel (Right)
 
-    private var eventsPanel: some View {
+    private func eventsPanel(scrollsTogether: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(selectedDateTitle)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                IslandSectionHeading(title: Text(selectedDateTitle))
 
                 Spacer()
 
@@ -199,7 +219,7 @@ struct CalendarExpandedView: View {
                     .frame(maxWidth: .infinity)
                 Spacer()
             } else {
-                StableScrollView(.vertical, showsIndicators: false) {
+                panelRows(scrollsTogether: scrollsTogether) {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(manager.selectedDateEvents.enumerated()), id: \.offset) { _, event in
                             calendarEventRow(event)
@@ -213,11 +233,9 @@ struct CalendarExpandedView: View {
 
     // MARK: - Upcoming Panel (Right)
 
-    private var upcomingPanel: some View {
+    private func upcomingPanel(scrollsTogether: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Upcoming")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white)
+            IslandSectionHeading(title: Text("Upcoming"))
                 .padding(.bottom, 8)
 
             if manager.upcomingWeekEvents.isEmpty {
@@ -228,7 +246,7 @@ struct CalendarExpandedView: View {
                     .frame(maxWidth: .infinity)
                 Spacer()
             } else {
-                StableScrollView(.vertical, showsIndicators: false) {
+                panelRows(scrollsTogether: scrollsTogether) {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(manager.upcomingWeekEvents.enumerated()), id: \.offset) { _, group in
                             upcomingDaySection(date: group.date, events: group.events)
@@ -517,7 +535,8 @@ struct CalendarExpandedView: View {
             weekdayHeight: weekdayHeight,
             sectionSpacing: sectionSpacing,
             gridSpacing: gridSpacing,
-            dayCellHeight: dayCellHeight
+            dayCellHeight: dayCellHeight,
+            scrollsTogether: availableHeight < headerHeight + weekdayHeight + 2 * sectionSpacing + FullExpandedLayout.minimumReadingHeight
         )
     }
 
@@ -553,4 +572,5 @@ private struct CalendarGridMetrics {
     let sectionSpacing: CGFloat
     let gridSpacing: CGFloat
     let dayCellHeight: CGFloat
+    let scrollsTogether: Bool
 }

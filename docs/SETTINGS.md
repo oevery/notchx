@@ -17,7 +17,15 @@
 - 设置表单使用对应档位的原生按钮、选择器和文本框。`DisclosureTrigger` 共享展开行为，设置标题使用原生主前景与禁用反馈，说明使用次要前景。
 - 开关、滑轨、步进器和进度指示器保留原生形状。紧凑槽位、导航与播放图标、文件卡片保留各自的命中区。系统菜单行、编辑窗口和面板使用原生边框。
 
-动效由 `IslandMotion` 和宿主控制。展开采用平滑弹性，收起避免回弹，切页短距离缩放淡入，按钮提供轻微按压和悬停反馈。减少动态效果或启用省电策略时取消空间缩放，保留短淡入。内容自然高度由宿主协调。
+岛内按钮在边框内绘制焦点提示。纯文本输入框将已有的焦点状态传给 `islandInputChrome(focused:)`，原生菜单和数值输入沿用系统焦点。提示需要用户处理时，`IslandStatusLabel` 可同时显示图标和原因。
+
+动效由 `IslandMotion` 和宿主控制。展开采用平滑弹性，收起避免回弹，切页短距离缩放淡入，按钮提供轻微按压和悬停反馈。减少动态效果或启用省电策略时，岛体直接采用目标尺寸，页面保留短淡入。
+
+### 岛内页面高度
+
+[IslandLayout](../App/Application/IslandLayout.swift) 的 `pageSize` 已扣除缺口、工具栏和内边距。[ModuleContent](../App/Views/ModuleContent.swift) 为普通内容提供 [IslandReadingArea](../App/Views/Shared/IslandPageLayout.swift)，按最终宽度测量正文。已有列表、网格或阅读视口的页面由模块安排滚动，避免在同一方向再套滚动层。
+
+需要固定操作时，参考[音量页](../App/Modules/SystemHUD/SystemHUDExpandedView.swift)使用 `IslandReadingPage`。将操作及相邻留白放入 `controls`，正文放入 `content`。底栏参考 [Agent](../App/Modules/Agent/AgentPanelViews.swift) 设置 `controlsAtBottom: true`。需要整体显示的输入和按钮放在同一行，在外层留白之前用 `islandControlRow(focused:)` 标记，传入当前窗口的编辑焦点。短正文按实际高度留位，空正文让出空间。操作区自身超高时可独立滚动，两区无法同时显示时共用一个滚动区。页面目标尺寸直接生效，局部控件沿用各自的动画。
 
 ### 保持唤醒的行内编辑
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared by the rendered grid and its keyboard navigation.
-enum ShelfGridLayout {
+struct ShelfGridLayout {
     static let itemHeight: CGFloat = 110
     static let spacing: CGFloat = 12
     static let gridPadding: CGFloat = 6
@@ -13,6 +13,16 @@ enum ShelfGridLayout {
     static let viewportHeight = itemHeight * 2 + spacing + gridPadding * 2
     static let contentHeight = toolbarHeight + sectionSpacing + viewportHeight
         + panelPadding * 2 + feedbackSpacing + feedbackHeight
+
+    let spacingScale: CGFloat
+    let scrollsControls: Bool
+
+    init(height: CGFloat, minimumGridHeight: CGFloat) {
+        let whitespace = 2 * Self.panelPadding + Self.sectionSpacing + Self.feedbackSpacing
+        let remaining = height - Self.toolbarHeight - Self.feedbackHeight - minimumGridHeight
+        spacingScale = min(1, max(0, remaining / whitespace))
+        scrollsControls = remaining < 0
+    }
 
     static func columns(for width: CGFloat) -> Int {
         max(1, Int((width + spacing) / (116 + spacing)))

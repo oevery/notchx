@@ -1,14 +1,14 @@
 import SwiftUI
 
 struct FullExpandedView: View {
-    let selectedTab: FullExpandedTab
-    var showsInlineBar = true
+    let layout: IslandLayout
+    private var selectedTab: FullExpandedTab { layout.tab }
     var shelf: ShelfStore? = nil
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsInlineBar {
+            if !layout.hasFullExpandedShoulderBarSpace {
                 FullExpandedTopBarView(layout: .inline, selectedTab: selectedTab)
                     .environmentObject(appState)
                     .padding(.bottom, FullExpandedLayout.toolbarSpacing)
@@ -19,11 +19,10 @@ struct FullExpandedView: View {
                 let tab = selectedTab
                 IslandContentScope(state: .fullExpanded, tab: tab) {
                     currentTabContent(for: tab)
-                        .padding(.horizontal, contentHorizontalPadding)
-                        .padding(.bottom, contentBottomPadding)
+                        .modifier(IslandPageLayout(layout: layout))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -32,29 +31,12 @@ struct FullExpandedView: View {
     private func currentTabContent(for tab: FullExpandedTab) -> some View {
         switch tab {
         case .home:
-            HomeScreenView(panels: appState.homePanels, weatherPreferences: appState.weatherPreferences)
+            IslandReadingArea {
+                HomeScreenView(panels: appState.homePanels, weatherPreferences: appState.weatherPreferences,
+                               availableWidth: layout.pageWidth)
+            }
         case .module(let module):
             ModuleContent(module: module, full: true, shelf: shelf)
-        }
-    }
-
-    private var contentHorizontalPadding: CGFloat {
-        switch selectedTab {
-        case .home:
-            return 0
-        case .module(.builtIn(.nowPlaying)):
-            return 4
-        default:
-            return 8
-        }
-    }
-
-    private var contentBottomPadding: CGFloat {
-        switch selectedTab {
-        case .home:
-            return 0
-        default:
-            return FullExpandedLayout.moduleBottomPadding
         }
     }
 }
@@ -74,13 +56,9 @@ struct FullExpandedTopBarView: View {
     var contentWidth: CGFloat = 0
     var notchGap: CGFloat = 0
 
-    private let shoulderHorizontalPadding: CGFloat = 40
-    private let shoulderTopPadding: CGFloat = 2
-    private let shoulderTabSpacing: CGFloat = 8
-    private let iconTabWidth: CGFloat = 36
+    private let shoulderTabSpacing = FullExpandedLayout.toolbarGap
+    private let iconTabWidth = FullExpandedLayout.iconTabWidth
     private let pendingMenuWidth: CGFloat = 24
-    private let trailingControlsSlotWidth: CGFloat = 168
-    private let shoulderLeadingInset: CGFloat = 0
     private let settingsLeadingInset: CGFloat = 4
 
     var body: some View {
@@ -98,11 +76,11 @@ struct FullExpandedTopBarView: View {
     }
 
     private var inlineBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: FullExpandedLayout.toolbarGap) {
             PendingIslandEventsMenu()
             ScrollViewReader { proxy in
                 StableScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: FullExpandedLayout.toolbarGap) {
                         ForEach(visibleTabs) { tab in
                             FullExpandedTabButton(
                                 tab: tab,
@@ -114,7 +92,7 @@ struct FullExpandedTopBarView: View {
                         }
                     }
                     .padding(.horizontal, 2)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, FullExpandedLayout.inlineToolbarBottomPadding)
                 }
                 .onChange(of: selectedTab) { _, newTab in
                     withAnimation(appState.motion.reduced ? nil : appState.motion.content) {
@@ -130,23 +108,21 @@ struct FullExpandedTopBarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             trailingShoulderControls
-                .padding(.bottom, 10)
+                .padding(.bottom, FullExpandedLayout.inlineToolbarBottomPadding)
         }
     }
 
     private var shoulderBar: some View {
         HStack(spacing: 0) {
             leadingShoulderTabs
-                .frame(width: leadingShoulderWidth, alignment: .leading)
 
-            Spacer(minLength: shoulderGapWidth)
+            Color.clear.frame(width: notchGap)
 
             trailingShoulderControls
-                .frame(width: trailingControlsSlotWidth, alignment: .trailing)
+                .frame(width: shoulderWidth, alignment: .trailing)
         }
-        .frame(width: shoulderAvailableWidth, alignment: .top)
-        .padding(.horizontal, shoulderHorizontalPadding)
-        .padding(.top, shoulderTopPadding)
+        .padding(.horizontal, FullExpandedLayout.shoulderHorizontalPadding)
+        .padding(.top, FullExpandedLayout.shoulderTopInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
     }
@@ -197,8 +173,7 @@ struct FullExpandedTopBarView: View {
                 }
             }
         }
-        .frame(width: leadingShoulderWidth, alignment: .leading)
-        .padding(.leading, shoulderLeadingInset)
+        .frame(width: shoulderWidth, alignment: .leading)
         .clipped()
     }
 
@@ -209,7 +184,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: "gearshape.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(IslandPalette.icon)
-                .frame(width: 32, height: 32)
+                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
         }
         .buttonStyle(IslandButtonStyle(.icon))
         .accessibilityLabel(Text("Settings"))
@@ -227,7 +202,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: batteryManager.batteryIconName)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(batteryButtonTint(isSelected: isSelected))
-                .frame(width: 32, height: 32)
+                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
         }
         .buttonStyle(IslandButtonStyle(.icon, selected: isSelected))
         .accessibilityLabel(Text("Battery"))
@@ -245,7 +220,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: isLocked ? "lock.fill" : "lock.open")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isLocked ? IslandPalette.primary : IslandPalette.icon)
-                .frame(width: 32, height: 32)
+                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
         }
         .buttonStyle(IslandButtonStyle(.icon, selected: isLocked))
         .accessibilityLabel(isLocked ? L10n.text("Unlock island") : L10n.text("Lock island open"))
@@ -254,7 +229,7 @@ struct FullExpandedTopBarView: View {
     }
 
     private var trailingShoulderControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: FullExpandedLayout.toolbarGap) {
             lockButton
             if appState.batteryEnabled {
                 batteryButton
@@ -276,7 +251,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: "bell.fill")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isSelected ? IslandPalette.primary : IslandPalette.icon)
-                .frame(width: 32, height: 32)
+                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
                 .overlay(alignment: .topTrailing) {
                     if notificationManager.recentNotifications.isEmpty {
                         EmptyView()
@@ -328,24 +303,13 @@ struct FullExpandedTopBarView: View {
         return min(leadingScrollableWidth, contentWidth)
     }
 
-    private var shoulderAvailableWidth: CGFloat {
-        max(0, contentWidth - (shoulderHorizontalPadding * 2))
-    }
-
-    private var shoulderGapWidth: CGFloat {
-        min(
-            notchGap,
-            max(0, shoulderAvailableWidth - trailingControlsSlotWidth - settingsLeadingInset)
-        )
-    }
-
-    private var leadingShoulderWidth: CGFloat {
-        max(0, shoulderAvailableWidth - shoulderGapWidth - trailingControlsSlotWidth - shoulderLeadingInset)
+    private var shoulderWidth: CGFloat {
+        FullExpandedLayout.shoulderWidth(contentWidth: contentWidth, notchGap: notchGap)
     }
 
     private var leadingScrollableWidth: CGFloat {
         let pendingWidth = appState.pendingIslandEvents.isEmpty ? 0 : pendingMenuWidth + shoulderTabSpacing
-        return max(0, leadingShoulderWidth - iconTabWidth - shoulderTabSpacing - pendingWidth)
+        return max(0, shoulderWidth - iconTabWidth - shoulderTabSpacing - pendingWidth)
     }
 
     private var notificationCountText: String {

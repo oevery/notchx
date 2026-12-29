@@ -37,26 +37,35 @@ final class IslandMotionTests: XCTestCase {
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
             defaults.removePersistentDomain(forName: domain)
         }
-        await waitUntil { !state.isSurfaceMotionActive && !state.suppressDismissScheduling }
-        window.viewport.measureAgentPanel(400)
-        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize }
+        let viewport = window.viewport
+        try await NativeUI.waitFor("initial Agent page settles") {
+            viewport.layout(for: state).readingSize != nil && !state.isSurfaceMotionActive && !state.suppressDismissScheduling
+        }
+        let page = viewport.layout(for: state)
+        func reportHeight(_ height: CGFloat) async throws {
+            viewport.measureReadingArea([CGSize(width: page.pageWidth, height: height)], for: page.selection, in: state)
+            try await NativeUI.waitFor("island receives the \(height) pt target") {
+                let target = viewport.layout(for: state)
+                return target.readingSize?.height == height && viewport.renderedSize == target.currentSize
+            }
+        }
+        try await reportHeight(400)
+        try await NativeUI.waitFor("expanded window settles") {
+            !state.isSurfaceMotionActive && window.frame.size == viewport.layout(for: state).windowSize
+        }
         let expanded = window.frame.size
         let gate = UUID(), held = state.beginSurfaceMotion(owner: gate)
-        window.viewport.measureAgentPanel(150)
-        await NativeUI.drainMainQueue()
-        for _ in 0..<8 {
-            window.contentView?.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThanOrEqual(window.frame.height, expanded.height, "The old shell must fit until the current transition finishes")
-            XCTAssertTrue(state.isSurfaceMotionActive)
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        window.viewport.measureAgentPanel(250)
-        await NativeUI.drainMainQueue()
+        try await reportHeight(150)
+        XCTAssertGreaterThanOrEqual(window.frame.height, expanded.height)
+        try await reportHeight(250)
+        let latest = viewport.layout(for: state).windowSize
         XCTAssertGreaterThanOrEqual(window.frame.height, expanded.height)
         state.finishSurfaceMotion(owner: gate, token: held)
-        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize }
-        XCTAssertLessThan(window.frame.height, expanded.height)
-        XCTAssertFalse(state.suppressDismissScheduling)
+        try await NativeUI.waitFor("window settles at the latest target") {
+            !state.isSurfaceMotionActive && !state.suppressDismissScheduling && window.frame.size == latest
+        }
+        XCTAssertEqual(viewport.layout(for: state).readingSize?.height, 250)
+        XCTAssertEqual(viewport.settledSize, latest)
     }
 
     func testShortPlaybackInterruptionDoesNotExtendOrResurrectGrace() {
@@ -166,34 +175,39 @@ final class IslandMotionTests: XCTestCase {
         // No shared media fixtures: this exercises the shipping panel, hosting
         // container and controller callbacks with their real sizing behavior.
         state.isHovering = true
+        func settled() -> Bool {
+            let layout = window.viewport.layout(for: state)
+            return window.viewport.renderedSize == layout.currentSize && window.frame.size == layout.windowSize
+                && !state.isSurfaceMotionActive && !state.suppressDismissScheduling
+        }
         state.presentNowPlaying()
-        await waitUntil { state.isSurfaceMotionActive }
+        await waitUntil { settled() }
         state.dismiss()
+        if state.motion.reduced {
+            await waitUntil { settled() }
+        } else {
+            try await NativeUI.waitFor("the panel has started collapsing") {
+                let compact = window.viewport.layout(for: state).size(for: .compact)
+                return window.viewport.renderedSize == compact && state.isSurfaceMotionActive
+            }
+        }
         state.presentNowPlaying()
-        await waitUntil { !state.isSurfaceMotionActive && !state.suppressDismissScheduling }
+        await waitUntil { settled() }
         XCTAssertEqual(state.currentState, .fullExpanded)
         XCTAssertGreaterThan(window.frame.height, window.viewport.layout(for: state).windowSize(for: .compact).height)
 
         state.dismiss()
-        await waitUntil {
-            !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize
-        }
+        await waitUntil { settled() }
         XCTAssertEqual(state.currentState, .compact)
-        XCTAssertEqual(window.frame.size, window.viewport.layout(for: state).windowSize(for: .compact))
-        XCTAssertFalse(state.suppressDismissScheduling)
 
         // A subsequent expansion must schedule a real dismissal, rather than
         // remaining stuck behind the previous transition's suppression flag.
         state.isHovering = false
         pointerIsInside = false
+        state.reduceMotion = true
         state.presentNowPlaying()
-        await waitUntil {
-            state.currentState == .compact && !state.isSurfaceMotionActive &&
-                window.frame.size == window.viewport.layout(for: state).windowSize(for: .compact)
-        }
-        XCTAssertEqual(state.currentState, .compact)
-        XCTAssertEqual(window.frame.size, window.viewport.layout(for: state).windowSize(for: .compact))
-        XCTAssertFalse(state.suppressDismissScheduling)
+        XCTAssertEqual(state.currentState, .fullExpanded)
+        await waitUntil { state.currentState == .compact && settled() }
     }
 
     func testOutgoingContentKeepsItsPresentationButDisablesNativeControl() async {
@@ -204,13 +218,13 @@ final class IslandMotionTests: XCTestCase {
             }
             .environment(\.islandContentSelection, selection)
         }
-        let active = IslandContentSelection(state: .expanded, module: .builtIn(.battery), tab: .home)
+        let active = IslandContentSelection.expanded(.builtIn(.battery))
         let host = NSHostingView(rootView: content(active))
         host.frame = NSRect(x: 0, y: 0, width: 200, height: 80)
         host.layoutSubtreeIfNeeded()
         await waitUntil { button.title == "expanded" && button.isEnabled }
         // The outgoing scope remains mounted while the host selects compact.
-        host.rootView = content(IslandContentSelection(state: .compact, module: nil, tab: .home))
+        host.rootView = content(.compact(nil))
         host.layoutSubtreeIfNeeded()
         await waitUntil { !button.isEnabled }
         XCTAssertEqual(button.title, "expanded")

@@ -16,7 +16,7 @@ struct IslandMotion {
     var content: Animation { .easeInOut(duration: contentDuration) }
     // A collapsing shell must never undershoot its final content width.
     var collapse: Animation { .easeOut(duration: (reduced ? 0.1 : 0.18) * scale) }
-    var resize: Animation { .easeInOut(duration: (reduced ? 0.08 : 0.14) * scale) }
+    var resize: Animation { .easeInOut(duration: 0.14 * scale) }
     var artwork: Animation {
         reduced ? .easeOut(duration: 0.1 * scale) : .smooth(duration: 0.26 * scale)
     }
@@ -50,13 +50,6 @@ struct IslandTransitionCompletions {
         guard pending.removeValue(forKey: owner) != nil else { return false }
         return pending.isEmpty
     }
-}
-
-/// Current host selection is separate from each outgoing view's captured selection.
-struct IslandContentSelection: Equatable {
-    let state: IslandState
-    let module: ActiveModule?
-    let tab: FullExpandedTab
 }
 
 private struct IslandContentSelectionKey: EnvironmentKey {
@@ -131,10 +124,15 @@ struct IslandContentScope<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     private var active: Bool {
-        guard parentActive, let selection, selection.state == state else { return false }
-        if let tab { return selection.tab == tab }
-        if let module { return selection.module == module }
-        return true
+        guard parentActive, let selection else { return false }
+        switch (state, selection) {
+        case (.compact, .compact(let current)), (.expanded, .expanded(let current)):
+            return module == nil || current == module
+        case (.fullExpanded, .fullExpanded(let current)):
+            return tab == nil || current == tab
+        default:
+            return false
+        }
     }
 
     var body: some View {

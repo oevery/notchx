@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct TeleprompterCompactView: View {
+    @Environment(\.islandContentActive) private var contentActive
+    @Environment(\.islandMotion) private var motion
     @ObservedObject private var manager = TeleprompterManager.shared
     @ObservedObject private var speech = TeleprompterManager.shared.speechRecognizer
 
@@ -9,7 +11,7 @@ struct TeleprompterCompactView: View {
             Image(systemName: iconName)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(.white.opacity(manager.isPlaying ? 0.9 : 0.45))
-                .symbolEffect(.pulse, isActive: manager.isPlaying)
+                .symbolEffect(.pulse, isActive: contentActive && manager.isPlaying && !motion.reduced)
 
             Text(label)
                 .font(.system(size: 11, weight: .medium))

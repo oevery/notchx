@@ -92,6 +92,24 @@ final class ShelfLayoutTests: XCTestCase {
         }
     }
 
+    func testShortShelfScrollsToTheCompleteUndoAction() async throws {
+        try await withShelf(count: 12, height: 48) { store, _, host, window, items in
+            store.requestRemoval([items[0]])
+            let undo = try await NativeUI.waitForElement(in: host, id: "shelf-undo")
+            let search = NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }.first
+            let scroll = try XCTUnwrap(search?.enclosingScrollView)
+            let viewport = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+            let document = try XCTUnwrap(scroll.documentView)
+            document.scroll(NSPoint(x: 0, y: ShelfGridLayout.toolbarHeight))
+            try await NativeUI.waitFor("undo fully visible in file viewport", in: host) {
+                guard let frame = undo.accessibilityFrame?() else { return false }
+                return !frame.isEmpty && viewport.contains(frame) && window.frame.contains(frame)
+            }
+            XCTAssertEqual(undo.accessibilityPerformPress?(), true)
+            try await NativeUI.waitFor("file restored", in: host) { store.visibleItems.count == items.count }
+        }
+    }
+
     func testGridKeyboardRangeRemovalAndUndoPreserveItemsAndScrollToFocus() async throws {
         try await withShelf(count: 30, height: 270) { store, _, host, window, items in
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-file-scroll")

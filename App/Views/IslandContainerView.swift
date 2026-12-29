@@ -35,9 +35,7 @@ struct IslandContainerView: View {
         .environment(\.playbackArtworkTrackID, appState.playbackArtworkTrackID)
         .environment(\.islandMotion, appState.motion)
         .environment(\.islandAppearance, appearance)
-        .environment(\.islandContentSelection, IslandContentSelection(
-            state: layout.currentState, module: layout.currentState == .compact ? layout.compactModule : layout.activeModule,
-            tab: layout.tab))
+        .environment(\.islandContentSelection, layout.selection)
         .onAppear {
             viewport.renderedSize = targetSurface.size
             renderedSurface = targetSurface
@@ -176,7 +174,7 @@ struct IslandContainerView: View {
         let animation = previous.state == target.state ? appState.motion.resize
             : target.state == .compact ? appState.motion.collapse : appState.motion.surface
         let token = appState.beginSurfaceMotion(owner: viewport.owner)
-        withAnimation(animation, completionCriteria: .removed) {
+        withAnimation(appState.motion.reduced ? nil : animation, completionCriteria: .removed) {
             renderedSurface = target
         } completion: {
             Task { @MainActor in appState.finishSurfaceMotion(owner: viewport.owner, token: token) }
@@ -218,9 +216,8 @@ struct IslandContainerView: View {
 
     private func expandedIslandLayout(for state: IslandState, layout: IslandLayout) -> some View {
         let surfaceSize = layout.currentSize
-        let shoulderHeight = min(layout.currentContentTopInset, surfaceSize.height)
-        let contentWidth = min(layout.currentContentSize.width, surfaceSize.width)
-        let contentHeight = max(0, surfaceSize.height - shoulderHeight)
+        let shoulderHeight = layout.currentContentTopInset
+        let contentWidth = layout.currentContentSize.width
 
         return VStack(spacing: 0) {
             if layout.hasFullExpandedShoulderBarSpace {
@@ -244,7 +241,7 @@ struct IslandContainerView: View {
                 .padding(.bottom, layout.contentBottomPadding)
                 .frame(
                     width: contentWidth,
-                    height: contentHeight,
+                    height: layout.currentContentSize.height,
                     alignment: .top
                 )
                 .clipped()
@@ -260,11 +257,9 @@ struct IslandContainerView: View {
         case .compact:
             EmptyView()
         case .expanded:
-            ExpandedView(module: layout.activeModule)
-                .scaleEffect(layout.expandedContentScale, anchor: .top)
-                .padding(.top, layout.expandedContentTopOffset)
+            ExpandedView(layout: layout)
         case .fullExpanded:
-            FullExpandedView(selectedTab: layout.tab, showsInlineBar: !layout.hasFullExpandedShoulderBarSpace, shelf: shelf)
+            FullExpandedView(layout: layout, shelf: shelf)
         }
     }
 

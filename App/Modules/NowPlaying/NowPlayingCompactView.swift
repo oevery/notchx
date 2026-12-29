@@ -2,46 +2,63 @@ import AppKit
 import SwiftUI
 
 struct NowPlayingCompactView: View {
-    let wide: Bool
-    @EnvironmentObject var appState: AppState
+    let layout: IslandLayout
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.islandContentActive) private var contentActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var manager = NowPlayingManager.shared
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: appState.presentNowPlaying) { albumHint }
-                .buttonStyle(.plain)
-                .help(L10n.text("Open playback page"))
-
-            if wide && !manager.title.isEmpty {
-                Button(action: appState.presentNowPlaying) {
-                    Text(manager.title)
-                        .contentTransition(.opacity)
-                        .animation(reduceMotion ? .easeOut(duration: 0.1) : appState.contentSwapAnimation, value: manager.title)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text("Open playback page"))
+        if layout.shouldUseMinimalCompactLayout || layout.usesWideCompactLayout {
+            Button(action: appState.presentNowPlaying) {
+                musicRow.contentShape(Rectangle())
             }
-
-            Spacer(minLength: 0)
-            playbackHint
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("compact-open-playback")
+            .accessibilityLabel(L10n.text("Open playback page"))
+            .accessibilityValue([manager.title, L10n.text(manager.isPlaying ? "Playing" : "Paused")]
+                .filter { !$0.isEmpty }.joined(separator: ", "))
+            .help(L10n.text("Open playback page"))
         }
     }
 
-    private var compactArtSize: CGFloat {
-        wide ? 22 : 24
+    @ViewBuilder private var musicRow: some View {
+        if layout.shouldUseMinimalCompactLayout {
+            CompactSideSlots(
+                centerGapWidth: layout.compactMinimalCenterGapWidth,
+                sideWidth: layout.compactSideSlotWidth,
+                leading: AnyView(CompactSlot(kind: .artwork) { size in
+                    PlaybackArtworkImage(image: manager.albumArt, size: size,
+                                         cornerRadius: Constants.compactArtworkCornerRadius)
+                }),
+                trailing: AnyView(spectrum)
+            )
+        } else {
+            HStack(spacing: 8) {
+                PlaybackArtworkImage(image: manager.albumArt, size: 22, cornerRadius: 11)
+                if !manager.title.isEmpty {
+                    Text(manager.title)
+                        .contentTransition(.opacity)
+                        .animation(appState.contentSwapAnimation, value: manager.title)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(IslandPalette.label)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                spectrum
+            }
+        }
     }
 
-    private var albumHint: some View {
-        PlaybackArtworkImage(image: manager.albumArt, size: compactArtSize, cornerRadius: compactArtSize / 2)
-    }
-
-    @ViewBuilder
-    private var playbackHint: some View {
-        NowPlayingPlaybackCompactButton()
+    private var spectrum: some View {
+        CompactSlot(kind: .indicator) { _ in
+            EqualizerBarsView(isPlaying: manager.isPlaying,
+                              animates: contentActive && !reduceMotion && !appState.shouldReduceMotion,
+                              barColor: manager.albumArtColor ?? .white)
+                .frame(width: 16, height: 16)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -50,7 +67,9 @@ struct NowPlayingCompactView: View {
 final class CompactAudioSpectrumView: NSView {
     private static let barWidth: CGFloat = 2.5
     private static let barSpacing: CGFloat = 2
-    private static let barCount = 4
+    private static let stillScales: [CGFloat] = [0.55, 1, 0.45, 0.8]
+    private static let barCount = stillScales.count
+    private static let pausedScales = Array(repeating: CGFloat(0.35), count: barCount)
     private static let barHeight: CGFloat = 14
     private var barLayers: [CAShapeLayer] = []
     private var barScales: [CGFloat] = []
@@ -89,7 +108,7 @@ final class CompactAudioSpectrumView: NSView {
             ).cgPath
 
             barLayers.append(barLayer)
-            barScales.append(0.35)
+            barScales.append(1)
             layer?.addSublayer(barLayer)
         }
         needsLayout = true
@@ -123,27 +142,43 @@ final class CompactAudioSpectrumView: NSView {
         }
     }
 
-    func setPlaying(_ isPlaying: Bool) {
-        if isPlaying {
+    func setPlayback(isPlaying: Bool, animates: Bool) {
+        if isPlaying && animates {
             startAnimating()
-        } else {
-            stopAnimating()
+            return
         }
+
+        let wasAnimating = animationTimer != nil
+        let scales = isPlaying ? Self.stillScales : Self.pausedScales
+        let cancelSettle = !animates && !isPlaying && barLayers.contains { $0.animation(forKey: "settle") != nil }
+        guard wasAnimating || scales != barScales || cancelSettle else { return }
+        animationTimer?.invalidate()
+        animationTimer = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, bar) in barLayers.enumerated() {
+            bar.removeAllAnimations()
+            bar.transform = CATransform3DMakeScale(1, scales[index], 1)
+            if wasAnimating && animates {
+                let settle = CABasicAnimation(keyPath: "transform.scale.y")
+                settle.fromValue = barScales[index]
+                settle.toValue = scales[index]
+                settle.duration = 0.15
+                bar.add(settle, forKey: "settle")
+            }
+        }
+        CATransaction.commit()
+        barScales = scales
     }
 
     private func startAnimating() {
         guard animationTimer == nil else { return }
+        for bar in barLayers { bar.removeAllAnimations() }
 
         animationTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             self?.updateBars()
         }
         updateBars()
-    }
-
-    private func stopAnimating() {
-        animationTimer?.invalidate()
-        animationTimer = nil
-        resetBars()
     }
 
     private func updateBars() {
@@ -165,94 +200,19 @@ final class CompactAudioSpectrumView: NSView {
             barLayer.add(animation, forKey: "scaleY")
         }
     }
-
-    private func resetBars() {
-        for (index, barLayer) in barLayers.enumerated() {
-            barLayer.removeAllAnimations()
-            barLayer.transform = CATransform3DMakeScale(1, 0.35, 1)
-            barScales[index] = 0.35
-        }
-    }
 }
 
-struct EqualizerBarsView: NSViewRepresentable {
+private struct EqualizerBarsView: NSViewRepresentable {
     let isPlaying: Bool
-    var barColor: NSColor = .white
+    let animates: Bool
+    let barColor: NSColor
 
     func makeNSView(context: Context) -> CompactAudioSpectrumView {
-        let spectrumView = CompactAudioSpectrumView()
-        spectrumView.updateBarColor(barColor)
-        spectrumView.setPlaying(isPlaying)
-        return spectrumView
+        CompactAudioSpectrumView()
     }
 
     func updateNSView(_ nsView: CompactAudioSpectrumView, context: Context) {
         nsView.updateBarColor(barColor)
-        nsView.setPlaying(isPlaying)
-    }
-}
-
-struct NowPlayingPlaybackCompactButton: View {
-    @Environment(\.islandContentActive) private var contentActive
-    @EnvironmentObject var appState: AppState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var manager = NowPlayingManager.shared
-
-    var body: some View {
-        let action = CompactPlaybackAction(isPlaying: manager.isPlaying)
-        Button {
-            appState.beginCompactControlInteraction()
-            manager.togglePlayPause()
-        } label: {
-            CompactSlot(kind: .indicator) { _ in
-                CompactPlaybackIndicator(action: action,
-                    animatesSpectrum: contentActive && !reduceMotion && !appState.shouldReduceMotion,
-                    barColor: manager.albumArtColor ?? .white)
-                .animation(reduceMotion ? .easeOut(duration: 0.08) : appState.motion.feedback, value: action)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(action.title)
-        .disabled(!manager.hasControllableTrack)
-        .allowsHitTesting(!manager.isControlPending)
-        .hoverPointer()
-    }
-}
-
-enum CompactPlaybackAction {
-    case play, pause
-
-    init(isPlaying: Bool) {
-        self = isPlaying ? .pause : .play
-    }
-
-    var symbol: String { self == .pause ? "pause.fill" : "play.fill" }
-    var title: String { self == .pause ? L10n.text("Pause") : L10n.text("Play") }
-}
-
-/// All playback states occupy one centered footprint inside CompactSlot.
-struct CompactPlaybackIndicator: View {
-    let action: CompactPlaybackAction
-    let animatesSpectrum: Bool
-    var barColor: NSColor = .white
-
-    var body: some View {
-        ZStack {
-            HStack(spacing: 2) {
-                Image(systemName: action.symbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(IslandPalette.primary)
-                    .frame(width: 8, height: 18)
-                if action == .pause {
-                    EqualizerBarsView(isPlaying: animatesSpectrum, barColor: barColor)
-                        .frame(width: 16, height: 16)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .id(action)
-            .transition(.opacity)
-        }
-        .frame(width: Constants.compactSlotContentSize, height: 18)
+        nsView.setPlayback(isPlaying: isPlaying, animates: animates)
     }
 }

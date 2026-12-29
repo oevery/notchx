@@ -44,16 +44,29 @@ final class IslandDesignTests: XCTestCase {
                              luminance(IslandPalette.secondary.color(for: IslandAppearance())))
     }
 
-    func testCompactPlaybackActionMatchesPlaybackState() {
-        let playing = CompactPlaybackAction(isPlaying: true)
-        XCTAssertEqual(playing, .pause)
-        XCTAssertEqual(playing.symbol, "pause.fill")
-        XCTAssertEqual(playing.title, L10n.text("Pause"))
+    func testCompactSpectrumDistinguishesPausedAndReducedMotionPlayback() throws {
+        let spectrum = CompactAudioSpectrumView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+        let bars = try XCTUnwrap(spectrum.layer?.sublayers)
+        XCTAssertFalse(bars.isEmpty)
+        var animatedBarCount: Int {
+            bars.filter { $0.animationKeys()?.isEmpty == false }.count
+        }
 
-        let paused = CompactPlaybackAction(isPlaying: false)
-        XCTAssertEqual(paused, .play)
-        XCTAssertEqual(paused.symbol, "play.fill")
-        XCTAssertEqual(paused.title, L10n.text("Play"))
+        spectrum.setPlayback(isPlaying: true, animates: true)
+        XCTAssertEqual(animatedBarCount, bars.count)
+
+        spectrum.setPlayback(isPlaying: false, animates: true)
+        XCTAssertTrue(bars.allSatisfy { $0.transform.m22 < 0.5 })
+        XCTAssertEqual(animatedBarCount, bars.count)
+        spectrum.setPlayback(isPlaying: false, animates: false)
+        XCTAssertEqual(animatedBarCount, 0)
+
+        spectrum.setPlayback(isPlaying: true, animates: false)
+        XCTAssertGreaterThan(Set(bars.map { $0.transform.m22 }).count, 1)
+        XCTAssertEqual(animatedBarCount, 0)
+        spectrum.setPlayback(isPlaying: false, animates: false)
+        XCTAssertEqual(Set(bars.map { $0.transform.m22 }).count, 1)
+        XCTAssertEqual(animatedBarCount, 0)
     }
 
     func testBasicControlSizesMapToNativeAndSharedIslandMetrics() {
@@ -115,7 +128,7 @@ final class IslandDesignTests: XCTestCase {
             .padding(24)
             .background(Color(nsColor: .windowBackgroundColor))
             .environmentObject(state).basicControlSize(.regular))
-        let window = offscreenWindow(host, appearance: appearance, size: CGSize(width: 680, height: 590))
+        let window = NativeUI.offscreenWindow(host, appearance: appearance, size: CGSize(width: 680, height: 590))
         defer { window.close() }
         var frames: [CGRect] = []
         for title in titles {
@@ -146,7 +159,7 @@ final class IslandDesignTests: XCTestCase {
                 "\(title) on \(appearance.name.rawValue) must contrast with the settings card")
             let attachment = XCTAttachment(image: NSImage(cgImage: fragment, size: .zero))
             attachment.name = "\(appearance.name.rawValue)-\(title)"
-            attachment.lifetime = captureEvidence ? .keepAlways : .deleteOnSuccess
+            attachment.lifetime = NativeUI.captureImages ? .keepAlways : .deleteOnSuccess
             add(attachment)
         }
         XCTAssertFalse(window.isVisible)
@@ -167,7 +180,7 @@ final class IslandDesignTests: XCTestCase {
                     menu("reference", shared: false)
                     menu("shared", shared: true)
                 }.environmentObject(state).basicControlSize(size).disabled(!isEnabled))
-                let window = offscreenWindow(host, appearance: dark, size: CGSize(width: 300, height: 80))
+                let window = NativeUI.offscreenWindow(host, appearance: dark, size: CGSize(width: 300, height: 80))
                 defer { window.close() }
                 func nativeButton(_ id: String) -> NSPopUpButton? {
                     NativeUI.nativeViews(in: host).compactMap { $0 as? NSPopUpButton }
@@ -201,7 +214,7 @@ final class IslandDesignTests: XCTestCase {
                 }
                 let attachment = XCTAttachment(image: beforeAndAfter)
                 attachment.name = "menu-\(size)-\(isEnabled ? "enabled" : "disabled")-before-after"
-                attachment.lifetime = captureEvidence ? .keepAlways : .deleteOnSuccess
+                attachment.lifetime = NativeUI.captureImages ? .keepAlways : .deleteOnSuccess
                 add(attachment)
             }
         }
@@ -237,18 +250,6 @@ final class IslandDesignTests: XCTestCase {
         let domain = "app.notchx.tests.island-render." + UUID().uuidString
         return (AppState(preferenceStore: UserDefaults(suiteName: domain)!, preferenceDomainName: domain), domain)
     }
-
-    private func offscreenWindow(_ host: NSView, appearance: NSAppearance, size: CGSize) -> NSWindow {
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
-                              styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.appearance = appearance
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        return window
-    }
-
-    private var captureEvidence: Bool { ProcessInfo.processInfo.environment["NOTCHX_CAPTURE_TEST_IMAGES"] == "1" }
 
     private func pixelLuminance(in bitmap: NSBitmapImageRep, x: Int, y: Int) -> Double? {
         guard (0..<bitmap.pixelsWide).contains(x), (0..<bitmap.pixelsHigh).contains(y),

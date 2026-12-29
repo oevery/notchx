@@ -11,58 +11,24 @@ struct ConnectivityExpandedView: View {
     @Environment(\.islandPresentationState) private var presentationState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            primaryStatus
+        Group {
             if (presentationState ?? appState.currentState) == .fullExpanded {
-                HStack {
-                    Button(L10n.text("Bluetooth Settings")) { PermissionsManager.shared.openBluetoothSettings(fromIsland: appState) }
-                    Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }
-                }
-                .buttonStyle(IslandButtonStyle(.secondary))
-                .basicControlSize(.small)
-            }
-
-            // Connected devices list (full expanded)
-            if (presentationState ?? appState.currentState) == .fullExpanded && (!bluetooth.connectedDevices.isEmpty || wifi.isConnected) {
-                Divider().background(.white.opacity(0.2))
-
-                ForEach(bluetooth.connectedDevices) { device in
-                    HStack(spacing: 8) {
-                        Image(systemName: device.deviceType.iconName)
-                            .font(.system(size: 14))
-                            .foregroundStyle(IslandPalette.secondary)
-                            .frame(width: 20)
-
-                        Text(device.name)
-                            .font(.system(size: 12))
-                            .foregroundStyle(IslandPalette.label)
-
-                        Spacer()
-                        Text(device.batteryLevel.map { L10n.format("Battery %d%%", $0) } ?? L10n.text("Battery unavailable"))
-                            .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 6, height: 6)
+                IslandReadingPage {
+                    VStack(alignment: .leading, spacing: 8) {
+                        primaryStatus
+                        HStack {
+                            Button(L10n.text("Bluetooth Settings")) { PermissionsManager.shared.openBluetoothSettings(fromIsland: appState) }
+                            Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }
+                        }
+                        .buttonStyle(IslandButtonStyle(.secondary))
+                        .basicControlSize(.small)
                     }
+                    .padding(.bottom, 8)
+                } content: {
+                    devices
                 }
-
-                // WiFi info
-                if wifi.isConnected {
-                    let ssid = wifi.ssid ?? L10n.text("Wi-Fi network")
-                    HStack(spacing: 8) {
-                        Image(systemName: wifi.signalIconName)
-                            .font(.system(size: 14))
-                            .foregroundStyle(IslandPalette.secondary)
-                            .frame(width: 20)
-
-                        Text(ssid)
-                            .font(.system(size: 12))
-                            .foregroundStyle(IslandPalette.label)
-
-                        Spacer()
-                    }
-                }
+            } else {
+                primaryStatus
             }
         }
         .onChange(of: contentActive && appState.connectivityEnabled && (presentationState ?? appState.currentState) == .fullExpanded,
@@ -75,6 +41,49 @@ struct ConnectivityExpandedView: View {
             Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: (presentationState ?? appState.currentState) == .fullExpanded ? .topLeading : .center)
+    }
+
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !bluetooth.connectedDevices.isEmpty || wifi.isConnected { IslandDivider() }
+            ForEach(bluetooth.connectedDevices) { device in
+                HStack(spacing: 8) {
+                    Image(systemName: device.deviceType.iconName)
+                        .font(.system(size: 14))
+                        .foregroundStyle(IslandPalette.secondary)
+                        .frame(width: 20)
+
+                    Text(device.name)
+                        .font(IslandTypography.secondary)
+                        .foregroundStyle(IslandPalette.label)
+
+                    Spacer()
+                    Text(device.batteryLevel.map { L10n.format("Battery %d%%", $0) } ?? L10n.text("Battery unavailable"))
+                        .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
+
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 6, height: 6)
+                }
+            }
+
+            // WiFi info
+            if wifi.isConnected {
+                let ssid = wifi.ssid ?? L10n.text("Wi-Fi network")
+                HStack(spacing: 8) {
+                    Image(systemName: wifi.signalIconName)
+                        .font(.system(size: 14))
+                        .foregroundStyle(IslandPalette.secondary)
+                        .frame(width: 20)
+
+                    Text(ssid)
+                        .font(IslandTypography.secondary)
+                        .foregroundStyle(IslandPalette.label)
+
+                    Spacer()
+                }
+            }
+        }
     }
 
     private func openWiFiSettings() {
@@ -137,13 +146,13 @@ struct ConnectivityExpandedView: View {
                     .foregroundColor(statusColor)
 
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(IslandTypography.heading)
+                    .foregroundStyle(IslandPalette.primary)
                     .lineLimit(1)
 
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 11))
+                        .font(IslandTypography.metadata)
                         .foregroundStyle(IslandPalette.secondary)
                         .lineLimit(1)
                 }

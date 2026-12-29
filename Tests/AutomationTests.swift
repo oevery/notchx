@@ -847,8 +847,7 @@ private struct VolumeTestPage: View {
                 SystemHUDExpandedView(media: media)
             }
             .environmentObject(state)
-            .environment(\.islandContentSelection, IslandContentSelection(
-                state: layout.currentState, module: layout.activeModule, tab: layout.tab))
+            .environment(\.islandContentSelection, layout.selection)
         }
     }
 }

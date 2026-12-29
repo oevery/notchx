@@ -35,13 +35,11 @@ struct SystemHUDExpandedView: View {
             Image(systemName: iconName)
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundColor(.white)
-                .scaleEffect(overshootScale)
+                .scaleEffect(appState.shouldReduceMotion ? 1 : overshootScale)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(L10n.text(label))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
+                    IslandSectionHeading(title: Text(L10n.text(label)))
 
                     Spacer()
 
@@ -63,6 +61,19 @@ struct SystemHUDExpandedView: View {
     }
 
     private var fullExpandedVolumeView: some View {
+        IslandReadingPage {
+            outputControls.padding(.bottom, 10)
+        } content: {
+            volumeDetails
+        }
+        .onAppear { volumeManager.refreshOutputDevices() }
+        .onChange(of: contentActive && appState.volumeHUDEnabled, initial: true) { _, active in
+            media.setVisible(active, owner: mediaOwner)
+        }
+        .onDisappear { media.setVisible(false, owner: mediaOwner) }
+    }
+
+    private var outputControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 let devices = volumeManager.outputDevices
@@ -80,13 +91,11 @@ struct SystemHUDExpandedView: View {
                 Image(systemName: volumeManager.volumeIconName)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(.white)
-                    .scaleEffect(overshootScale)
+                    .scaleEffect(appState.shouldReduceMotion ? 1 : overshootScale)
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text("System Volume")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white)
+                        IslandSectionHeading(title: Text("System Volume"))
                         Spacer()
                         Text("\(volumeManager.volumePercentage)%")
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
@@ -96,7 +105,11 @@ struct SystemHUDExpandedView: View {
                         .disabled(!volumeManager.canSetVolume)
                 }
             }
+        }
+    }
 
+    private var volumeDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text(volumeManager.outputDeviceName)
                 .font(IslandTypography.metadata)
                 .foregroundStyle(IslandPalette.tertiary)
@@ -106,15 +119,11 @@ struct SystemHUDExpandedView: View {
                     .foregroundStyle(IslandPalette.secondary)
             }
             if let error = volumeManager.controlError {
-                Text(error).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
+                IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
             }
 
-            Divider()
-                .overlay(.white.opacity(0.15))
-
-            Text("Media Apps")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(IslandPalette.label)
+            IslandDivider()
+            IslandSectionHeading(title: Text("Media Apps"))
             Text("Media app sliders support selected players and browser media only. They are not a system-wide app mixer.")
                 .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
 
@@ -124,24 +133,13 @@ struct SystemHUDExpandedView: View {
                     .foregroundStyle(IslandPalette.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                StableScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        ForEach(media.mediaAppVolumes.prefix(5)) { app in
-                            MediaAppVolumeRow(app: app) { newValue in
-                                media.setMediaAppVolume(appID: app.id, volume: newValue)
-                            }
-                        }
+                ForEach(media.mediaAppVolumes) { app in
+                    MediaAppVolumeRow(app: app) { newValue in
+                        media.setMediaAppVolume(appID: app.id, volume: newValue)
                     }
-                    .padding(.trailing, 2)
                 }
-                .frame(maxHeight: 106)
             }
         }
-        .onAppear { volumeManager.refreshOutputDevices() }
-        .onChange(of: contentActive && appState.volumeHUDEnabled, initial: true) { _, active in
-            media.setVisible(active, owner: mediaOwner)
-        }
-        .onDisappear { media.setVisible(false, owner: mediaOwner) }
     }
 
     private var iconName: String {
@@ -182,6 +180,7 @@ struct SystemHUDExpandedView: View {
     }
 
     private func triggerOvershoot() {
+        guard !appState.shouldReduceMotion else { return }
         withAnimation(Constants.overshootBounce) {
             overshootScale = 1.15
         }

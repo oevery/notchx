@@ -413,7 +413,7 @@ final class ToolsTests: XCTestCase {
             window.contentView = host
             window.orderFront(nil)
             defer { window.contentView = nil; window.close() }
-            let picker = try await durationPicker(in: host)
+            let picker = try await NativeUI.waitForMenuButton(in: host, id: "keep-awake-duration")
             let menu = try XCTUnwrap(picker.menu)
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 window.appearance = NSAppearance(named: appearance)
@@ -425,7 +425,7 @@ final class ToolsTests: XCTestCase {
             _ = try await NativeUI.waitForElement(in: host, id: "keep-awake-edit-custom")
             await NativeUI.drainMainQueue()
             XCTAssertEqual(picker.selectedItem?.title, KeepAwakeDuration.custom.title)
-            XCTAssertNil(NativeUI.find(in: host, id: "keep-awake-custom-minutes"))
+            XCTAssertNil(customMinutesField(in: host))
             NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: NSMenu())
             XCTAssertFalse(state.isControlInteractionActive)
             let delegate = try XCTUnwrap(menu.delegate)
@@ -447,23 +447,22 @@ final class ToolsTests: XCTestCase {
             let host = NSHostingView(rootView: ToolsView(manager: manager).environmentObject(state)
                 .environment(\.colorScheme, .dark)
                 .frame(width: 578, height: 158))
-            let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 578, height: 158),
-                styleMask: [.titled], backing: .buffered, defer: false)
+            let window = IslandPanel()
+            window.setFrame(NSRect(x: 100, y: 100, width: 578, height: 158), display: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = host
             window.makeKeyAndOrderFront(nil)
             defer { window.contentView = nil; window.close() }
-            let picker = try await durationPicker(in: host)
+            try await NativeUI.waitFor("tools panel becomes key") { window.isKeyWindow }
+            let picker = try await NativeUI.waitForMenuButton(in: host, id: "keep-awake-duration")
             for confirms in [false, true] {
                 let option = try XCTUnwrap(picker.itemArray.first { $0.title == KeepAwakeDuration.custom.title })
                 XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(option.action), to: option.target, from: option))
-                _ = try await NativeUI.waitForElement(in: host, id: "keep-awake-custom-minutes")
-                let field = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }
-                    .first { $0.accessibilityIdentifier() == "keep-awake-custom-minutes" })
-                XCTAssertTrue(field.window === window)
-                try await NativeUI.waitFor("minutes receive first responder") { field.currentEditor() != nil }
-                let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                try await NativeUI.waitFor("minutes receive first responder", in: host) {
+                    guard let field = self.customMinutesField(in: host) else { return false }
+                    return field.window === window && field.currentEditor() != nil
+                }
+                let editor = try XCTUnwrap(customMinutesField(in: host)?.currentEditor() as? NSTextView)
                 editor.insertText("37", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
                 XCTAssertEqual(state.keepAwakeDuration, .thirtyMinutes)
                 XCTAssertEqual(state.keepAwakeCustomMinutes, 90)
@@ -487,10 +486,9 @@ final class ToolsTests: XCTestCase {
         }
     }
 
-    private func durationPicker(in host: NSView) async throws -> NSPopUpButton {
-        _ = try await NativeUI.waitForElement(in: host, id: "keep-awake-duration")
-        return try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSPopUpButton }
-            .first { $0.accessibilityIdentifier() == "keep-awake-duration" })
+    private func customMinutesField(in host: NSView) -> NSTextField? {
+        NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }
+            .first { $0.accessibilityIdentifier() == "keep-awake-custom-minutes" }
     }
 
     func testToolViewsFitHostBudgetAndCompactCountdownFitsMusicSideSlot() async throws {
@@ -539,7 +537,11 @@ final class ToolsTests: XCTestCase {
                         .write(to: root.appendingPathComponent("\(language)-\(variant).png"))
                     if !locked {
                         if variant != "forever" {
-                            let picker = try NativeUI.frame(in: snapshot, id: "keep-awake-duration")
+                            @MainActor func pickerFrame() throws -> CGRect {
+                                let popup = NativeUI.elements(in: snapshot).first { $0.accessibilityRole?() == .popUpButton }
+                                return try XCTUnwrap(popup?.accessibilityFrame?())
+                            }
+                            let picker = try pickerFrame()
                             XCTAssertLessThanOrEqual(picker.width, 164)
                             let start = try NativeUI.frame(in: snapshot, id: "keep-awake-start")
                             XCTAssertEqual(picker.height, BasicControlSize.regular.islandHeight, accuracy: 1)
@@ -555,10 +557,10 @@ final class ToolsTests: XCTestCase {
                                 XCTAssertGreaterThanOrEqual(awakeTitle.minY, picker.maxY)
                                 let trigger = try XCTUnwrap(NativeUI.find(in: snapshot, id: "keep-awake-edit-custom"))
                                 XCTAssertEqual(trigger.accessibilityPerformPress?(), true)
-                                _ = try await NativeUI.waitForElement(in: snapshot, id: "keep-awake-custom-done")
-                                let done = try NativeUI.frame(in: snapshot, id: "keep-awake-custom-done")
+                                let doneButton = try await NativeUI.waitForElement(in: snapshot, id: "keep-awake-custom-done")
+                                let done = try XCTUnwrap(doneButton.accessibilityFrame?())
                                 let cancel = try NativeUI.frame(in: snapshot, id: "keep-awake-custom-cancel")
-                                let editedPicker = try NativeUI.frame(in: snapshot, id: "keep-awake-duration")
+                                let editedPicker = try pickerFrame()
                                 let editedTitle = try NativeUI.frame(in: snapshot, id: "tools-awake-title")
                                 XCTAssertEqual(editedTitle, awakeTitle)
                                 XCTAssertEqual(editedPicker.minY, picker.minY, accuracy: 1)

@@ -24,7 +24,7 @@ enum BasicControlSize: CaseIterable {
 
     var swiftUISize: ControlSize { self == .small ? .small : .regular }
     var appKitSize: NSControl.ControlSize { self == .small ? .small : .regular }
-    var islandHeight: CGFloat { self == .small ? 24 : 32 }
+    var islandHeight: CGFloat { self == .small ? 24 : Constants.islandControlHeight }
     var horizontalInset: CGFloat { self == .small ? 7 : 10 }
     var verticalInset: CGFloat { self == .small ? 3 : 5 }
     var islandRadius: CGFloat { self == .small ? 7 : 9 }
@@ -35,8 +35,8 @@ enum BasicControlSize: CaseIterable {
 extension View {
     func basicControlSize(_ size: BasicControlSize) -> some View { controlSize(size.swiftUISize) }
 
-    func islandInputChrome(insetsContent: Bool = true) -> some View {
-        modifier(IslandInputChrome(insetsContent: insetsContent))
+    func islandInputChrome(insetsContent: Bool = true, focused: Bool = false) -> some View {
+        modifier(IslandInputChrome(insetsContent: insetsContent, focused: focused))
     }
 }
 
@@ -45,6 +45,7 @@ private struct IslandInputChrome: ViewModifier {
     @Environment(\.islandAppearance) private var appearance
     @Environment(\.isEnabled) private var isEnabled
     let insetsContent: Bool
+    let focused: Bool
 
     func body(content: Content) -> some View {
         let paint = IslandActionPaint(isPrimary: false, isEnabled: isEnabled, isHovered: false,
@@ -61,6 +62,7 @@ private struct IslandInputChrome: ViewModifier {
                     .overlay { shape.strokeBorder(paint.border, lineWidth: 1) }
                     .allowsHitTesting(false)
             }
+            .overlay { paint.focusRing(in: shape, focused: focused) }
     }
 }
 
@@ -288,7 +290,7 @@ struct IslandDivider: View {
 }
 
 enum IslandTypography {
-    static let heading = Font.system(size: 13, weight: .medium)
+    static let heading = Font.system(size: 13, weight: .semibold)
     static let secondary = Font.system(size: 12)
     static let metadata = Font.system(size: 11)
     static let time = Font.system(size: 11, design: .monospaced)
@@ -388,7 +390,19 @@ struct IslandActionPaint {
     }
 
     var border: Color {
-        .white.opacity(isPrimary ? 0 : !isEnabled ? 0.10 : appearance.increasedContrast ? 0.55 : 0.24)
+        if !isEnabled { return .white.opacity(appearance.increasedContrast ? 0.32 : 0.10) }
+        if isPrimary { return .clear }
+        return .white.opacity(appearance.increasedContrast ? 0.55 : 0.24)
+    }
+
+    @ViewBuilder
+    func focusRing(in shape: RoundedRectangle, focused: Bool) -> some View {
+        if isEnabled && focused {
+            shape.strokeBorder(isPrimary ? Color.black : IslandPalette.primary.color(for: appearance),
+                               lineWidth: appearance.increasedContrast ? 3 : 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -414,6 +428,7 @@ private struct IslandButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let kind: IslandButtonStyle.Kind
     let selected: Bool
+    @Environment(\.isFocused) private var focused
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.islandAppearance) private var appearance
@@ -458,6 +473,7 @@ private struct IslandButtonBody: View {
                         else if isSelected { shape.strokeBorder(IslandPalette.separator, lineWidth: 1) }
                     }
             }
+            .overlay { actionPaint.focusRing(in: shape, focused: focused) }
             .contentShape(shape)
             .scaleEffect(scale)
             .opacity(isEnabled || padded ? 1 : 0.55)
@@ -472,7 +488,8 @@ struct IslandSectionHeading: View {
     var body: some View {
         title
             .font(IslandTypography.heading)
-            .foregroundStyle(IslandPalette.label)
+            .foregroundStyle(IslandPalette.primary)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -494,7 +511,7 @@ struct IslandStatusLabel: View {
 struct IslandEmptyState: View {
     let icon: String
     let title: Text
-    let subtitle: Text
+    var subtitle: Text? = nil
     var fillsAvailableSpace = false
 
     var body: some View {
@@ -502,9 +519,13 @@ struct IslandEmptyState: View {
             Image(systemName: icon).font(.system(size: 20, weight: .medium))
                 .foregroundStyle(IslandPalette.icon).accessibilityHidden(true)
             IslandSectionHeading(title: title)
-            subtitle.font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-                .multilineTextAlignment(.center).lineLimit(3)
+            if let subtitle {
+                subtitle.font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .multilineTextAlignment(.center)
+        .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, maxHeight: fillsAvailableSpace ? .infinity : nil)
     }
 }

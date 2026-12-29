@@ -2,6 +2,7 @@ import SwiftUI
 
 enum Constants {
     // MARK: - Island Sizes
+    static let islandControlHeight: CGFloat = 32
     static let compactSize = CGSize(width: 200, height: 36)
     static let nonNotchCompactSize = CGSize(width: 220, height: 28)
     static let expandedSize = CGSize(width: 408, height: 88)
@@ -49,13 +50,25 @@ struct CompactSideLayout: Equatable {
 
 /// Shared by host sizing, toolbar layout and offscreen presentation validation.
 enum FullExpandedLayout {
-    static let agentMaximumContentHeight: CGFloat = 420
+    static let maximumContentHeight: CGFloat = 420
+    static let minimumReadingHeight: CGFloat = 32
+    static let toolbarGap: CGFloat = 8
+    static let iconTabWidth = Constants.islandControlHeight + 4
+    static let shoulderHorizontalPadding: CGFloat = 40
+    static let shoulderTopInset: CGFloat = 2
+    // Reserve four actions, their gaps and the clearance around the controls.
+    static let shoulderControlsWidth = 4 * Constants.islandControlHeight + 3 * toolbarGap + 16
+    static func shoulderWidth(contentWidth: CGFloat, notchGap: CGFloat) -> CGFloat {
+        max(0, (contentWidth - notchGap) / 2 - shoulderHorizontalPadding)
+    }
+
     static let shelfHeight = ShelfGridLayout.contentHeight + shoulderTopPadding + bottomPadding + moduleBottomPadding
     static let shoulderTopPadding: CGFloat = 4
     static let inlineTopPadding: CGFloat = 12
     static let bottomPadding: CGFloat = 14
     static let moduleBottomPadding: CGFloat = 4
-    static let inlineToolbarHeight: CGFloat = 42
+    static let inlineToolbarBottomPadding: CGFloat = 10
+    static let inlineToolbarHeight = Constants.islandControlHeight + inlineToolbarBottomPadding
     static let toolbarSpacing: CGFloat = 8
     static var inlineHeightBoost: CGFloat {
         inlineToolbarHeight + toolbarSpacing + inlineTopPadding - shoulderTopPadding
@@ -64,14 +77,10 @@ enum FullExpandedLayout {
         let preferred = shelfHeight + (inlineToolbar ? inlineHeightBoost : 0)
         return min(preferred, max(0, availableHeight ?? preferred))
     }
-    static func agentContentHeight(measuredHeight: CGFloat, inlineToolbar: Bool, availableHeight: CGFloat?) -> CGFloat {
-        let preferred = measuredHeight + shoulderTopPadding + bottomPadding + moduleBottomPadding
-            + (inlineToolbar ? inlineHeightBoost : 0)
-        return min(preferred, agentMaximumContentHeight, max(0, availableHeight ?? preferred))
-    }
-    static func musicContentHeight(hasShoulderBar: Bool) -> CGFloat {
-        let base = Constants.fullExpandedSize.height
-        if hasShoulderBar { return base - shoulderTopPadding - bottomPadding }
-        return base + inlineHeightBoost - inlineTopPadding - bottomPadding - inlineToolbarHeight - toolbarSpacing
+    static func measuredContentHeight(_ measuredHeight: CGFloat, inlineToolbar: Bool, isModule: Bool,
+                                      availableHeight: CGFloat?, minimumHeight: CGFloat = Constants.fullExpandedSize.height) -> CGFloat {
+        let natural = measuredHeight + shoulderTopPadding + bottomPadding + (isModule ? moduleBottomPadding : 0)
+        let preferred = max(minimumHeight, natural) + (inlineToolbar ? inlineHeightBoost : 0)
+        return min(preferred, maximumContentHeight, max(0, availableHeight ?? preferred))
     }
 }

@@ -1717,6 +1717,16 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "50262B2882A74972768FBAD3";
 		};
+		"5E7CEF66DBEAB4D30CE3C62D" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Views/ModuleContent.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"3433B379D5955F2A9AFD7E62" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "5E7CEF66DBEAB4D30CE3C62D";
+		};
 		"B7CA7603CEC57AFFD5A0A3D8" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -1736,6 +1746,16 @@
 		"1C2843584E5FB65D70A8E077" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "5C2CC5AF81C90B90E6B9D0C1";
+		};
+		"E92B46191CCA43DEC651D485" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Views/Shared/IslandPageLayout.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"861895A0E7D2677C7F9DEA5A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E92B46191CCA43DEC651D485";
 		};
 		"AE8C342F22181084EDAB8E1C" = {
 			"isa" = "PBXFileReference";
@@ -2010,8 +2030,10 @@
 				"28658F16F772C94A39117625",
 				"2924B5F54BB0F535E4A74B58",
 				"50262B2882A74972768FBAD3",
+				"5E7CEF66DBEAB4D30CE3C62D",
 				"B7CA7603CEC57AFFD5A0A3D8",
 				"5C2CC5AF81C90B90E6B9D0C1",
+				"E92B46191CCA43DEC651D485",
 				"AE8C342F22181084EDAB8E1C",
 				"62BCD6CDCE97DAEFE5AAC0D8",
 				"9DA6C5443F45D48138DD2C01",
@@ -2198,8 +2220,10 @@
 				"E6371F0E9AC24629A014D61D",
 				"F14EC90623F3857B67D171CF",
 				"9F5D9C42A6020F13C848F14B",
+				"3433B379D5955F2A9AFD7E62",
 				"98F45878FBF8970BBEB870F4",
 				"1C2843584E5FB65D70A8E077",
+				"861895A0E7D2677C7F9DEA5A",
 				"66653DEE5EB83C24A57AD12F",
 				"3182BE2A36A1227225106529",
 				"13385C777FD1FB4EB510C38E",

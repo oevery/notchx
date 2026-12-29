@@ -1,21 +1,6 @@
 import AppKit
 import SwiftUI
 
-private struct AgentPanelMeasurements: Equatable {
-    var content: CGFloat = 0
-    var footer: CGFloat = 0
-    var total: CGFloat { content + (footer > 0 ? 12 + footer : 0) }
-}
-
-private struct AgentPanelContentHeightKey: PreferenceKey {
-    static let defaultValue = AgentPanelMeasurements()
-    static func reduce(value: inout AgentPanelMeasurements, nextValue: () -> AgentPanelMeasurements) {
-        let next = nextValue()
-        value.content = max(value.content, next.content)
-        value.footer = max(value.footer, next.footer)
-    }
-}
-
 @MainActor
 private enum AgentBrandAssets {
     static let codex = Bundle.main.url(forResource: "codex", withExtension: "png", subdirectory: "AgentIcons").flatMap(NSImage.init(contentsOf:))
@@ -86,7 +71,6 @@ struct AgentExpandedView: View {
 
 struct AgentFullExpandedView: View {
     @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var viewport: IslandViewport
     @State private var panelID = UUID()
     @Environment(\.islandContentActive) private var contentActive
     @Environment(\.islandMotion) private var motion
@@ -102,67 +86,53 @@ struct AgentFullExpandedView: View {
     var body: some View {
         Group {
             if manager.groups.isEmpty {
-                AgentUnavailableView(connection: manager.connection, isIntegrationEnabled: manager.isCodexActive)
-                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    .background {
-                        GeometryReader { geometry in
-                            Color.clear.preference(key: AgentPanelContentHeightKey.self, value: AgentPanelMeasurements(content: geometry.size.height))
-                        }
-                    }
-                    .frame(maxHeight: .infinity, alignment: .top)
+                IslandReadingArea(alignment: .topLeading) {
+                    AgentUnavailableView(connection: manager.connection, descriptionFont: IslandTypography.secondary,
+                                         isIntegrationEnabled: manager.isCodexActive)
+                }
             } else {
-                VStack(spacing: 12) {
-                  ScrollViewReader { scroll in
-                    StableScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            navigation
-                            IslandPageTransition(key: scrollRoute) {
-                            switch manager.panel.route {
-                            case .approval(let id):
-                                if let request = manager.interaction.approvals.first(where: { $0.id == id }) {
-                                    AgentApprovalPanel(request: request, manager: manager)
-                                }
-                            case .detail(let id):
-                                if let group = manager.groups.first(where: { $0.id == id }) { detail(group) }
-                            case .sessions:
-                                if !manager.panel.prefersSessionList, let group = manager.defaultDetailGroup { detail(group) }
-                                else { sessions }
-                            }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .id("agent-panel-top")
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: AgentPanelContentHeightKey.self, value: AgentPanelMeasurements(content: geometry.size.height))
-                            }
-                        }
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .onChange(of: scrollRoute) { _, _ in scroll.scrollTo("agent-panel-top", anchor: .top) }
-                  }
-                  if let group = detailGroup {
-                    footer(group)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: AgentPanelContentHeightKey.self, value: AgentPanelMeasurements(footer: geometry.size.height))
-                            }
-                        }
-                  }
+                ScrollViewReader { scroll in
+                    sessionPage
+                        .onChange(of: scrollRoute) { _, _ in scroll.scrollTo("agent-panel-top", anchor: .top) }
                 }
             }
         }
         .onChange(of: focusedRow) { _, _ in updateListInteraction() }
-        .onPreferenceChange(AgentPanelContentHeightKey.self) { measurements in
-            if contentActive { viewport.measureAgentPanel(measurements.total) }
-        }
         .onAppear { manager.setPanelVisible(contentActive, owner: panelID) }
         .onDisappear { manager.setPanelVisible(false, owner: panelID) }
         .onChange(of: contentActive) { _, active in manager.setPanelVisible(active, owner: panelID) }
-        // Natural content is laid out at its destination size. Interpolating
-        // each measured row would feed intermediate heights back into the host.
-        .modifier(IslandNaturalLayout())
+    }
+
+    @ViewBuilder private var sessionPage: some View {
+        if let group = detailGroup {
+            IslandReadingPage(controlsAtBottom: true) {
+                footer(group).padding(.top, 12)
+            } content: {
+                panelContent
+            }
+        } else {
+            IslandReadingArea(alignment: .topLeading) { panelContent }
+        }
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            navigation
+            IslandPageTransition(key: scrollRoute) {
+                switch manager.panel.route {
+                case .approval(let id):
+                    if let request = manager.interaction.approvals.first(where: { $0.id == id }) {
+                        AgentApprovalPanel(request: request, manager: manager)
+                    }
+                case .detail(let id):
+                    if let group = manager.groups.first(where: { $0.id == id }) { detail(group) }
+                case .sessions:
+                    if !manager.panel.prefersSessionList, let group = manager.defaultDetailGroup { detail(group) }
+                    else { sessions }
+                }
+            }
+        }
+        .id("agent-panel-top")
     }
 
     private var scrollRoute: AgentPanelRoute {
@@ -225,7 +195,7 @@ struct AgentFullExpandedView: View {
                     HStack(spacing: 10) {
                         AgentBrandIcon(provider: group.id.providerID, size: 24)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: group.root.title).font(.body.weight(.semibold)).foregroundStyle(IslandPalette.primary).lineLimit(1)
+                            Text(verbatim: group.root.title).font(IslandTypography.heading).foregroundStyle(IslandPalette.primary).lineLimit(1)
                             AgentMetadataLine(group: group, context: manager.interaction.contexts[group.id], compact: true)
                             AgentSessionActivity(group: group, context: manager.interaction.contexts[group.id], tool: manager.interaction.tools[group.id])
                                 .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
@@ -363,7 +333,7 @@ struct AgentMessageComposer: View {
                     .textFieldStyle(.plain).lineLimit(1...3).focused($isFocused)
                     .onSubmit { submit(mode) }
                     .background(IslandTextInputFocusBoundary(isFocused: focusBinding))
-                    .islandInputChrome()
+                    .islandInputChrome(focused: isFocused)
                     .accessibilityIdentifier("agent-message-input")
                 HStack(alignment: .center, spacing: 10) {
                     if mode == .steer {
@@ -387,6 +357,7 @@ struct AgentMessageComposer: View {
                 }
             }
             .basicControlSize(.small)
+            .islandControlRow(focused: isFocused && contentActive)
             .padding(10).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
             Group {
                 switch draft.delivery {

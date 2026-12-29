@@ -245,6 +245,8 @@ struct TeleprompterScrollingTextView: View {
 // MARK: - Compact expanded (408 × 88)
 
 private struct TeleprompterExpandedInner: View {
+    @Environment(\.islandContentActive) private var contentActive
+    @Environment(\.islandMotion) private var motion
     @ObservedObject var manager: TeleprompterManager
 
     var body: some View {
@@ -252,7 +254,7 @@ private struct TeleprompterExpandedInner: View {
             Image(systemName: "scroll")
                 .font(.system(size: 22))
                 .foregroundStyle(manager.isPlaying ? IslandPalette.label : IslandPalette.secondary)
-                .symbolEffect(.pulse, isActive: manager.isPlaying)
+                .symbolEffect(.pulse, isActive: contentActive && manager.isPlaying && !motion.reduced)
                 .frame(width: 26)
 
             GeometryReader { geo in
@@ -289,6 +291,7 @@ private struct TeleprompterExpandedInner: View {
 // MARK: - Full expanded (658 × 180)
 
 struct TeleprompterFullExpandedInner: View {
+    @Environment(\.islandMotion) private var motion
     @Environment(\.islandContentActive) private var contentActive
     @ObservedObject private var manager: TeleprompterManager
     @State private var spaceMonitor: Any?
@@ -315,8 +318,8 @@ struct TeleprompterFullExpandedInner: View {
                         Text("\(n)")
                             .font(.system(size: 64, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
-                            .transition(.asymmetric(insertion: .scale(scale: 1.3).combined(with: .opacity), removal: .scale(scale: 0.7).combined(with: .opacity)))
-                            .animation(.spring(duration: 0.3), value: n)
+                            .transition(motion.pageTransition)
+                            .animation(motion.content, value: n)
                             .id(n)
                     }
                 }

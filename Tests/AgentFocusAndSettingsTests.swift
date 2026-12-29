@@ -25,24 +25,16 @@ private final class AgentFocusFixtureSource: AgentInteractiveSource {
 @MainActor
 private struct AgentFocusFixture: View {
     @ObservedObject var state: AppState
-    @StateObject private var viewport = IslandViewport()
     let manager: AgentManager
+    let viewport: IslandViewport
     let outsideAction: () -> Void
     var body: some View {
         VStack {
-            AgentFullExpandedView(manager: manager)
-                .environmentObject(viewport)
+            AgentMeasuredViewport(state: state, viewport: viewport, manager: manager)
                 .environment(\.islandContentActive, state.currentState == .fullExpanded)
-                .frame(height: 320)
             Button("Elsewhere", action: outsideAction).accessibilityIdentifier("focus-outside-button")
-            Spacer()
         }
-        .environmentObject(state)
     }
-}
-
-private final class AgentFocusFixtureWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
 }
 
 private final class AgentFocusHostingView<Content: View>: NSHostingView<Content> {
@@ -61,9 +53,9 @@ final class AgentFocusAndSettingsTests: XCTestCase {
         let state = AppState(preferenceStore: preferences)
         state.isHovering = true
         state.presentFullExpandedModule(.agent)
-        let host = AgentFocusHostingView(rootView: AgentFocusFixture(state: state, manager: manager, outsideAction: {}))
-        let window = AgentFocusFixtureWindow(contentRect: CGRect(x: 100, y: 100, width: 658, height: 400),
-            styleMask: [], backing: .buffered, defer: false)
+        let window = IslandPanel()
+        let host = AgentFocusHostingView(rootView: AgentFocusFixture(state: state, manager: manager, viewport: window.viewport, outsideAction: {}))
+        window.setFrame(NSRect(x: 100, y: 100, width: 658, height: 400), display: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
         defer {
             window.contentView = nil; window.close(); manager.setEnabled(false)
@@ -104,10 +96,13 @@ final class AgentFocusAndSettingsTests: XCTestCase {
         let state = AppState(preferenceStore: preferences)
         state.isHovering = true; state.presentFullExpandedModule(.agent)
         var outsideClicks = 0
-        let host = AgentFocusHostingView(rootView: AgentFocusFixture(state: state, manager: manager, outsideAction: { outsideClicks += 1 }))
-        let window = AgentFocusFixtureWindow(contentRect: CGRect(x: 100, y: 100, width: 658, height: 400),
-            styleMask: [], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        let window = IslandPanel(geometry: IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 720, height: 196)))
+        let viewport = window.viewport
+        let host = AgentFocusHostingView(rootView: AgentFocusFixture(state: state, manager: manager, viewport: viewport) {
+            outsideClicks += 1
+        })
+        window.setFrame(NSRect(x: 100, y: 100, width: 658, height: 400), display: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
         defer {
             window.contentView = nil; window.close(); manager.setEnabled(false)
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
@@ -119,22 +114,65 @@ final class AgentFocusAndSettingsTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(editor))
         try await NativeUI.waitFor("explicit editor focus holds preview") { manager.panel.isEditing && state.isControlInteractionActive }
         let fieldEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
-        fieldEditor.insertText("keep focus draft", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await NativeUI.waitFor("native edit updates original draft") { manager.draft(for: CodexAgentState.id(AgentFixtures.thread)).text == "keep focus draft" }
+        let owner = try XCTUnwrap(manager.panel.editingOwner)
+        let session = CodexAgentState.id(AgentFixtures.thread)
+        let single = "keep focus draft"
+        let multiline = single + "\nsecond line\nthird line"
+        func checkEditing(_ draft: String, combined: Bool, line: UInt = #line) async throws {
+            try await NativeUI.waitFor("focused input and action fit the \(combined ? "combined" : "split") page", in: host, line: line) {
+                guard manager.draft(for: session).text == draft,
+                      let scroll = editor.enclosingScrollView,
+                      let field = NativeUI.find(in: host, id: "agent-message-input")?.accessibilityFrame?(),
+                      let action = NativeUI.find(in: host, id: "agent-message-primary")?.accessibilityFrame?(),
+                      !field.isEmpty, !action.isEmpty, draft != multiline || field.height > 32 else { return false }
+                let page = viewport.layout(for: state).pageSize
+                let visible = window.convertToScreen(scroll.convert(scroll.contentView.frame, to: nil))
+                let fits = combined ? scroll.contentSize.height == page.height : scroll.contentSize.height < page.height
+                return scroll.contentSize.width == page.width && fits && visible.contains(field.union(action))
+            }
+            XCTAssertTrue(window.firstResponder === fieldEditor && editor.currentEditor() === fieldEditor)
+            XCTAssertEqual(manager.panel.editingOwner, owner)
+            XCTAssertTrue(state.isControlInteractionActive)
+        }
+        func replaceDraft(_ draft: String) {
+            fieldEditor.insertText(draft, replacementRange: NSRange(location: 0, length: fieldEditor.string.utf16.count))
+        }
+        replaceDraft(single)
+        try await checkEditing(single, combined: false)
+        replaceDraft(multiline)
+        try await checkEditing(multiline, combined: true)
+
+        let original = manager.interaction
+        var updated = original
+        updated.contexts[session] = AgentSessionContext(pendingInput:
+            AgentPendingInput(id: "question", text: "Choose a viewport", asynchronous: true))
+        let document = try XCTUnwrap(editor.enclosingScrollView?.documentView)
+        let beforeQuestion = document.bounds.height
+        source.receive?(.interaction(updated))
+        try await NativeUI.waitFor("the incoming question grows the document above the editor", in: host) {
+            document.bounds.height > beforeQuestion && NativeUI.find(in: host, id: "agent-pending-input-" + session.sessionID) != nil
+        }
+        try await checkEditing(multiline, combined: true)
+        source.receive?(.interaction(original))
+        try await NativeUI.waitFor("the answered question releases its space", in: host) {
+            document.bounds.height == beforeQuestion
+        }
+        try await checkEditing(multiline, combined: true)
+
+        viewport.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1440, height: 230)))
+        try await checkEditing(multiline, combined: false)
+        replaceDraft(single)
+        try await checkEditing(single, combined: false)
+
         let hold = state.beginControlInteraction(for: .agent)
         let frame = try NativeUI.frame(in: host, id: "focus-outside-button")
-        let location = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            NSApp.sendEvent(event)
-        }
+        try NativeUI.click(at: NSPoint(x: frame.midX, y: frame.midY), in: window)
         try await NativeUI.waitFor("outside button blurs without swallowing its action") { !manager.panel.isEditing && outsideClicks == 1 }
         XCTAssertTrue(state.isControlInteractionActive, "Another host hold remains")
         state.handleHoverChange(false)
         state.endControlInteraction(hold)
         try await NativeUI.waitFor("outside blur restores collapse") { state.currentState == .compact }
-        XCTAssertEqual(manager.draft(for: CodexAgentState.id(AgentFixtures.thread)).text, "keep focus draft")
+        XCTAssertEqual(manager.draft(for: session).text, single)
     }
 
     func testSettingsSummarizeCapabilitiesAndKeepDiagnosticsCollapsedInBothLanguages() async throws {

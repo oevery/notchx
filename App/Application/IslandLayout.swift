@@ -1,5 +1,13 @@
 import AppKit
 
+/// Only the visible route identifies a measurement. Home may retain a previous
+/// module in navigation, and a temporary HUD may cover any selected tab.
+enum IslandContentSelection: Equatable {
+    case compact(ActiveModule?)
+    case expanded(ActiveModule?)
+    case fullExpanded(FullExpandedTab)
+}
+
 /// Immutable inputs shared by surface rendering, animation targets and the panel viewport.
 struct IslandLayout {
     let currentState: IslandState
@@ -10,7 +18,21 @@ struct IslandLayout {
     let activeModule: ActiveModule?
     let tab: FullExpandedTab
     let hideSideSlots: Bool
-    let agentPanelContentHeight: CGFloat
+    let readingMeasurement: (selection: IslandContentSelection, size: CGSize)?
+
+    var readingSize: CGSize? {
+        guard let readingMeasurement, readingMeasurement.selection == selection,
+              readingMeasurement.size.width == pageWidth else { return nil }
+        return readingMeasurement.size
+    }
+
+    var selection: IslandContentSelection {
+        switch currentState {
+        case .compact: .compact(compactModule)
+        case .expanded: .expanded(activeModule)
+        case .fullExpanded: .fullExpanded(tab)
+        }
+    }
 
     private var detail: ModuleType? {
         guard case .module(.builtIn(let module)) = tab else { return nil }
@@ -23,17 +45,42 @@ struct IslandLayout {
     }
 
     var hasFullExpandedShoulderBarSpace: Bool {
-        currentState == .fullExpanded && currentContentTopInset > 0 && fullExpandedShoulderGapWidth > 0
+        currentState == .fullExpanded && fitsShoulderBar
+    }
+
+    private var fitsShoulderBar: Bool {
+        guard let notch = screen.notch else { return false }
+        let side = FullExpandedLayout.shoulderWidth(contentWidth: fullWidth, notchGap: fullExpandedShoulderGapWidth)
+        return side >= FullExpandedLayout.shoulderControlsWidth
+            && notch.height + Constants.expandedNotchHeightBoost >= Constants.islandControlHeight + FullExpandedLayout.shoulderTopInset
     }
 
     var fullExpandedShoulderGapWidth: CGFloat {
-        guard let notch = screen.notch else {
-            return 0
-        }
+        guard let notch = screen.notch else { return 0 }
+        return notch.width + 20
+    }
 
-        let minimumGap = notch.width + 20
-        let maximumGap = max(160, contentSize(for: .fullExpanded).width * 0.42)
-        return min(maximumGap, minimumGap)
+    private var summaryWidth: CGFloat {
+        availableWidth(for: .expanded, preferred: Constants.expandedSize.width)
+    }
+
+    private var fullWidth: CGFloat {
+        availableWidth(for: .fullExpanded, preferred: Constants.fullExpandedSize.width)
+    }
+
+    private func availableWidth(for state: IslandState, preferred: CGFloat) -> CGFloat {
+        guard !screen.frame.isEmpty else { return preferred }
+        let center = (screen.notch ?? screen.frame).midX
+        let halfWidth = min(center - screen.visibleFrame.minX, screen.visibleFrame.maxX - center)
+        let arch = screen.hasNotch ? 0 : topCornerRadius(for: state)
+        return min(preferred, max(0, 2 * (halfWidth - Constants.expandedShadowHorizontalPadding - arch)))
+    }
+
+    private func availableHeight(for state: IslandState) -> CGFloat? {
+        guard !screen.frame.isEmpty else { return nil }
+        let top = screen.anchoredFrame(.zero).maxY
+        return max(0, top - screen.visibleFrame.minY - contentTopInset(for: state)
+                   - Constants.expandedShadowBottomPadding - 12)
     }
 
     var compactMinimalCenterGapWidth: CGFloat {
@@ -101,28 +148,26 @@ struct IslandLayout {
                 height: baseSize.height
             )
         case .expanded:
-            return Constants.expandedSize
+            let measured = currentState == state ? readingSize?.height ?? 0 : 0
+            let preferred = max(Constants.expandedSize.height, measured + Self.summaryTopPadding + Self.summaryBottomPadding)
+            return CGSize(width: summaryWidth,
+                          height: min(preferred, Constants.fullExpandedSize.height, availableHeight(for: state) ?? preferred))
         case .fullExpanded:
-            let base = Constants.fullExpandedSize
-            let inlineToolbar = !screen.hasNotch
-            let available = screen.frame == .zero ? nil
-                : screen.frame.maxY - screen.visibleFrame.minY
-                    - contentTopInset(for: state) - Constants.expandedShadowBottomPadding - 12
+            let inline = !fitsShoulderBar
+            let available = availableHeight(for: state)
+            let measured = currentState == state ? readingSize?.height : nil
+            let height: CGFloat
             switch detail {
             case .agent:
-                return CGSize(width: base.width, height: FullExpandedLayout.agentContentHeight(
-                    measuredHeight: agentPanelContentHeight, inlineToolbar: inlineToolbar, availableHeight: available))
+                height = FullExpandedLayout.measuredContentHeight(max(100, measured ?? 220),
+                    inlineToolbar: inline, isModule: true, availableHeight: available, minimumHeight: 0)
             case .shelf:
-                return CGSize(width: base.width, height: FullExpandedLayout.shelfContentHeight(
-                    inlineToolbar: inlineToolbar, availableHeight: available))
-            default: break
+                height = FullExpandedLayout.shelfContentHeight(inlineToolbar: inline, availableHeight: available)
+            default:
+                height = FullExpandedLayout.measuredContentHeight(measured ?? 0, inlineToolbar: inline,
+                    isModule: detail != nil, availableHeight: available)
             }
-            // On non-notch Macs the toolbar is inline (no shoulder area),
-            // so reserve its 50pt plus the extra 8pt top padding (12 vs 4).
-            if inlineToolbar {
-                return CGSize(width: base.width, height: base.height + FullExpandedLayout.inlineHeightBoost)
-            }
-            return base
+            return CGSize(width: fullWidth, height: height)
         }
     }
 
@@ -191,7 +236,7 @@ struct IslandLayout {
         case .compact:
             return 0
         case .expanded:
-            return 8
+            return Self.summaryTopPadding
         case .fullExpanded:
             return hasFullExpandedShoulderBarSpace ? FullExpandedLayout.shoulderTopPadding : FullExpandedLayout.inlineTopPadding
         }
@@ -202,18 +247,43 @@ struct IslandLayout {
         case .compact:
             return 0
         case .expanded:
-            return 10
+            return Self.summaryBottomPadding
         case .fullExpanded:
             return FullExpandedLayout.bottomPadding
         }
     }
 
-    var expandedContentScale: CGFloat {
-        currentState == .expanded && screen.hasNotch ? 0.95 : 1
+    private static let summaryTopPadding: CGFloat = 8
+    private static let summaryBottomPadding: CGFloat = 10
+
+    var pageWidth: CGFloat {
+        let width: CGFloat
+        let inset: CGFloat
+        switch currentState {
+        case .compact:
+            return currentContentSize.width
+        case .expanded:
+            width = summaryWidth
+            inset = activeModule == .builtIn(.nowPlaying) ? 4 : 8
+        case .fullExpanded:
+            width = fullWidth
+            switch detail {
+            case nil: inset = 0
+            case .nowPlaying: inset = 4
+            default: inset = 8
+            }
+        }
+        return max(0, width - 2 * (contentHorizontalPadding + inset))
     }
 
-    var expandedContentTopOffset: CGFloat {
-        currentState == .expanded && screen.hasNotch ? 4 : 0
+    /// Destination proposed to the page, independent of the animated shell.
+    var pageSize: CGSize {
+        if currentState == .compact { return currentContentSize }
+        let inline = currentState == .fullExpanded && !hasFullExpandedShoulderBarSpace
+        let toolbar = inline ? FullExpandedLayout.inlineToolbarHeight + FullExpandedLayout.toolbarSpacing : 0
+        let bottom = currentState == .fullExpanded && detail != nil ? FullExpandedLayout.moduleBottomPadding : 0
+        let height = currentContentSize.height - contentTopPadding - contentBottomPadding - toolbar - bottom
+        return CGSize(width: pageWidth, height: max(0, height))
     }
 
     private var compactBaseSize: CGSize {

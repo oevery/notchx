@@ -58,29 +58,30 @@ final class SettingsLayoutTests: XCTestCase {
             defer { window.contentView = nil; window.close() }
             _ = try await NativeUI.waitForElement(in: host, id: "settings-disclosure-Connection diagnostics")
             let collapsed = try NativeUI.frame(in: host, id: "fixture-animated-card").height
-            let header = try NativeUI.frame(in: host, id: "settings-disclosure-Connection diagnostics")
-            try NativeUI.click(at: NSPoint(x: header.midX, y: header.midY), in: window)
-            var heights: [CGFloat] = []
-            let clock = ContinuousClock(), end = clock.now.advanced(by: .milliseconds(400))
-            while clock.now < end {
-                host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
-                heights.append(try NativeUI.frame(in: host, id: "fixture-animated-card").height)
-                try await Task.sleep(for: .milliseconds(10))
+            let animates = !reduced && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            func toggle() async throws -> [CGFloat] {
+                let header = try NativeUI.frame(in: host, id: "settings-disclosure-Connection diagnostics")
+                try NativeUI.click(at: NSPoint(x: header.midX, y: header.midY), in: window)
+                let clock = ContinuousClock()
+                let end = clock.now.advanced(by: .seconds(motion.contentDuration + 0.1))
+                var heights: [CGFloat] = []
+                while clock.now < end {
+                    host.layoutSubtreeIfNeeded()
+                    host.displayIfNeeded()
+                    heights.append(try NativeUI.frame(in: host, id: "fixture-animated-card").height)
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                return heights
             }
-            let expanded = try XCTUnwrap(heights.last)
+
+            let opening = try await toggle()
+            let expanded = try XCTUnwrap(opening.last)
             XCTAssertGreaterThan(expanded, collapsed + 100)
-            XCTAssertTrue(heights.contains { $0 > collapsed + 1 && $0 < expanded - 1 }, "Expansion should pass through intermediate heights: \(heights)")
-            let expandedHeader = try NativeUI.frame(in: host, id: "settings-disclosure-Connection diagnostics")
-            try NativeUI.click(at: NSPoint(x: expandedHeader.minX + 3, y: expandedHeader.midY), in: window)
-            heights = []
-            let collapseEnd = clock.now.advanced(by: .milliseconds(400))
-            while clock.now < collapseEnd {
-                host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
-                heights.append(try NativeUI.frame(in: host, id: "fixture-animated-card").height)
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            XCTAssertEqual(try XCTUnwrap(heights.last), collapsed, accuracy: 1)
-            XCTAssertTrue(heights.contains { $0 > collapsed + 1 && $0 < expanded - 1 }, "Collapse should pass through intermediate heights: \(heights)")
+            let closing = try await toggle()
+            XCTAssertEqual(try XCTUnwrap(closing.last), collapsed, accuracy: 1)
+            func intermediate(_ height: CGFloat) -> Bool { height > collapsed + 1 && height < expanded - 1 }
+            XCTAssertEqual(opening.contains(where: intermediate), animates, "Expansion")
+            XCTAssertEqual(closing.contains(where: intermediate), animates, "Collapse")
         }
     }
 

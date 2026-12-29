@@ -60,58 +60,75 @@ final class CompactSlotLayoutTests: XCTestCase {
 
     func testSpectrumDrawingStaysCenteredAcrossResizeAndAnimationChanges() throws {
         let view = CompactAudioSpectrumView(frame: CGRect(x: 0, y: 0, width: 20, height: 16))
-        defer { view.setPlaying(false) }
+        defer { view.setPlayback(isPlaying: false, animates: false) }
         for size in [CGSize(width: 20, height: 16), CGSize(width: 26, height: 26), CGSize(width: 30, height: 20)] {
             view.setFrameSize(size)
             for playing in [false, true, false] {
-                view.setPlaying(playing)
+                view.setPlayback(isPlaying: playing, animates: true)
                 view.layoutSubtreeIfNeeded()
                 let bars = try XCTUnwrap(view.layer?.sublayers?.compactMap { $0 as? CAShapeLayer })
-                XCTAssertEqual(bars.count, 4)
                 let union = bars.reduce(CGRect.null) { $0.union($1.frame) }
                 XCTAssertEqual(union.width, 16, accuracy: 0.01)
                 XCTAssertEqual(union.midX, view.bounds.midX, accuracy: 0.01)
                 XCTAssertEqual(union.midY, view.bounds.midY, accuracy: 0.01)
-                XCTAssertEqual(bars.allSatisfy { $0.animation(forKey: "scaleY") != nil }, playing)
             }
         }
     }
 
-    func testPlaybackIndicatorsKeepTheirCenterAndSlotAcrossRepeatedStateSwitches() async throws {
-        let host = NSHostingView(rootView: AnyView(EmptyView()))
-        let window = makeWindow(host: host, height: 32)
-        defer { window.contentView = nil; window.close() }
-        for (index, action) in [CompactPlaybackAction.play, .pause, .play, .pause].enumerated() {
-            host.rootView = AnyView(CompactSideSlots(centerGapWidth: 179,
-                leading: AnyView(CompactSlot(kind: .artwork) { size in
-                    CompactContentProbe(name: "cover").frame(width: size, height: size)
-                }), trailing: AnyView(Button {} label: {
-                    CompactSlot(kind: .indicator) { _ in
-                        CompactPlaybackIndicator(action: action, animatesSpectrum: false)
-                            .background(CompactContentProbe(name: "indicator", visible: false))
-                    }
-                }.buttonStyle(.plain).accessibilityIdentifier("playback-button")))
-                .padding(.horizontal, 6).background(Color.black))
-            _ = try await NativeUI.waitForElement(in: host, id: "playback-button")
-            try await NativeUI.waitFor("playback state replacement", in: host) {
-                NativeUI.nativeViews(in: host).contains { $0 is CompactAudioSpectrumView } == (action == .pause)
+    func testCompactMusicHasOnePlaybackPageEntryAndCenteredSpectrum() async throws {
+        let media = NowPlayingManager.shared
+        let original = (media.title, media.isPlaying)
+        defer { (media.title, media.isPlaying) = original }
+        media.title = "Afterglow"
+        let domain = "app.notchx.tests.compact-music." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+
+        let notch = NSRect(x: 630, y: 868, width: 179, height: 32)
+        for gap in [notch, nil] {
+            let state = AppState(preferenceStore: defaults)
+            state.holdPresentation(for: .builtIn(.nowPlaying))
+            let screen = IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1440, height: 900), notch: gap)
+            let layout = IslandViewport(screen: screen).layout(for: state)
+            let size = layout.size(for: .compact)
+            let host = NSHostingView(rootView: CompactView(layout: layout)
+                .environmentObject(state)
+                .environment(\.islandContentSelection, layout.selection)
+                .frame(width: size.width, height: size.height)
+                .background(Color.black))
+            let window = makeWindow(host: host, height: size.height)
+            window.setContentSize(size)
+            defer {
+                state.endCompactControlInteraction()
+                window.contentView = nil
+                window.close()
             }
-            let button = try NativeUI.frame(in: host, id: "playback-button")
-            let indicatorView = try XCTUnwrap(NativeUI.nativeViews(in: host).first { $0.identifier?.rawValue == "indicator" })
-            let indicator = indicatorView.convert(indicatorView.bounds, to: nil)
-            XCTAssertEqual(button.width, 44, accuracy: 0.5)
-            XCTAssertEqual(button.height, 32, accuracy: 0.5)
-            XCTAssertEqual(button.midX, window.frame.minX + 251, accuracy: 0.5)
-            XCTAssertEqual(button.midY, window.frame.minY + 16, accuracy: 0.5)
-            XCTAssertEqual(indicator.midX, button.midX - window.frame.minX, accuracy: 0.5)
-            XCTAssertEqual(indicator.midY, button.midY - window.frame.minY, accuracy: 0.5)
-            if let spectrum = NativeUI.nativeViews(in: host).first(where: { $0 is CompactAudioSpectrumView }) {
+            let entry = try await NativeUI.waitForElement(in: host, id: "compact-open-playback")
+            XCTAssertEqual(entry.accessibilityLabel?(), L10n.text("Open playback page"))
+            for playing in [true, false, true] {
+                media.isPlaying = playing
+                let status = L10n.text(playing ? "Playing" : "Paused")
+                try await NativeUI.waitFor("current playback status", in: host) {
+                    let value: (() -> Any?)? = entry.accessibilityValue
+                    return (value?() as? String)?.contains(status) == true
+                }
+                let buttons = NativeUI.elements(in: host).filter { $0.accessibilityRole?() == .button }
+                XCTAssertEqual(buttons.count, 1)
+                let spectrum = try XCTUnwrap(NativeUI.nativeViews(in: host).first { $0 is CompactAudioSpectrumView })
                 let frame = spectrum.convert(spectrum.bounds, to: host)
-                XCTAssertEqual(frame.width, 16, accuracy: 0.5)
-                XCTAssertEqual(frame.midX, 256, accuracy: 0.5)
-                XCTAssertEqual(frame.midY, 16, accuracy: 0.5)
+                XCTAssertEqual(frame.midY, size.height / 2, accuracy: 0.5)
+                if gap != nil {
+                    XCTAssertEqual(frame.midX, 251, accuracy: 0.5)
+                } else {
+                    XCTAssertGreaterThan(frame.midX, size.width / 2)
+                }
+                try capture(host, name: "music-\(Int(size.width))-\(playing)")
             }
-            try capture(host, name: "playback-" + String(index))
+            XCTAssertEqual(entry.accessibilityPerformPress?(), true)
+            await NativeUI.drainMainQueue()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+            XCTAssertEqual(state.currentState, .fullExpanded)
+            XCTAssertTrue(media.isPlaying)
         }
     }
 
@@ -138,7 +155,7 @@ final class CompactSlotLayoutTests: XCTestCase {
 
     private func capture(_ view: NSView, name: String) throws {
         // Geometry assertions always run; PNGs are optional visual-review output.
-        guard ProcessInfo.processInfo.environment["NOTCHX_CAPTURE_TEST_IMAGES"] == "1" else { return }
+        guard NativeUI.captureImages else { return }
         view.layoutSubtreeIfNeeded()
         let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)

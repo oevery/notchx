@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftUI
 import XCTest
 @testable import NotchX
 
@@ -19,6 +20,22 @@ private final class AgentMessageFixtureSource: AgentInteractiveSource {
     func stop() { receive = nil }
     func respond(id: String, decision: AgentHookDecision) {}
 
+}
+
+@MainActor
+struct AgentMeasuredViewport: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var viewport: IslandViewport
+    let manager: AgentManager
+
+    var measuredHeight: CGFloat? { viewport.layout(for: state).readingSize?.height }
+
+    var body: some View {
+        AgentFullExpandedView(manager: manager)
+            .modifier(IslandPageLayout(layout: viewport.layout(for: state)))
+            .environmentObject(viewport).environmentObject(state).notchXLocalized()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
 }
 
 @MainActor
@@ -286,6 +303,85 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(state.order, [a])
     }
 
+    func testAgentMeasuresTheComposerAndKeepsTheSessionListVisibleAfterResize() async throws {
+        let domain = "app.notchx.tests.agent-measure.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.agentEnabled = true
+        state.presentFullExpandedModule(.agent)
+        defer { state.endCompactControlInteraction() }
+        let source = AgentMessageFixtureSource()
+        let manager = AgentManager(sourceFactory: { source }, preferenceStore: defaults)
+        manager.setEnabled(true)
+        defer { manager.setEnabled(false) }
+        publish(a, source: source)
+        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a], primaryCapabilities: [a: [.steer]])))
+        manager.selectSession(a)
+        let viewport = IslandViewport()
+        let host = NSHostingView(rootView: AgentMeasuredViewport(state: state, viewport: viewport, manager: manager))
+        let window = NativeUI.offscreenWindow(host, size: CGSize(width: 660, height: 480))
+        defer { window.close() }
+        try await NativeUI.waitFor("agent measures the initial editor", in: host) {
+            viewport.layout(for: state).readingSize != nil
+        }
+        let initial = try XCTUnwrap(viewport.layout(for: state).readingSize)
+        manager.setMessageDraft("One\nTwo\nThree", for: a)
+        try await NativeUI.waitFor("multi-line draft increases natural height", in: host) {
+            (viewport.layout(for: state).readingSize?.height ?? 0) > initial.height
+        }
+        viewport.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 720, height: 196)))
+        func editorScroll() -> NSScrollView? {
+            NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }
+                .first(where: { $0.isEditable })?.enclosingScrollView
+        }
+        func scrollSession(in scroll: NSScrollView) async throws -> (activity: CGFloat, input: CGFloat) {
+            let activityID = "agent-current-activity-" + a.sessionID
+            let activity = try NativeUI.frame(in: host, id: activityID)
+            let input = try NativeUI.frame(in: host, id: "agent-message-input")
+            let document = try XCTUnwrap(scroll.documentView)
+            let start = scroll.contentView.bounds.minY
+            document.scroll(NSPoint(x: 0, y: start > 0 ? 0 : 20))
+            try await NativeUI.waitFor("scrolling moves the session activity", in: host) {
+                guard let frame = NativeUI.find(in: host, id: activityID)?.accessibilityFrame?() else { return false }
+                return scroll.contentView.bounds.minY != start && frame.minY != activity.minY
+            }
+            return (try NativeUI.frame(in: host, id: activityID).minY - activity.minY,
+                    try NativeUI.frame(in: host, id: "agent-message-input").minY - input.minY)
+        }
+        try await NativeUI.waitFor("the three-line composer scrolls with the session", in: host) {
+            let layout = viewport.layout(for: state)
+            guard layout.readingSize?.width == layout.pageWidth, let scroll = editorScroll() else { return false }
+            return scroll.contentSize == layout.pageSize && (scroll.documentView?.bounds.height ?? 0) > layout.pageSize.height
+        }
+        let combined = try await scrollSession(in: XCTUnwrap(editorScroll()))
+        XCTAssertEqual(combined.input, combined.activity, accuracy: 0.5)
+        let combinedHeight = try XCTUnwrap(viewport.layout(for: state).readingSize?.height)
+        manager.setMessageDraft("One", for: a)
+        try await NativeUI.waitFor("one line releases space for the session", in: host) {
+            let layout = viewport.layout(for: state)
+            guard let measured = layout.readingSize, let controls = editorScroll() else { return false }
+            return measured.height < combinedHeight && controls.contentSize.height < layout.pageSize.height
+        }
+        let controls = try XCTUnwrap(editorScroll())
+        let body = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first {
+            $0 !== controls && ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height
+        })
+        let split = try await scrollSession(in: body)
+        XCTAssertEqual(split.input, 0, accuracy: 0.5)
+        manager.setMessageDraft("One\nTwo\nThree", for: a)
+        viewport.updateScreen(IslandScreenGeometry())
+        try await NativeUI.waitFor("draft returns to the full width", in: host) {
+            let size = viewport.layout(for: state).readingSize
+            return size?.width == initial.width && (size?.height ?? 0) > initial.height
+        }
+        manager.showSessionList()
+        try await NativeUI.waitFor("list drops the composer height", in: host) {
+            guard let measured = viewport.layout(for: state).readingSize else { return false }
+            return measured.width == initial.width && measured.height < initial.height
+        }
+    }
+
     func testMusicAndTeleprompterSchedulingAcrossQueuedAgentApprovals() async throws {
         let domain = "app.notchx.tests.agent-editing.\(UUID())"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
@@ -323,7 +419,8 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
 
         state.presentFullExpandedModule(.agent)
-        viewport.measureAgentPanel(140)
+        let viewportPage = viewport.layout(for: state)
+        viewport.measureReadingArea([CGSize(width: viewportPage.pageWidth, height: 140)], for: viewportPage.selection, in: state)
         let detail = viewport.windowFrame(for: viewport.layout(for: state))
         XCTAssertEqual(detail.height, 239)
         XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)

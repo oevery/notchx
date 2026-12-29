@@ -19,6 +19,17 @@ struct ReorderContextProbe: NSViewRepresentable {
 @MainActor
 enum NativeUI {
     private struct WaitFailure: Error {}
+    static let captureImages = ProcessInfo.processInfo.environment["NOTCHX_CAPTURE_TEST_IMAGES"] == "1"
+
+    static func offscreenWindow(_ host: NSView, appearance: NSAppearance? = nil, size: CGSize) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return window
+    }
 
     static func waitFor(_ description: String, in view: NSView? = nil, timeout: Duration = .seconds(3),
                         file: StaticString = #filePath, line: UInt = #line,
@@ -41,6 +52,17 @@ enum NativeUI {
             return frame.width > 0 && frame.height > 0
         }
         return try XCTUnwrap(find(in: view, id: id), file: file, line: line)
+    }
+
+    // The accessibility tree can expose a menu cell without the button's identifier.
+    static func waitForMenuButton(in host: NSView, id: String) async throws -> NSPopUpButton {
+        var button: NSPopUpButton?
+        try await waitFor(id, in: host) {
+            button = nativeViews(in: host).compactMap { $0 as? NSPopUpButton }
+                .first { $0.accessibilityIdentifier() == id && !$0.bounds.isEmpty }
+            return button != nil
+        }
+        return try XCTUnwrap(button)
     }
 
     static func window(containing id: String) async throws -> NSWindow {

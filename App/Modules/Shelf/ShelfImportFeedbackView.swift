@@ -4,11 +4,18 @@ struct ShelfImportFeedbackView: View {
     @ObservedObject private var shelf = ShelfStore.shared
     @State private var showHistory = false
 
-    init(shelf: ShelfStore? = nil) {
+    let reservesSpace: Bool
+
+    init(shelf: ShelfStore? = nil, reservesSpace: Bool = true) {
         _shelf = ObservedObject(wrappedValue: shelf ?? .shared)
+        self.reservesSpace = reservesSpace
     }
 
     var body: some View {
+        if reservesSpace || shelf.isImporting || !summary.isEmpty { feedback }
+    }
+
+    private var feedback: some View {
         HStack(spacing: 10) {
             if shelf.isImporting || !shelf.removingItemIDs.isEmpty { ProgressView().controlSize(.small) }
             Text(summary).font(.caption).lineLimit(1).help(summary)

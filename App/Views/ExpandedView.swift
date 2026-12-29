@@ -2,14 +2,15 @@ import SwiftUI
 
 struct ExpandedView: View {
     @EnvironmentObject var appState: AppState
-    let module: ActiveModule?
+    let layout: IslandLayout
+    private var module: ActiveModule? { layout.activeModule }
 
     var body: some View {
         ZStack(alignment: .top) {
             if let module {
                 IslandContentScope(state: .expanded, module: module) {
                     ModuleContent(module: module, full: false)
-                        .padding(.horizontal, module == .builtIn(.nowPlaying) ? 4 : 8)
+                        .modifier(IslandPageLayout(layout: layout))
                 }
                 .id(module)
                 .transition(appState.motion.transition)
@@ -25,7 +26,6 @@ struct ExpandedView: View {
             }
         }
         .animation(appState.contentSwapAnimation, value: module)
-        .padding(.vertical, 2)
         .overlay(alignment: .bottomTrailing) { PendingIslandEventsMenu().padding(2) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -40,43 +40,8 @@ struct ModuleSummaryItem: View {
             Image(systemName: icon)
                 .font(.system(size: 18))
             label
-                .font(.system(size: 9, weight: .medium))
+                .font(IslandTypography.metadata)
         }
         .foregroundStyle(IslandPalette.secondary)
-    }
-}
-
-/// The two expanded surfaces share a single typed router.
-struct ModuleContent: View {
-    let module: ActiveModule
-    let full: Bool
-    var shelf: ShelfStore? = nil
-    @EnvironmentObject private var appState: AppState
-
-    @ViewBuilder var body: some View {
-        switch module {
-        case .builtIn(.volumeHUD):
-            SystemHUDExpandedView()
-        case .builtIn(.battery):
-            BatteryExpandedView()
-        case .builtIn(.shelf):
-            if full { ShelfFullExpandedView(shelf: shelf) } else { ShelfExpandedView() }
-        case .builtIn(.calendar):
-            CalendarExpandedView()
-        case .builtIn(.weather):
-            WeatherExpandedView(preferences: appState.weatherPreferences)
-        case .builtIn(.notifications):
-            NotificationExpandedView()
-        case .builtIn(.teleprompter):
-            TeleprompterExpandedView()
-        case .builtIn(.agent):
-            if full { AgentFullExpandedView() } else { AgentExpandedView() }
-        case .builtIn(.tools):
-            ToolsView()
-        case .builtIn(.nowPlaying):
-            NowPlayingExpandedView()
-        case .builtIn(.connectivity):
-            ConnectivityExpandedView()
-        }
     }
 }

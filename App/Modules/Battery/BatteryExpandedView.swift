@@ -21,6 +21,7 @@ struct BatteryExpandedView: View {
                 Image(systemName: manager.batteryIconName)
                     .font(.system(size: 32))
                     .foregroundColor(batteryColor)
+                    .symbolEffectsRemoved(appState.shouldReduceMotion)
                     .symbolEffect(.bounce, value: manager.isCharging)
 
                 if manager.isCharging {
@@ -62,6 +63,7 @@ struct BatteryExpandedView: View {
                     Image(systemName: manager.batteryIconName)
                         .font(.system(size: 24))
                         .foregroundColor(batteryColor)
+                        .symbolEffectsRemoved(appState.shouldReduceMotion)
                         .symbolEffect(.bounce, value: manager.isCharging)
 
                     if manager.isCharging {
@@ -97,9 +99,7 @@ struct BatteryExpandedView: View {
             Spacer(minLength: 12)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Battery Trend")
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.label)
+                IslandSectionHeading(title: Text("Battery Trend"))
 
                 BatteryHistorySparkline(samples: manager.batteryHistory)
                     .frame(height: 52)

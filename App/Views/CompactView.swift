@@ -37,7 +37,7 @@ struct CompactView: View {
         HStack(spacing: 8) {
             switch module {
             case .builtIn(.nowPlaying):
-                NowPlayingCompactView(wide: layout.usesWideCompactLayout)
+                NowPlayingCompactView(layout: layout)
             case .builtIn(.volumeHUD):
                 SystemHUDCompactView()
             case .builtIn(.battery):
@@ -67,12 +67,7 @@ struct CompactView: View {
     private func minimalCompactContent(for module: ActiveModule) -> some View {
         switch module {
         case .builtIn(.nowPlaying):
-            CompactSideSlots(
-                centerGapWidth: layout.compactMinimalCenterGapWidth,
-                sideWidth: layout.compactSideSlotWidth,
-                leading: AnyView(NowPlayingMinimalCompactAlbumView()),
-                trailing: AnyView(NowPlayingMinimalCompactPlaybackView())
-            )
+            NowPlayingCompactView(layout: layout)
         case .builtIn(.agent):
             CompactSideSlots(centerGapWidth: layout.compactMinimalCenterGapWidth,
                 sideWidth: layout.compactSideSlotWidth,
@@ -155,21 +150,5 @@ struct CompactSlotCount: View {
             Text(count > 99 ? "99+" : String(max(0, count)))
                 .font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(.white)
         }
-    }
-}
-
-private struct NowPlayingMinimalCompactAlbumView: View {
-    @ObservedObject private var manager = NowPlayingManager.shared
-
-    var body: some View {
-        CompactSlot(kind: .artwork) { size in
-            PlaybackArtworkImage(image: manager.albumArt, size: size, cornerRadius: Constants.compactArtworkCornerRadius)
-        }
-    }
-}
-
-private struct NowPlayingMinimalCompactPlaybackView: View {
-    var body: some View {
-        NowPlayingPlaybackCompactButton()
     }
 }

@@ -6,15 +6,12 @@ struct NotificationExpandedView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.islandPresentationState) private var presentationState
     @State private var fullExpandedTopNotificationID: String?
+    @State private var alertHeight = BasicControlSize.small.islandHeight + 8
 
     var body: some View {
         Group {
             if (presentationState ?? appState.currentState) == .fullExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    NotificationAlertControls(manager: manager)
-                    if manager.latestNotification == nil && manager.recentNotifications.isEmpty { emptyState }
-                    else { fullExpandedNotificationContent }
-                }
+                fullExpandedNotificationContent
             } else if manager.latestNotification == nil && manager.recentNotifications.isEmpty {
                 emptyState
             } else {
@@ -26,81 +23,82 @@ struct NotificationExpandedView: View {
             maxHeight: .infinity,
             alignment: (presentationState ?? appState.currentState) == .fullExpanded ? .top : .center
         )
-        .onAppear {
-            syncFullExpandedTopNotificationIfNeeded()
-        }
-        .onChange(of: allNotifications.map(\.id)) { _, _ in
-            syncFullExpandedTopNotificationIfNeeded()
-        }
     }
 
     private var emptyState: some View {
         IslandEmptyState(icon: "bell.slash", title: Text("No Notifications"),
                          subtitle: (presentationState ?? appState.currentState) == .fullExpanded
-                            ? Text("Supported sources will appear here") : Text(""),
+                            ? Text("Supported sources will appear here") : nil,
                          fillsAvailableSpace: true)
     }
 
     private var expandedNotificationContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let latestNotification = manager.latestNotification {
-                featuredNotification(latestNotification, chrome: .plain)
+                notificationRow(latestNotification, featured: true, chrome: .plain)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     private var fullExpandedNotificationContent: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !allNotifications.isEmpty {
-                StableScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(allNotifications) { notification in
-                            notificationRow(
-                                notification,
-                                featured: notification.id == selectedFullExpandedNotificationID,
-                                chrome: .card
-                            )
+        let notifications = allNotifications
+        let selectedID = notifications.first { $0.id == fullExpandedTopNotificationID }?.id ?? notifications.first?.id
+        return GeometryReader { page in
+            let hasFooter = !manager.recentNotifications.isEmpty
+            let controlsHeight = alertHeight + (hasFooter ? footerHeight + footerSpacing : 0)
+            let combined = page.size.height < controlsHeight + FullExpandedLayout.minimumReadingHeight
+            VStack(spacing: 0) {
+                if !combined { alertControls }
+                StableScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        if combined { alertControls }
+                        if notifications.isEmpty {
+                            emptyState.frame(minHeight: max(0, page.size.height - controlsHeight))
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(notifications) { notification in
+                                    notificationRow(manager.displayNotification(notification), featured: notification.id == selectedID,
+                                                    chrome: .card)
+                                }
+                            }
                         }
+                        if combined && hasFooter { footerBar }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .coordinateSpace(name: "notification-scroll")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .clipped()
                 .onPreferenceChange(NotificationRowFramePreferenceKey.self) { frames in
                     guard (presentationState ?? appState.currentState) == .fullExpanded else { return }
                     updateTopNotification(using: frames)
                 }
-            } else {
-                Spacer(minLength: 0)
-            }
-
-            if !manager.recentNotifications.isEmpty {
-                footerBar
+                if !combined && hasFooter { footerBar }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: selectedID, initial: true) { _, id in
+            fullExpandedTopNotificationID = id
+        }
     }
+
+    private var alertControls: some View {
+        NotificationAlertControls(manager: manager)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { alertHeight = $0 }
+    }
+
+    private let footerHeight: CGFloat = 20
+    private let footerSpacing: CGFloat = 6
 
     private var allNotifications: [IslandNotification] {
         if !manager.recentNotifications.isEmpty {
-            return manager.recentNotifications.map { manager.displayNotification($0) }
+            return manager.recentNotifications
         }
 
         if let latestNotification = manager.latestNotification {
-            return [manager.displayNotification(latestNotification)]
+            return [latestNotification]
         }
 
         return []
-    }
-
-    private var selectedFullExpandedNotificationID: String? {
-        let availableIDs = Set(allNotifications.map(\.id))
-        if let fullExpandedTopNotificationID, availableIDs.contains(fullExpandedTopNotificationID) {
-            return fullExpandedTopNotificationID
-        }
-        return allNotifications.first?.id
     }
 
     private var footerBar: some View {
@@ -119,17 +117,14 @@ struct NotificationExpandedView: View {
             .buttonStyle(IslandButtonStyle())
             .help("Clear the NotchX feed only")
         }
-        .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .center)
-        .padding(.top, 2)
+        .frame(maxWidth: .infinity)
+        .frame(height: footerHeight)
         .overlay(alignment: .top) {
             Capsule()
                 .fill(.white.opacity(0.06))
                 .frame(height: 1)
         }
-    }
-
-    private func featuredNotification(_ notification: IslandNotification, chrome: NotificationRowChrome) -> some View {
-        notificationRow(notification, featured: true, chrome: chrome)
+        .padding(.top, footerSpacing)
     }
 
     private func notificationRow(_ notification: IslandNotification, featured: Bool, chrome: NotificationRowChrome) -> some View {
@@ -148,7 +143,7 @@ struct NotificationExpandedView: View {
         ) {
             manager.clearNotification(notification.id)
         } content: {
-            HStack(alignment: .top, spacing: featured ? 8 : 8) {
+            HStack(alignment: .top, spacing: 8) {
                 notificationLeadingView(notification, size: featured ? 24 : 18, showsRing: chrome == .card)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -162,15 +157,15 @@ struct NotificationExpandedView: View {
                             }
 
                             Text(headline(for: notification))
-                                .font(.system(size: featured ? 11.5 : 11, weight: .semibold))
-                                .foregroundColor(.white.opacity(featured ? 1 : 0.9))
+                                .font(featured ? IslandTypography.heading : IslandTypography.secondary.weight(.medium))
+                                .foregroundStyle(featured ? IslandPalette.primary : IslandPalette.label)
                                 .lineLimit(1)
                         }
 
                         Spacer(minLength: 0)
 
                         Text(timeAgo(notification.timestamp))
-                            .font(.system(size: featured ? 9 : 9))
+                            .font(IslandTypography.time)
                             .foregroundStyle(IslandPalette.tertiary)
                             .lineLimit(1)
                             .fixedSize()
@@ -197,14 +192,6 @@ struct NotificationExpandedView: View {
             }
         }
         .id(notification.id)
-    }
-
-    private func syncFullExpandedTopNotificationIfNeeded() {
-        let availableIDs = Set(allNotifications.map(\.id))
-        guard let currentID = fullExpandedTopNotificationID, availableIDs.contains(currentID) else {
-            fullExpandedTopNotificationID = allNotifications.first?.id
-            return
-        }
     }
 
     private func updateTopNotification(using frames: [String: CGRect]) {
@@ -382,6 +369,7 @@ private struct SwipeToDismissNotificationRow<Content: View>: View {
     let onDismiss: () -> Void
     let content: Content
 
+    @Environment(\.islandMotion) private var motion
     @State private var dragOffset: CGFloat = 0
     @State private var isRemoving = false
 
@@ -412,6 +400,7 @@ private struct SwipeToDismissNotificationRow<Content: View>: View {
                 .padding(.vertical, verticalPadding)
                 .background(backgroundView)
                 .offset(x: dragOffset)
+                .animation(motion.reduced ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: dragOffset)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -421,8 +410,8 @@ private struct SwipeToDismissNotificationRow<Content: View>: View {
         .onTapGesture {
             onTap?()
         }
-        .animation(.spring(response: 0.24, dampingFraction: 0.84), value: dragOffset)
-        .animation(.easeOut(duration: 0.18), value: isRemoving)
+        .allowsHitTesting(!isRemoving)
+        .accessibilityHidden(isRemoving)
     }
 
     @ViewBuilder
@@ -490,26 +479,22 @@ private struct SwipeToDismissNotificationRow<Content: View>: View {
                 dragOffset = max(-maxDragDistance, min(maxDragDistance, value.translation.width))
             }
             .onEnded { value in
+                guard !isRemoving else { return }
                 guard abs(value.translation.width) > abs(value.translation.height) else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                        dragOffset = 0
-                    }
+                    dragOffset = 0
                     return
                 }
 
                 if abs(value.translation.width) >= dismissThreshold {
                     let finalOffset = value.translation.width >= 0 ? maxDragDistance * 1.15 : -maxDragDistance * 1.15
-                    withAnimation(.easeIn(duration: 0.16)) {
-                        dragOffset = finalOffset
+                    if !motion.reduced { dragOffset = finalOffset }
+                    withAnimation(motion.content, completionCriteria: .removed) {
                         isRemoving = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    } completion: {
                         onDismiss()
                     }
                 } else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                        dragOffset = 0
-                    }
+                    dragOffset = 0
                 }
             }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import NotchX
 
@@ -37,6 +38,48 @@ final class ShelfInteractionTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
         try await body(store, preferences, root)
+    }
+
+    func testShortDisplayKeepsFilesAccessibleWhenShelfControlsNoLongerFit() async throws {
+        try await withStore { store, preferences, _ in
+            let state = AppState(preferenceStore: preferences)
+            state.presentFullExpandedModule(.shelf)
+            defer { state.endCompactControlInteraction() }
+            let viewport = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: 0, y: 0, width: 1200, height: 230)))
+            store.add((0..<12).map { ShelfItem.text("File \($0)") })
+            let size = viewport.layout(for: state).pageSize
+            let host = NSHostingView(rootView: ShelfFullExpandedView(shelf: store)
+                .environmentObject(state).environmentObject(viewport)
+                .environment(\.islandContentActive, false))
+            host.sizingOptions = []
+            let window = NativeUI.offscreenWindow(host, size: size)
+            defer { window.close() }
+            try await NativeUI.waitFor("file grid fits between fixed controls", in: host) {
+                NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.contains { scroll in
+                    let visible = scroll.contentView.bounds.height
+                    return visible >= 32 && visible < size.height && (scroll.documentView?.bounds.height ?? 0) > size.height
+                }
+            }
+            let grid = try NativeUI.frame(in: host, id: "shelf-file-scroll")
+            let toolbar = try NativeUI.frame(in: host, id: "shelf-toolbar")
+            let feedback = try NativeUI.frame(in: host, id: "shelf-feedback")
+            XCTAssertGreaterThanOrEqual(toolbar.minY, grid.maxY)
+            XCTAssertGreaterThanOrEqual(grid.minY, feedback.maxY)
+            XCTAssertTrue(window.frame.contains(toolbar))
+            XCTAssertTrue(window.frame.contains(feedback))
+
+            viewport.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1200, height: 180)))
+            let reduced = viewport.layout(for: state).pageSize
+            window.setContentSize(reduced)
+            try await NativeUI.waitFor("search and files share the full height", in: host) {
+                let search = NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }.first
+                guard let scroll = search?.enclosingScrollView else { return false }
+                return scroll.contentSize.height == reduced.height &&
+                    (scroll.documentView?.bounds.height ?? 0) > reduced.height
+            }
+            XCTAssertTrue(window.frame.contains(try NativeUI.frame(in: host, id: "shelf-toolbar")))
+        }
     }
 
     func testUndoKeepsManagedCopyAndOriginalAndCoalescesRepeatedRemoval() async throws {

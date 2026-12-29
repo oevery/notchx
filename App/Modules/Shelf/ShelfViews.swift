@@ -112,24 +112,26 @@ struct ShelfFullExpandedView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ShelfGridLayout.feedbackSpacing) {
-            HStack(spacing: 12) {
-                AirDropDropPane(shelf: shelf, selectedItems: selectedItems)
-                    .frame(width: 124)
-                TrayDropPane(
-                    items: filteredItems,
-                    totalCount: orderedItems.count,
-                    isFiltering: !trimmedSearchText.isEmpty,
-                    searchText: $searchText,
-                    selection: $selection,
-                    searchFocused: $searchFocused,
-                    gridColumns: $gridColumns,
-                    shelf: shelf
-                )
-                    .environmentObject(appState)
+        GeometryReader { page in
+            let layout = ShelfGridLayout(height: page.size.height, minimumGridHeight: FullExpandedLayout.minimumReadingHeight)
+            VStack(alignment: .leading, spacing: ShelfGridLayout.feedbackSpacing * layout.spacingScale) {
+                HStack(spacing: 12) {
+                    AirDropDropPane(shelf: shelf, selectedItems: selectedItems)
+                        .frame(width: 124)
+                    TrayDropPane(
+                        layout: layout,
+                        items: filteredItems,
+                        totalCount: orderedItems.count,
+                        searchText: $searchText,
+                        selection: $selection,
+                        searchFocused: $searchFocused,
+                        gridColumns: $gridColumns,
+                        shelf: shelf
+                    )
+                }
+                .frame(maxHeight: .infinity)
+                if !layout.scrollsControls { ShelfImportFeedbackView(shelf: shelf) }
             }
-            .frame(maxHeight: .infinity)
-            ShelfImportFeedbackView(shelf: shelf)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(appState.motion.content, value: shelf.pendingRemoval?.itemIDs)
@@ -236,17 +238,18 @@ private struct AirDropDropPane: View {
             if selectedItems.isEmpty { shelf.openAirDropPicker() }
             else { shelf.shareViaAirDrop(items: selectedItems) }
         } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "airplayaudio")
-                    .font(.system(size: 28))
-                    .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
-
-                Text("AirDrop")
-                    .font(.system(size: 12, weight: .semibold))
-
-                Text("Drop to share")
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.secondary)
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 8) {
+                    Image(systemName: "airplayaudio")
+                        .font(.system(size: 28))
+                        .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+                    Text("AirDrop").font(IslandTypography.heading)
+                    Text("Drop to share")
+                        .font(IslandTypography.metadata)
+                        .foregroundStyle(IslandPalette.secondary)
+                }
+                Label("AirDrop", systemImage: "airplayaudio")
+                    .font(IslandTypography.secondary)
             }
             .frame(maxWidth: .infinity)
             .frame(maxHeight: .infinity)
@@ -265,9 +268,9 @@ private struct AirDropDropPane: View {
 
 private struct TrayDropPane: View {
     @EnvironmentObject private var viewport: IslandViewport
+    let layout: ShelfGridLayout
     let items: [ShelfItem]
     let totalCount: Int
-    let isFiltering: Bool
     @Binding var searchText: String
     @Binding var selection: ShelfSelection
     var searchFocused: FocusState<Bool>.Binding
@@ -280,116 +283,17 @@ private struct TrayDropPane: View {
     @State private var clearCandidates: [ShelfItem] = []
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if totalCount == 0 {
-                VStack(spacing: 12) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(IslandPalette.label)
-
-                    Text("Drop files here")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(IslandPalette.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(alignment: .leading, spacing: ShelfGridLayout.sectionSpacing * layout.spacingScale) {
+            if totalCount == 0 && !layout.scrollsControls {
+                emptyTray
             } else {
-                VStack(alignment: .leading, spacing: ShelfGridLayout.sectionSpacing) {
-                    HStack(spacing: 8) {
-                        if !selection.ids.isEmpty {
-                            Text(L10n.format("%d selected", selectedItems.count))
-                                .font(.caption).fixedSize()
-                            Button(L10n.text("Copy")) { shelf.copy(selectedItems) }
-                            Button(L10n.text("Share...")) { shelf.share(items: selectedItems) }
-                            Button(L10n.text("Remove")) { shelf.requestRemoval(selectedItems) }
-                                .accessibilityIdentifier("shelf-remove-selected")
-                        } else {
-                            Text("Shelf")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(IslandPalette.secondary)
-
-                            Text(totalCount == 1 ? L10n.text("1 item") : L10n.format("%d items", totalCount))
-                                .font(IslandTypography.metadata)
-                                .foregroundStyle(IslandPalette.tertiary)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        TextField("Search", text: $searchText)
-                            .accessibilityIdentifier("shelf-search")
-                            .focused(searchFocused)
-                            .textFieldStyle(.plain)
-                            .islandInputChrome()
-                            .frame(minWidth: 60, idealWidth: 150, maxWidth: 150)
-
-                        if selection.ids.isEmpty {
-                            let clearTitle = L10n.text("Clear")
-                            IslandMenuButton(label: clearTitle, title: clearTitle, module: .shelf, items: [
-                                IslandMenuItem(title: L10n.text("Clear Unpinned"), isEnabled: shelf.items.contains { !$0.isPinned }) {
-                                    shelf.requestRemoval(shelf.visibleItems.filter { !$0.isPinned })
-                                },
-                                IslandMenuItem(title: L10n.text("Clear All")) {
-                                    clearCandidates = shelf.visibleItems
-                                    confirmClear = true
-                                }
-                            ])
-                            .islandInputChrome(insetsContent: false)
-                            .fixedSize()
-                            .hoverPointer()
-                        }
-                    }
-                    .lineLimit(1)
-                    .font(.system(size: 11, weight: .medium))
-                    .buttonStyle(IslandButtonStyle(.secondary))
-                    .basicControlSize(.small)
-                    .frame(height: ShelfGridLayout.toolbarHeight)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("shelf-toolbar")
-
-                    if items.isEmpty && isFiltering {
-                        VStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(IslandPalette.secondary)
-                            Text("No matches")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(IslandPalette.secondary)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        GeometryReader { geometry in
-                            let columns = ShelfGridLayout.columns(for: geometry.size.width - ShelfGridLayout.gridPadding * 2)
-                            ScrollViewReader { proxy in
-                                StableScrollView(.vertical) {
-                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ShelfGridLayout.spacing), count: columns),
-                                              spacing: ShelfGridLayout.spacing) {
-                                        ForEach(items) { item in
-                                            TrayItemTile(item: item, isSelected: selection.ids.contains(item.id), batchItems: selectedItems, select: { modifiers in
-                                                searchFocused.wrappedValue = false
-                                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                                selection.select(item.id, in: items.map(\.id), extending: modifiers.contains(.shift), toggling: modifiers.contains(.command))
-                                            }, shelf: shelf)
-                                                .id(item.id)
-                                                .transition(appState.motion.reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
-                                        }
-                                    }
-                                    .padding(ShelfGridLayout.gridPadding)
-                                }
-                                .accessibilityElement(children: .contain)
-                                .accessibilityIdentifier("shelf-file-scroll")
-                                .frame(maxHeight: .infinity)
-                                .onChange(of: selection.focusedID) { _, id in
-                                    if let id { proxy.scrollTo(id, anchor: .center) }
-                                }
-                            }
-                            .onChange(of: columns, initial: true) { _, count in gridColumns = count }
-                        }
-                        .frame(maxHeight: ShelfGridLayout.viewportHeight)
-                    }
-                }
-                .padding(ShelfGridLayout.panelPadding)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                if !layout.scrollsControls { toolbar }
+                fileViewport
             }
         }
+        .padding(.horizontal, ShelfGridLayout.panelPadding)
+        .padding(.vertical, ShelfGridLayout.panelPadding * layout.spacingScale)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .modifier(ShelfDropTargetStyle(isTargeted: isTargeted))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shelf-tray")
@@ -401,6 +305,128 @@ private struct TrayDropPane: View {
         }
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isTargeted) { providers in
             viewport.handleShelfDrop(providers, into: shelf, in: appState)
+        }
+    }
+
+    private var emptyTray: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(IslandPalette.label)
+
+            Text("Drop files here")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(IslandPalette.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            if !selection.ids.isEmpty {
+                Text(L10n.format("%d selected", selectedItems.count))
+                    .font(.caption).fixedSize()
+                Button(L10n.text("Copy")) { shelf.copy(selectedItems) }
+                Button(L10n.text("Share...")) { shelf.share(items: selectedItems) }
+                Button(L10n.text("Remove")) { shelf.requestRemoval(selectedItems) }
+                    .accessibilityIdentifier("shelf-remove-selected")
+            } else {
+                Text("Shelf")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(IslandPalette.secondary)
+
+                Text(totalCount == 1 ? L10n.text("1 item") : L10n.format("%d items", totalCount))
+                    .font(IslandTypography.metadata)
+                    .foregroundStyle(IslandPalette.tertiary)
+            }
+
+            Spacer(minLength: 8)
+
+            TextField("Search", text: $searchText)
+                .accessibilityIdentifier("shelf-search")
+                .focused(searchFocused)
+                .textFieldStyle(.plain)
+                .islandInputChrome(focused: searchFocused.wrappedValue)
+                .frame(minWidth: 60, idealWidth: 150, maxWidth: 150)
+
+            if selection.ids.isEmpty {
+                let clearTitle = L10n.text("Clear")
+                IslandMenuButton(label: clearTitle, title: clearTitle, module: .shelf, items: [
+                    IslandMenuItem(title: L10n.text("Clear Unpinned"), isEnabled: shelf.items.contains { !$0.isPinned }) {
+                        shelf.requestRemoval(shelf.visibleItems.filter { !$0.isPinned })
+                    },
+                    IslandMenuItem(title: L10n.text("Clear All")) {
+                        clearCandidates = shelf.visibleItems
+                        confirmClear = true
+                    }
+                ])
+                .islandInputChrome(insetsContent: false)
+                .fixedSize()
+                .hoverPointer()
+            }
+        }
+        .lineLimit(1)
+        .font(.system(size: 11, weight: .medium))
+        .buttonStyle(IslandButtonStyle(.secondary))
+        .basicControlSize(.small)
+        .frame(height: ShelfGridLayout.toolbarHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shelf-toolbar")
+    }
+
+    private var fileViewport: some View {
+        GeometryReader { geometry in
+            let columns = ShelfGridLayout.columns(for: geometry.size.width - ShelfGridLayout.gridPadding * 2)
+            ScrollViewReader { proxy in
+                StableScrollView {
+                    VStack(spacing: 0) {
+                        if layout.scrollsControls {
+                            if totalCount > 0 { toolbar }
+                            ShelfImportFeedbackView(shelf: shelf, reservesSpace: false)
+                        }
+                        files(columns: columns)
+                    }
+                    .frame(minHeight: geometry.size.height, alignment: items.isEmpty ? .center : .top)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shelf-file-scroll")
+                .onChange(of: selection.focusedID) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
+            .onChange(of: columns, initial: true) { _, count in gridColumns = count }
+        }
+        .frame(maxHeight: ShelfGridLayout.viewportHeight)
+    }
+
+    @ViewBuilder
+    private func files(columns: Int) -> some View {
+        if totalCount == 0 {
+            emptyTray
+        } else if items.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(IslandPalette.secondary)
+                Text("No matches")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(IslandPalette.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ShelfGridLayout.spacing), count: columns),
+                      spacing: ShelfGridLayout.spacing) {
+                ForEach(items) { item in
+                    TrayItemTile(item: item, isSelected: selection.ids.contains(item.id), batchItems: selectedItems, select: { modifiers in
+                        searchFocused.wrappedValue = false
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        selection.select(item.id, in: items.map(\.id), extending: modifiers.contains(.shift), toggling: modifiers.contains(.command))
+                    }, shelf: shelf)
+                        .id(item.id)
+                        .transition(appState.motion.reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                }
+            }
+            .padding(ShelfGridLayout.gridPadding)
         }
     }
 

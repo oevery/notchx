@@ -18,8 +18,7 @@ struct WeatherExpandedView: View {
                 HStack(spacing: 12) {
                     if manager.isLoading { ProgressView().controlSize(.small) }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(manager.isLoading ? L10n.text("Fetching weather") : L10n.text("Weather unavailable"))
-                            .foregroundStyle(IslandPalette.primary)
+                        IslandSectionHeading(title: Text(manager.isLoading ? L10n.text("Fetching weather") : L10n.text("Weather unavailable")))
                         Text(manager.errorMessage ?? L10n.text("Allow location access to fetch local weather."))
                             .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
                     }
@@ -46,7 +45,7 @@ struct WeatherExpandedView: View {
             }
             if let error = manager.errorMessage {
                 HStack {
-                    Text(error).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
+                    IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
                     Spacer()
                     Button(L10n.text("Retry")) { manager.requestLocationAndFetch() }
                         .buttonStyle(IslandButtonStyle(.secondary))

@@ -172,9 +172,8 @@ enum FullExpandedTab: Hashable, Identifiable {
 final class AppState: ObservableObject {
     static let shared = AppState()
 
-    /// Called from didSet so the window can resize while still inside
-    /// the withAnimation block. No GeometryReader exists, so the resize
-    /// is invisible to SwiftUI — the surface stays centered on the notch.
+    /// Reserve the native viewport before the surface starts moving.
+    /// Natural page measurements can adjust the destination afterward.
     var didChangeState: ((_ from: IslandState, _ to: IslandState) -> Void)?
 
     @Published var currentState: IslandState = .compact {

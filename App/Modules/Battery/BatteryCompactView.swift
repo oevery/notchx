@@ -10,7 +10,7 @@ struct BatteryCompactView: View {
             Image(systemName: manager.batteryIconName)
                 .font(.system(size: 14))
                 .foregroundColor(batteryColor)
-                .symbolEffect(.pulse, isActive: manager.isLowBattery && contentActive && !appState.shouldReduceAnimations)
+                .symbolEffect(.pulse, isActive: manager.isLowBattery && contentActive && !appState.shouldReduceMotion)
 
             Text(verbatim: manager.levelText)
                 .font(.system(size: 12, weight: .medium, design: .monospaced))

@@ -34,9 +34,10 @@
 
 - `ModulePresentationBridge` 从当前订阅的播放器与 Agent 汇总 `ActivityFacts`。[AppState](../App/Application/AppState.swift) 在摘要变化时通过 [CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定活动。同一选择进入 [IslandLayout](../App/Application/IslandLayout.swift) 和 `IslandActivityState`。排查封面切换和审批弹出时，分别看 `playbackArtworkTrackID` 和 `attentionRequestID`。
 - [IslandNavigation](../App/Application/IslandNavigation.swift) 保存页面选择和临时 HUD。切换提示只替换覆盖内容，导航或收起结束提示。交互令牌、窗口交接和计时取消由 `AppState` 协调。
-- [IslandWindowController](../App/Window/IslandWindowController.swift) 按显示器 ID 管理面板，协调空间、全屏隐藏和共享指针采样。每块面板的 [IslandViewport](../App/Window/IslandViewport.swift) 将本屏几何、Agent 高度和宿主选择交给 `IslandLayout`，同一结果用于绘制、窗口、悬停与暂存架拖入。侧槽选项看 `hasNotchedTarget`，触觉反馈看当前命中区域。
+- [IslandWindowController](../App/Window/IslandWindowController.swift) 按显示器 ID 管理面板，协调空间、全屏隐藏和共享指针采样。每块面板的 [IslandViewport](../App/Window/IslandViewport.swift) 将本屏几何、当前页自然尺寸和宿主选择交给 `IslandLayout`，同一结果用于绘制、窗口、悬停与暂存架拖入。侧槽选项看 `hasNotchedTarget`，触觉反馈看当前命中区域。
 - [IslandContainerView](../App/Views/IslandContainerView.swift) 上报本屏绘制目标与完成令牌，按 `IslandContentScope` 停用退场页。反向动画时检查该屏的保留视口和最新令牌，切页后弹回旧状态时核对 [IslandInteraction](../App/Application/IslandInteraction.swift) 的所有者、交接类型和返回标签。
-- 紧凑内容与槽位从 [CompactView](../App/Views/CompactView.swift) 查起。展开与完整页共用 `ModuleContent`，[主页](../App/Home/HomeScreenView.swift) 接收已筛选的槽位，音乐卡片从 `HomeMusicPresentation` 取展示值，通过 `presentNowPlaying` 导航。手势入口见 `IslandNavigation.swift`。
+- [ModuleContent](../App/Views/ModuleContent.swift) 统一选择提示与完整页的模块视图和滚动方式。[IslandPageLayout](../App/Views/Shared/IslandPageLayout.swift) 按目标宽度测量正文与固定操作。Agent 的正文与底栏共用这条测量路径。`IslandViewport` 按提示模块或完整页标签及目标宽度校验回报，窗口停用时清除测量。
+- 紧凑内容与槽位从 [CompactView](../App/Views/CompactView.swift) 查起。[主页](../App/Home/HomeScreenView.swift) 按可用宽度排列已筛选的槽位，音乐卡片从 `HomeMusicPresentation` 取展示值，通过 `presentNowPlaying` 导航。手势入口见 `IslandNavigation.swift`。
 - [ModuleSettingsView](../App/Settings/ModuleSettingsView.swift) 负责列表、详情路由与恢复事务。各模块详情使用业务管理器或明确传入的偏好绑定，音量与电池直接复用 `IslandEventSettings`。主页槽位见 [HomeLayoutPreferences](../App/Home/HomeLayoutPreferences.swift)。
 - [ModuleManagementList](../App/Settings/ModuleManagementList.swift) 经拖动容器调用 `AppState.moveModules`。偏好持久化与拖动状态分别定位。[排序组件](REORDERING.md)
 
