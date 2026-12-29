@@ -127,6 +127,7 @@ final class NowPlayingManager: ObservableObject {
     private var sendCommandFunc: MRMediaRemoteSendCommandFunction?
     private var setElapsedTimeFunc: MRMediaRemoteSetElapsedTimeFunction?
 
+    private let scheduler: ModuleRefreshScheduler
     private var sourceRefreshToken: ModuleRefreshToken?
     private var isEnabled = false
     private var lifecycleGeneration = UUID()
@@ -165,8 +166,18 @@ final class NowPlayingManager: ObservableObject {
     private let appleScriptQueue = DispatchQueue(label: "app.notchx.applescript", qos: .userInitiated)
 
     private init() {
+        scheduler = .shared
         loadMediaRemote()
     }
+
+#if DEBUG
+    /// Drive the normal playback and scheduling path without connecting to system players.
+    init(testing update: NowPlayingUpdate, scheduler: ModuleRefreshScheduler) {
+        self.scheduler = scheduler
+        isEnabled = true
+        handleAdapterUpdate(update, settled: true)
+    }
+#endif
 
     private func updateCompactPlaybackGrace(wasPlaying: Bool) {
         guard wasPlaying != isPlaying else { return }
@@ -217,7 +228,7 @@ final class NowPlayingManager: ObservableObject {
             onPlaybackAvailable = nil
             NotificationCenter.default.removeObserver(self)
             DistributedNotificationCenter.default().removeObserver(self)
-            ModuleRefreshScheduler.shared.unregister(sourceRefreshToken)
+            scheduler.unregister(sourceRefreshToken)
             sourceRefreshToken = nil
             providerRefreshTask?.cancel()
             providerRefreshTask = nil
@@ -268,7 +279,7 @@ final class NowPlayingManager: ObservableObject {
     private func startPolling() {
         guard isEnabled else { return }
         let generation = lifecycleGeneration
-        sourceRefreshToken = ModuleRefreshScheduler.shared.register(
+        sourceRefreshToken = scheduler.register(
             id: "nowPlaying.source",
             name: "Now Playing fallback refresh",
             module: .builtIn(.nowPlaying),
@@ -874,7 +885,7 @@ final class NowPlayingManager: ObservableObject {
 
     private func updatePlaybackTimer() {
         guard isEnabled else { return }
-        ModuleRefreshScheduler.shared.unregister(playbackRefreshToken)
+        scheduler.unregister(playbackRefreshToken)
         playbackRefreshToken = nil
         lastPlaybackTickDate = nil
 
@@ -887,7 +898,7 @@ final class NowPlayingManager: ObservableObject {
 
         lastPlaybackTickDate = Date()
         let generation = lifecycleGeneration
-        playbackRefreshToken = ModuleRefreshScheduler.shared.register(
+        playbackRefreshToken = scheduler.register(
             id: "nowPlaying.progress",
             name: "Now Playing progress",
             module: .builtIn(.nowPlaying),
@@ -1425,7 +1436,7 @@ final class NowPlayingManager: ObservableObject {
         currentBundleIdentifier = ""
         lastDetectedTitle = ""
         providerStatus = browserDetectionEnabled ? .idle : .browserDisabled
-        ModuleRefreshScheduler.shared.unregister(playbackRefreshToken)
+        scheduler.unregister(playbackRefreshToken)
         playbackRefreshToken = nil
         lastPlaybackTickDate = nil
     }
@@ -1443,9 +1454,9 @@ final class NowPlayingManager: ObservableObject {
         for cancel in pendingAppleScriptJobs.values { cancel() }
         let sourceToken = sourceRefreshToken
         let playbackToken = playbackRefreshToken
-        Task { @MainActor in
-            ModuleRefreshScheduler.shared.unregister(sourceToken)
-            ModuleRefreshScheduler.shared.unregister(playbackToken)
+        Task { @MainActor [scheduler] in
+            scheduler.unregister(sourceToken)
+            scheduler.unregister(playbackToken)
         }
         if let handle {
             dlclose(handle)

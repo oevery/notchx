@@ -21,27 +21,22 @@ final class TeleprompterSessionTests: XCTestCase {
             let state = AppState(preferenceStore: preferences)
             let viewport = IslandViewport()
             state.teleprompterEnabled = true
-            let music = NowPlayingManager.shared
-            let oldMedia = (music.title, music.providerStatus, music.isPlaying)
-            let bridge = ModulePresentationBridge(state: state, calendarAccessDidChange: {})
             let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+            let music = try playingTrackFixture(scheduler: scheduler)
+            let bridge = ModulePresentationBridge(state: state, music: { music }, calendarAccessDidChange: {})
             let shortcuts = ShortcutRegistrationProbe()
             let manager = TeleprompterManager(preferences: preferences, globalShortcuts: shortcuts, appState: state)
             defer {
                 manager.setEnabled(false)
                 bridge.stop()
                 state.refreshScheduler = nil
+                music.setEnabled(false)
                 scheduler.shutdown()
-                (music.title, music.providerStatus, music.isPlaying) = oldMedia
             }
-            music.title = "Test track"
-            music.providerStatus = .playing("Fixture")
-            music.isPlaying = true
             bridge.reconcile()
-            scheduler.register(id: "progress", name: "Progress", module: .builtIn(.nowPlaying),
-                               policy: .presentationOnly(1, tolerance: 0.2), action: {})
             state.refreshScheduler = scheduler
             state.refreshEnergyState()
+            XCTAssertEqual(scheduler.diagnostics.map(\.id), ["nowPlaying.progress"])
             XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
             manager.globalShortcutsEnabled = true
             manager.setEnabled(true)
@@ -57,6 +52,8 @@ final class TeleprompterSessionTests: XCTestCase {
             XCTAssertFalse(manager.isPlaying)
             XCTAssertEqual(viewport.layout(for: state).compactModule, .builtIn(.nowPlaying))
             XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+            music.setEnabled(false)
+            XCTAssertEqual(scheduler.jobCountForTesting, 0)
         }
     }
 

@@ -300,8 +300,7 @@ final class AgentExperienceTests: XCTestCase {
         let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
         let source = AgentMessageFixtureSource()
         let manager = AgentManager(sourceFactory: { source }, preferenceStore: preferences)
-        let music = NowPlayingManager.shared
-        let saved = (music.title, music.providerStatus, music.isPlaying, music.elapsedTime)
+        let music = try playingTrackFixture(scheduler: scheduler)
         let bridge = ModulePresentationBridge(state: state, music: { music }, agent: { manager })
         defer {
             bridge.stop()
@@ -309,21 +308,16 @@ final class AgentExperienceTests: XCTestCase {
             state.endCompactControlInteraction()
             state.cancelFullExpandedDismiss()
             state.refreshScheduler = nil
+            music.setEnabled(false)
             scheduler.shutdown()
-            (music.title, music.providerStatus, music.isPlaying, music.elapsedTime) = saved
         }
-        music.title = "Test track"
-        music.providerStatus = .playing("Fixture")
-        music.isPlaying = true
-        music.elapsedTime = 60
         state.refreshScheduler = scheduler
         bridge.reconcile()
         bridge.reconcile()
         manager.setEnabled(true)
         publish(a, source: source)
         publish(b, source: source)
-        scheduler.register(id: "progress", name: "Progress", module: .builtIn(.nowPlaying),
-                           policy: .presentationOnly(1, tolerance: 0.2), action: {})
+        XCTAssertEqual(scheduler.diagnostics.map(\.id), ["nowPlaying.progress"])
         let musicFrame = viewport.windowFrame(for: viewport.layout(for: state))
         XCTAssertEqual(musicFrame.size, CGSize(width: 280, height: 36))
         XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
@@ -333,7 +327,10 @@ final class AgentExperienceTests: XCTestCase {
         let detail = viewport.windowFrame(for: viewport.layout(for: state))
         XCTAssertEqual(detail.height, 239)
         XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
+        let hiddenPosition = music.elapsedTime
         try await checkApprovalQueueWhileEditing(state: state, manager: manager, source: source)
+        scheduler.runNow(id: "nowPlaying.progress")
+        XCTAssertEqual(music.elapsedTime, hiddenPosition)
         XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), detail)
         source.receive?(.interaction(AgentInteractionSnapshot()))
         state.dismiss()
@@ -359,6 +356,8 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(state.activityState.compactModule, .builtIn(.nowPlaying))
         XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), musicFrame)
         XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        scheduler.runNow(id: "nowPlaying.progress")
+        XCTAssertGreaterThan(music.elapsedTime, hiddenPosition)
     }
 
     private func checkApprovalQueueWhileEditing(state: AppState, manager: AgentManager,

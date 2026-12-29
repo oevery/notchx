@@ -3,6 +3,13 @@ import Foundation
 import XCTest
 @testable import NotchX
 
+@MainActor
+func playingTrackFixture(scheduler: ModuleRefreshScheduler) throws -> NowPlayingManager {
+    let frame = #"{"payload":{"title":"Test track","playing":true,"duration":300,"elapsedTime":60}}"#
+    let update = try JSONDecoder().decode(NowPlayingUpdate.self, from: Data(frame.utf8))
+    return NowPlayingManager(testing: update, scheduler: scheduler)
+}
+
 final class NowPlayingLifecycleTests: XCTestCase {
     func testAdapterLoadsBothComponentsFromTheRunningHost() throws {
         let resources = try XCTUnwrap(Bundle.main.resourceURL)
