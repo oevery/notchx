@@ -27,12 +27,8 @@ enum HomePanel: String, CaseIterable, Identifiable {
     }
 
     var module: ModuleType? {
-        switch self {
-        case .none: return nil
-        case .nowPlaying: return .nowPlaying
-        case .calendar: return .calendar
-        case .weather: return .weather
-        }
+        guard self != .none else { return nil }
+        return ModuleType.allCases.first { $0.definition.homePanel == self }
     }
 }
 

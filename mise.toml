@@ -2,6 +2,7 @@
 [tools]
 python = "3.15.0"
 actionlint = "1.7.12"
+shellcheck = "0.12.0"
 
 [tasks.check]
 description = "快速检查项目、资源、本地化、版本与工作流，不运行测试"
@@ -19,6 +20,11 @@ run = "bash scripts/test.sh --full"
 description = "工具自测，不构建或启动应用"
 run = ["python3 scripts/check-native-project.py --self-test", "python3 scripts/test-release.py", "python3 scripts/check-localization.py --self-test"]
 
+[tasks."test:automation"]
+description = "自动化单元测试与内置 HS2 进程回归。仅读取设备状态，不写入系统音量"
+env = { TEST_RUNNER_NOTCHX_AUTOMATION_INTEGRATION = "1" }
+run = "bash scripts/test.sh --native-only -only-testing:NotchXTests/AutomationTests"
+
 [tasks."test:media"]
 description = "媒体协议、元数据、生命周期、播放位置与控制意图 Core 回归"
 run = "bash scripts/test.sh --native-only -only-testing:NotchXTests/MediaRemoteProtocolTests -only-testing:NotchXTests/NowPlayingLifecycleTests -only-testing:NotchXTests/NowPlayingMetadataTests -only-testing:NotchXTests/PendingPlaybackSeekTests -only-testing:NotchXTests/PlaybackFavoriteTests -only-testing:NotchXTests/PlaybackPositionTests"
@@ -28,7 +34,7 @@ description = "显式桌面 UI 回归，会影响窗口和焦点"
 run = "bash scripts/test.sh --ui"
 
 [tasks.build]
-description = "固定自签的分架构 DMG；可追加 --arch arm64 或 x86_64"
+description = "构建固定自签的 Apple Silicon DMG"
 run = "python3 scripts/release.py build"
 
 [tasks.verify]

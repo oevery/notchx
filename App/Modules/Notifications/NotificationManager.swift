@@ -64,12 +64,6 @@ enum NotificationFeedSource: String, CaseIterable, Identifiable {
 @MainActor
 final class NotificationManager: ObservableObject {
 
-    private struct WhatsAppLogEvent {
-        let eventID: String
-        let timestamp: Date
-        let avatarURL: String?
-    }
-
     private struct DismissedNotificationRecord {
         let sourceID: String
         let appName: String
@@ -97,6 +91,7 @@ final class NotificationManager: ObservableObject {
     @Published var hasPermission: Bool = false
     @Published var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
+    private var lastLogScan: Date?
     private var logMonitorTask: Task<Void, Never>?
     private var deliveredPollID: UUID?
     private let permissions: PermissionState
@@ -365,6 +360,7 @@ final class NotificationManager: ObservableObject {
 
     private func startWhatsAppLogMonitor() {
         guard state.isNotificationSourceEnabled(.whatsApp) else { return }
+        lastLogScan = Date()
         whatsappLogRefreshToken = ModuleRefreshScheduler.shared.register(
             id: "notifications.whatsappLog",
             name: "WhatsApp notification log scan",
@@ -375,80 +371,17 @@ final class NotificationManager: ObservableObject {
             guard let self, self.isMonitoring, self.logMonitorTask == nil else { return }
 
             let generation = self.monitoringGeneration
+            let start = Date()
+            let seconds = WhatsAppLogSource.lookback(lastSuccess: self.lastLogScan, now: start)
             self.logMonitorTask = Task { [weak self] in
-                let events = await Self.fetchWhatsAppEventsFromUnifiedLog()
+                let events = await WhatsAppLogSource.fetch(seconds: seconds)
                 guard let self, !Task.isCancelled, self.isMonitoring, self.monitoringGeneration == generation else { return }
                 self.logMonitorTask = nil
+                guard let events else { return }
+                self.lastLogScan = start
                 self.ingestWhatsAppLogEvents(events)
             }
         }
-    }
-
-    nonisolated private static func fetchWhatsAppEventsFromUnifiedLog() async -> [WhatsAppLogEvent] {
-        let arguments = [
-            "show",
-            "--style", "compact",
-            "--last", "20s",
-            "--predicate",
-            "process == \"NotificationCenter\" AND eventMessage CONTAINS[c] \"whatsapp\""
-        ]
-
-        guard let data = try? await AdapterProcessRunner.run(
-            executable: URL(fileURLWithPath: "/usr/bin/log"), arguments: arguments,
-            timeout: 5, maximumOutputBytes: 2 * 1024 * 1024),
-              let output = String(data: data, encoding: .utf8), !output.isEmpty else {
-            return []
-        }
-
-        let timestampFormatter = DateFormatter()
-        timestampFormatter.locale = Locale(identifier: "en_US_POSIX")
-        timestampFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
-
-        let addOrUpdatePattern = #"addOrUpdate listItem:\s+(net\.whatsapp\.WhatsApp:[^\s]+)"#
-        let addOrUpdateRegex = try? NSRegularExpression(pattern: addOrUpdatePattern)
-        let imagePattern = #"proxyIdentifier=([A-F0-9-]+\.png)"#
-        let imageRegex = try? NSRegularExpression(pattern: imagePattern)
-        var events: [WhatsAppLogEvent] = []
-        var recentImageEvents: [(timestamp: Date, avatarURL: String)] = []
-
-        for line in output.split(whereSeparator: \.isNewline) {
-            let text = String(line)
-
-            let timestampText = String(text.prefix(23))
-            let timestamp = timestampFormatter.date(from: timestampText) ?? Date()
-
-            if let imageRegex,
-               let imageMatch = imageRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-               let imageRange = Range(imageMatch.range(at: 1), in: text) {
-                let imageName = String(text[imageRange])
-                let imagePath = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Intents/Images/\(imageName)")
-                if FileManager.default.fileExists(atPath: imagePath) {
-                    recentImageEvents.append((timestamp: timestamp, avatarURL: URL(fileURLWithPath: imagePath).absoluteString))
-                    if recentImageEvents.count > 20 {
-                        recentImageEvents.removeFirst(recentImageEvents.count - 20)
-                    }
-                }
-            }
-
-            guard text.contains("addOrUpdate listItem:") else { continue }
-
-            var eventID = text
-            if let addOrUpdateRegex,
-               let match = addOrUpdateRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-               let range = Range(match.range(at: 1), in: text) {
-                eventID = String(text[range])
-            }
-
-            let avatarURL = recentImageEvents
-                .filter { abs($0.timestamp.timeIntervalSince(timestamp)) <= 30 }
-                .sorted(by: { abs($0.timestamp.timeIntervalSince(timestamp)) < abs($1.timestamp.timeIntervalSince(timestamp)) })
-                .first?
-                .avatarURL
-
-            events.append(WhatsAppLogEvent(eventID: eventID, timestamp: timestamp, avatarURL: avatarURL))
-        }
-
-        return events
     }
 
     private func ingestWhatsAppLogEvents(_ events: [WhatsAppLogEvent]) {

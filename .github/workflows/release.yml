@@ -16,7 +16,7 @@ concurrency:
 jobs:
   preflight:
     if: github.repository == 'oevery/notchx' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    runs-on: ${{ vars.NOTCHX_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 5
     outputs:
       commit: ${{ steps.context.outputs.commit }}
@@ -33,20 +33,17 @@ jobs:
           jq -r '"commit=" + .commit' "$RUNNER_TEMP/notchx-context.json" >> "$GITHUB_OUTPUT"
   release:
     needs: preflight
-    name: Package ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x86_64]
-    runs-on: macos-26
-    timeout-minutes: 45
+    name: Package arm64
+    runs-on: ${{ vars.NOTCHX_MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
     environment: release-signing
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: ${{ vars.NOTCHX_DEVELOPER_DIR || '/Applications/Xcode_27.3.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
+          submodules: true
           persist-credentials: false
       - name: Set up repository-pinned tools
         uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
@@ -58,7 +55,7 @@ jobs:
       - name: Read the single version configuration
         id: metadata
         run: |
-          python3 scripts/release.py metadata --arch ${{ matrix.arch }} > "$RUNNER_TEMP/notchx-metadata.json"
+          python3 scripts/release.py metadata --arch arm64 > "$RUNNER_TEMP/notchx-metadata.json"
           jq -r '"artifact=" + .artifact' "$RUNNER_TEMP/notchx-metadata.json" >> "$GITHUB_OUTPUT"
       - name: Check project, localization and metadata without signing credentials
         run: mise run check
@@ -72,17 +69,17 @@ jobs:
         with:
           # No Build/Products, signed application, release archives, or signing directory.
           path: |
-            build/DerivedData-${{ matrix.arch }}/ModuleCache.noindex
-            build/DerivedData-${{ matrix.arch }}/SDKStatCaches.noindex
-            build/DerivedData-${{ matrix.arch }}/Build/Intermediates.noindex
-          key: notchx-compiler-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.key }}-release-${{ matrix.arch }}-${{ hashFiles('App/**', 'Helpers/**', 'Config/*.xcconfig', 'NotchX.xcodeproj/project.pbxproj', 'scripts/build-native-components.sh', 'scripts/release.py') }}
+            build/DerivedData-arm64/ModuleCache.noindex
+            build/DerivedData-arm64/SDKStatCaches.noindex
+            build/DerivedData-arm64/Build/Intermediates.noindex
+          key: notchx-compiler-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.key }}-release-arm64-${{ hashFiles('App/**', 'Helpers/**', 'Config/*.xcconfig', 'NotchX.xcodeproj/project.pbxproj', 'Automation/**', 'Config/Hammerspoon2.json', 'scripts/build-native-components.sh', 'scripts/automation.py', 'scripts/release.py') }}
           restore-keys: |
-            notchx-compiler-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.key }}-release-${{ matrix.arch }}-
+            notchx-compiler-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.key }}-release-arm64-
       - name: Probe fixed signing identity, build and verify the mounted DMG
         env:
           NOTCHX_SIGNING_P12_BASE64: ${{ secrets.NOTCHX_SIGNING_P12_BASE64 }}
           NOTCHX_SIGNING_P12_PASSWORD: ${{ secrets.NOTCHX_SIGNING_P12_PASSWORD }}
-        run: mise run build -- --arch ${{ matrix.arch }}
+        run: mise run build -- --arch arm64
       - name: Downloadable DMG without ZIP wrapper
         id: dmg
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -109,7 +106,7 @@ jobs:
             echo '### NotchX Release preparation'
             echo "下载：[$ARTIFACT.dmg]($DMG_URL)"
             echo '固定自签，未经 Apple 公证；不是 Developer ID 分发包。'
-            echo '手动运行仅保存 CI 产物；发布事件在双架构均通过后上传到已有 Release。'
+            echo '手动运行仅保存 CI 产物；发布事件在 arm64 验证通过后上传到已有 Release。'
             echo 'CI 不运行 XCTest；发布前对相同提交完成核心测试，并分别确认所需 UI 回归与人工验收。'
             echo 'Gatekeeper 放行与权限升级保留仍需用户验收。'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -118,14 +115,17 @@ jobs:
     name: Attach verified assets to published Release
     needs: [preflight, release]
     if: github.event_name == 'release' && github.event.action == 'published'
-    runs-on: macos-26
+    runs-on: ${{ vars.NOTCHX_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: ${{ vars.NOTCHX_DEVELOPER_DIR || '/Applications/Xcode_27.3.app/Contents/Developer' }}
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
+          submodules: true
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@8418fedb1110381a0d3ba51a7a415d7c1b884550 # v5.2.2
@@ -137,7 +137,7 @@ jobs:
           pattern: NotchX-*
           path: build/release
           merge-multiple: true
-      - name: Reverify both DMGs and attach without overwriting existing assets
+      - name: Reverify the arm64 DMG and attach without overwriting existing assets
         env:
           GH_TOKEN: ${{ github.token }}
           NOTCHX_EXPECTED_COMMIT: ${{ needs.preflight.outputs.commit }}

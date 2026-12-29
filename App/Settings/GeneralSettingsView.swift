@@ -120,11 +120,11 @@ struct GeneralSettingsView: View {
                 SettingRowDivider()
                 permissionRow(.location,
                     title: "Location",
-                    description: "Weather information for your location")
+                    description: "Local weather and Wi-Fi network names for automation")
                 SettingRowDivider()
                 permissionRow(.bluetooth,
                     title: "Bluetooth",
-                    description: "Connected device notifications")
+                    description: "Connected device notifications and battery levels")
             }
 
 

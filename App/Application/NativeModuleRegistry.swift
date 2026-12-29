@@ -1,7 +1,7 @@
 import Foundation
 
 /// A metatype identifies the actual manager without constructing its shared
-/// instance. Tests replace only invocation, after the production routing switch.
+/// instance. Tests replace only invocation, after the production catalog lookup.
 @MainActor
 protocol NativeModuleManaging: AnyObject {
     static func setNativeModuleEnabled(_ enabled: Bool) -> Bool
@@ -42,7 +42,13 @@ extension ToolsManager: NativeModuleManaging {
 @MainActor
 final class NativeModuleRegistry {
     static let modules = ModuleType.allCases
-    private var activatedModules: Set<ModuleType> = []
+    /// UI enablement and rule ownership have different lifetimes. A rule using
+    /// the Wi-Fi service never implicitly acquires Bluetooth or the island UI.
+    private(set) var owners: [ModuleType: Set<Owner>] = [:]
+    enum Owner: Hashable {
+        case module
+        case rule(UUID)
+    }
     private var activatedBluetooth = false
     private let updateManager: (any NativeModuleManaging.Type, Bool) -> Bool
     private let bluetoothAllowed: () -> Bool
@@ -57,60 +63,44 @@ final class NativeModuleRegistry {
     }
 
     func activateEnabledModules(in state: AppState, refreshPermissions: Bool = false,
-                                configure: (ModuleType) -> Void = { _ in }) {
+                                rules: [AutomationRule] = []) {
         state.reconcileEnabledModules()
-        for module in Self.modules {
-            guard state.isModuleEnabled(module) else {
-                if activatedModules.contains(module) {
-                    if deactivate(module) { activatedModules.remove(module) }
-                    else { state.setModuleEnabled(module, enabled: true) }
-                }
-                continue
-            }
-            configure(module)
-            _ = setEnabled(module, true)
-            if module == .connectivity {
-                if bluetoothAllowed() {
-                    _ = updateManager(BluetoothManager.self, true)
-                    activatedBluetooth = true
-                } else if activatedBluetooth {
-                    _ = updateManager(BluetoothManager.self, false)
-                    activatedBluetooth = false
-                }
-            }
-            if module == .calendar && refreshPermissions { refreshCalendarAccess() }
-            activatedModules.insert(module)
+        var requested: [ModuleType: Set<Owner>] = [:]
+        for module in Self.modules where state.isModuleEnabled(module) {
+            requested[module] = [.module]
         }
-    }
-
-    func shutdown() {
-        for module in activatedModules { deactivate(module) }
-        activatedModules.removeAll()
-    }
-
-    @discardableResult
-    private func deactivate(_ module: ModuleType) -> Bool {
-        let stopped = setEnabled(module, false)
-        if module == .connectivity && activatedBluetooth {
+        for rule in rules where rule.enabled {
+            requested[.volumeHUD, default: []].insert(.rule(rule.id))
+            if rule.wifi != nil { requested[.connectivity, default: []].insert(.rule(rule.id)) }
+        }
+        let wantsBluetooth = state.connectivityEnabled && bluetoothAllowed()
+        if activatedBluetooth && !wantsBluetooth {
             _ = updateManager(BluetoothManager.self, false)
             activatedBluetooth = false
         }
-        return stopped
+        for module in Self.modules where owners[module] != requested[module] {
+            let manager = module.definition.manager
+            if requested[module] == nil {
+                guard updateManager(manager, false) else {
+                    state.setModuleEnabled(module, enabled: true)
+                    continue
+                }
+            } else if owners[module] == nil, !updateManager(manager, true) {
+                continue
+            }
+            owners[module] = requested[module]
+        }
+        if wantsBluetooth && !activatedBluetooth {
+            activatedBluetooth = updateManager(BluetoothManager.self, true)
+        }
+        if state.calendarEnabled && refreshPermissions { refreshCalendarAccess() }
     }
 
-    private func setEnabled(_ module: ModuleType, _ enabled: Bool) -> Bool {
-        switch module {
-        case .nowPlaying: return updateManager(NowPlayingManager.self, enabled)
-        case .volumeHUD: return updateManager(VolumeManager.self, enabled)
-        case .battery: return updateManager(BatteryManager.self, enabled)
-        case .shelf: return updateManager(ShelfStore.self, enabled)
-        case .connectivity: return updateManager(WiFiManager.self, enabled)
-        case .calendar: return updateManager(CalendarManager.self, enabled)
-        case .weather: return updateManager(WeatherManager.self, enabled)
-        case .notifications: return updateManager(NotificationManager.self, enabled)
-        case .teleprompter: return updateManager(TeleprompterManager.self, enabled)
-        case .agent: return updateManager(AgentManager.self, enabled)
-        case .tools: return updateManager(ToolsManager.self, enabled)
+    func shutdown() {
+        if activatedBluetooth { _ = updateManager(BluetoothManager.self, false) }
+        activatedBluetooth = false
+        for module in Self.modules where owners[module] != nil {
+            if updateManager(module.definition.manager, false) { owners.removeValue(forKey: module) }
         }
     }
 }

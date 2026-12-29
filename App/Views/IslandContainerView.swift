@@ -14,11 +14,10 @@ struct IslandContainerView: View {
     init(shelf: ShelfStore? = nil) { self.shelf = shelf }
 
     var body: some View {
-        // No GeometryReader — just like NotchDrop. The surface sizes
-        // itself from appState. Transparent areas around the surface
-        // are truly empty (alpha=0), so macOS passes clicks through.
+        let layout = appState.layout
+        let targetSurface = SurfaceGeometry(layout)
         ZStack(alignment: .top) {
-            islandSurface
+            islandSurface(layout: layout, surface: renderedSurface ?? targetSurface)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The island surface is locally dark; native popovers set their own appearance.
@@ -31,8 +30,8 @@ struct IslandContainerView: View {
         .environment(\.islandMotion, appState.motion)
         .environment(\.islandAppearance, appearance)
         .environment(\.islandContentSelection, IslandContentSelection(
-            state: appState.currentState, module: appState.currentState == .compact ? appState.compactPresentationModule : appState.activeModule,
-            tab: appState.fullExpandedSelectedTab))
+            state: layout.currentState, module: layout.currentState == .compact ? layout.compactModule : layout.activeModule,
+            tab: layout.tab))
         .onAppear {
             renderedSurface = targetSurface
             Task { @MainActor in appState.settleInitialSurface() }
@@ -63,12 +62,13 @@ struct IslandContainerView: View {
         appState.islandAppearance(reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased)
     }
 
-    private var islandSurface: some View {
-        let surfaceSize = (renderedSurface ?? targetSurface).size
-        return islandContent.frame(width: surfaceSize.width, height: surfaceSize.height, alignment: .top)
+    private func islandSurface(layout: IslandLayout, surface: SurfaceGeometry) -> some View {
+        let islandShape = surface.shape
+        let compactInteractionInset = layout.currentState == .compact ? layout.compactSideCornerInset : 0
+        return islandContent(layout: layout).frame(width: surface.size.width, height: surface.size.height, alignment: .top)
         .clipShape(islandShape)
         .background { IslandSurfaceBackground(shape: islandShape, appearance: appearance) }
-        .background { islandShadow }
+        .background { islandShadow(shape: islandShape) }
         .overlay {
             if appState.shelfEnabled && isShelfDropTargeted {
                 islandShape
@@ -103,7 +103,7 @@ struct IslandContainerView: View {
     }
 
     @ViewBuilder
-    private var islandShadow: some View {
+    private func islandShadow(shape islandShape: PillShape) -> some View {
         if appState.currentState != .compact {
             ZStack {
                 islandShape.fill(.black)
@@ -119,18 +119,13 @@ struct IslandContainerView: View {
 
     // MARK: - Content
 
-    private var compactInteractionInset: CGFloat {
-        appState.currentState == .compact ? appState.compactSideCornerInset : 0
-    }
-
-    private var islandContent: some View {
-        let compact = appState.currentState == .compact
-        let showCompact = compact
-        let compactSize = appState.size(for: .compact)
+    private func islandContent(layout: IslandLayout) -> some View {
+        let showCompact = layout.currentState == .compact
+        let compactSize = layout.size(for: .compact)
         return ZStack(alignment: .top) {
             // Keep the final compact geometry anchored at the top. The shell
             // and content crossfade together; corner space belongs to the host.
-            CompactView(module: appState.compactPresentationModule, minimal: appState.shouldUseMinimalCompactLayout)
+            CompactView(layout: layout)
                 .environment(\.islandContentActive, showCompact)
                 .frame(width: compactSize.width, height: compactSize.height)
                 .opacity(showCompact ? 1 : 0)
@@ -141,9 +136,8 @@ struct IslandContainerView: View {
                 .accessibilityIdentifier("island-compact-row")
                 .animation(appState.motion.content, value: showCompact)
                 .zIndex(1)
-            if !compact {
-                let state = appState.currentState
-                let layout = ExpandedLayout(appState: appState)
+            if !showCompact {
+                let state = layout.currentState
                 IslandContentScope(state: state) {
                     expandedIslandLayout(for: state, layout: layout)
                 }
@@ -164,12 +158,17 @@ struct IslandContainerView: View {
         let cutoutWidth: CGFloat
         let cutoutDepth: CGFloat
         let cutoutRadius: CGFloat
-        @MainActor init(_ appState: AppState) {
-            state = appState.currentState; size = appState.currentSize
-            topLeading = appState.currentTopLeadingCornerRadius; topTrailing = appState.currentTopTrailingCornerRadius
-            bottomLeading = appState.currentBottomLeadingCornerRadius; bottomTrailing = appState.currentBottomTrailingCornerRadius
-            outward = appState.usesOutwardTopCorners
-            cutoutWidth = appState.currentTopCutoutWidth; cutoutDepth = appState.currentTopCutoutDepth; cutoutRadius = appState.currentTopCutoutCornerRadius
+        init(_ layout: IslandLayout) {
+            state = layout.currentState
+            size = layout.currentSize
+            topLeading = layout.currentTopLeadingCornerRadius
+            topTrailing = layout.currentTopTrailingCornerRadius
+            bottomLeading = layout.currentBottomLeadingCornerRadius
+            bottomTrailing = layout.currentBottomTrailingCornerRadius
+            outward = layout.usesOutwardTopCorners
+            cutoutWidth = layout.currentTopCutoutWidth
+            cutoutDepth = layout.currentTopCutoutDepth
+            cutoutRadius = layout.currentTopCutoutCornerRadius
         }
         var shape: PillShape {
             PillShape(topLeadingRadius: topLeading, topTrailingRadius: topTrailing,
@@ -177,7 +176,6 @@ struct IslandContainerView: View {
                       topCutoutWidth: cutoutWidth, topCutoutDepth: cutoutDepth, topCutoutCornerRadius: cutoutRadius)
         }
     }
-    private var targetSurface: SurfaceGeometry { SurfaceGeometry(appState) }
 
     private func transitionSurface(to target: SurfaceGeometry) {
         guard let previous = renderedSurface else {
@@ -194,12 +192,6 @@ struct IslandContainerView: View {
         } completion: {
             Task { @MainActor in appState.finishSurfaceMotion(owner: motionOwner, token: token) }
         }
-    }
-
-    // MARK: - Shape
-
-    private var islandShape: PillShape {
-        (renderedSurface ?? targetSurface).shape
     }
 
     // MARK: - Appearance
@@ -235,45 +227,16 @@ struct IslandContainerView: View {
 
     // MARK: - Expanded Layout
 
-    private struct ExpandedLayout {
-        let module: ActiveModule?
-        let tab: FullExpandedTab
-        let shoulderGap: CGFloat
-        let size: CGSize
-        let contentWidth: CGFloat
-        let shoulderHeight: CGFloat
-        let shoulder: Bool
-        let horizontalPadding: CGFloat
-        let topPadding: CGFloat
-        let bottomPadding: CGFloat
-        let scale: CGFloat
-        let offset: CGFloat
-        @MainActor init(appState: AppState) {
-            module = appState.activeModule
-            tab = appState.fullExpandedSelectedTab
-            shoulderGap = appState.fullExpandedShoulderGapWidth
-            size = appState.currentSize
-            contentWidth = min(appState.currentContentSize.width, size.width)
-            shoulderHeight = min(appState.currentContentTopInset, size.height)
-            shoulder = appState.hasFullExpandedShoulderBarSpace
-            horizontalPadding = appState.contentHorizontalPadding
-            topPadding = appState.contentTopPadding
-            bottomPadding = appState.contentBottomPadding
-            scale = appState.expandedContentScale
-            offset = appState.expandedContentTopOffset
-        }
-    }
-
-    private func expandedIslandLayout(for state: IslandState, layout: ExpandedLayout) -> some View {
-        let surfaceSize = layout.size
-        let shoulderHeight = layout.shoulderHeight
-        let contentWidth = layout.contentWidth
+    private func expandedIslandLayout(for state: IslandState, layout: IslandLayout) -> some View {
+        let surfaceSize = layout.currentSize
+        let shoulderHeight = min(layout.currentContentTopInset, surfaceSize.height)
+        let contentWidth = min(layout.currentContentSize.width, surfaceSize.width)
         let contentHeight = max(0, surfaceSize.height - shoulderHeight)
 
         return VStack(spacing: 0) {
-            if layout.shoulder {
+            if layout.hasFullExpandedShoulderBarSpace {
                 FullExpandedTopBarView(layout: .shoulder, selectedTab: layout.tab,
-                                       contentWidth: contentWidth, notchGap: layout.shoulderGap)
+                                       contentWidth: contentWidth, notchGap: layout.fullExpandedShoulderGapWidth)
                     .environmentObject(appState)
                     .frame(
                         width: contentWidth,
@@ -287,9 +250,9 @@ struct IslandContainerView: View {
             }
 
             currentExpandedContent(for: state, layout: layout)
-                .padding(.horizontal, layout.horizontalPadding)
-                .padding(.top, layout.topPadding)
-                .padding(.bottom, layout.bottomPadding)
+                .padding(.horizontal, layout.contentHorizontalPadding)
+                .padding(.top, layout.contentTopPadding)
+                .padding(.bottom, layout.contentBottomPadding)
                 .frame(
                     width: contentWidth,
                     height: contentHeight,
@@ -303,16 +266,16 @@ struct IslandContainerView: View {
     }
 
     @ViewBuilder
-    private func currentExpandedContent(for state: IslandState, layout: ExpandedLayout) -> some View {
+    private func currentExpandedContent(for state: IslandState, layout: IslandLayout) -> some View {
         switch state {
         case .compact:
             EmptyView()
         case .expanded:
-            ExpandedView(module: layout.module)
-                .scaleEffect(layout.scale, anchor: .top)
-                .padding(.top, layout.offset)
+            ExpandedView(module: layout.activeModule)
+                .scaleEffect(layout.expandedContentScale, anchor: .top)
+                .padding(.top, layout.expandedContentTopOffset)
         case .fullExpanded:
-            FullExpandedView(selectedTab: layout.tab, showsInlineBar: !layout.shoulder, shelf: shelf)
+            FullExpandedView(selectedTab: layout.tab, showsInlineBar: !layout.hasFullExpandedShoulderBarSpace, shelf: shelf)
         }
     }
 

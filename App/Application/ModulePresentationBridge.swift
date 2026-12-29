@@ -72,5 +72,60 @@ final class ModulePresentationBridge {
         }
     }
 
-    func stop() { subscriptions.removeAll() }
+    private var eventModules: Set<ModuleType> = []
+
+    /// Called by the live host only. An automation rule can outlive its HUD,
+    /// so clearing the callback cannot depend on the audio service stopping.
+    func connectEvents() {
+        guard let state else { return }
+        let next = state.moduleConfiguration.enabled
+        if eventModules.contains(.volumeHUD), !next.contains(.volumeHUD) {
+            VolumeManager.shared.onVolumeChanged = nil
+            MediaAppVolumeManager.shared.stop()
+        }
+        var added = next.subtracting(eventModules)
+        // Losing Bluetooth permission stops its manager without disabling Wi-Fi.
+        if next.contains(.connectivity), BluetoothManager.shared.onConnectionChanged == nil {
+            added.insert(.connectivity)
+        }
+        for module in added { configurePresentation(for: module, state: state) }
+        eventModules = next
+    }
+
+    private func configurePresentation(for module: ModuleType, state: AppState) {
+        switch module {
+        case .nowPlaying:
+            NowPlayingManager.shared.onPlaybackAvailable = { [weak state] in state?.setActiveModule(.nowPlaying) }
+        case .volumeHUD:
+            VolumeManager.shared.onVolumeChanged = { [weak state] in state?.presentEvent(.volume) }
+        case .battery:
+            BatteryManager.shared.lowBatteryThreshold = { [weak state] in state?.presentationPreferences.lowBatteryThreshold ?? 20 }
+            BatteryManager.shared.onPowerEvent = { [weak state] in state?.presentEvent($0) }
+            BatteryManager.shared.onBatteryPower = { EnergySuggestionPresenter.shared.suggestLowPower(reason: .battery) }
+        case .connectivity:
+            BluetoothManager.shared.onConnectionChanged = { [weak state] id, connected in
+                guard let state, state.connectivityEnabled,
+                      !state.presentationPreferences.ignoredBluetoothDeviceIDs.contains(id) else { return }
+                state.presentEvent(connected ? .bluetoothConnected : .bluetoothDisconnected)
+            }
+        case .calendar:
+            let manager = CalendarManager.shared
+            manager.remindersEnabled = { [weak state] in state?.presentationPreferences[.calendarReminder].enabled == true }
+            manager.onReminderPresented = { [weak state] in state?.presentEvent(.calendarReminder) }
+            manager.onReminderCleared = { [weak state] in state?.clearPendingEvents(for: .calendar) }
+            manager.onReminderSnoozed = { [weak state] in
+                if state?.currentState == .expanded, state?.activeBuiltInModule == .calendar { state?.dismiss() }
+            }
+        default: break
+        }
+    }
+
+    func stop() {
+        subscriptions.removeAll()
+        if eventModules.contains(.volumeHUD) {
+            VolumeManager.shared.onVolumeChanged = nil
+            MediaAppVolumeManager.shared.stop()
+        }
+        eventModules.removeAll()
+    }
 }

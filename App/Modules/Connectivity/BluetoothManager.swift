@@ -7,7 +7,8 @@ struct BluetoothDeviceInfo: Identifiable {
     let name: String
     let isConnected: Bool
     let deviceType: BluetoothDeviceType
-    let batteryLevel: Int?
+    var batteryLevel: Int?
+    var addressKey: String { id.lowercased().replacingOccurrences(of: ":", with: "-") }
 
     enum BluetoothDeviceType {
         case airpods
@@ -42,6 +43,37 @@ final class BluetoothManager: ObservableObject {
     @Published var lastConnectedDevice: BluetoothDeviceInfo?
     @Published var lastDisconnectedDeviceName: String?
 
+    var requestBatteries: (([String]) -> Void)?
+    private var batteryViews: Set<UUID> = []
+
+    func setBatteryView(_ active: Bool, owner: UUID) {
+        let wasVisible = !batteryViews.isEmpty
+        if active { batteryViews.insert(owner) }
+        else { batteryViews.remove(owner) }
+        if wasVisible != !batteryViews.isEmpty { refreshBatteryDemand() }
+    }
+
+    private func refreshBatteryDemand() {
+        guard isEnabled, !batteryViews.isEmpty, PermissionsManager.shared.checkBluetooth() else {
+            requestBatteries?([])
+            return
+        }
+        requestBatteries?(connectedDevices.map(\.addressKey))
+    }
+
+    func updateBatteryLevels(_ levels: [String: Int]) {
+        guard isEnabled, !batteryViews.isEmpty, PermissionsManager.shared.checkBluetooth() else { return }
+        connectedDevices = connectedDevices.map { device in
+            var updated = device
+            updated.batteryLevel = levels[device.addressKey]
+            return updated
+        }
+        if var latest = lastConnectedDevice {
+            latest.batteryLevel = levels[latest.addressKey]
+            lastConnectedDevice = latest
+        }
+    }
+
     private var refreshToken: ModuleRefreshToken?
     private var isEnabled = false
     private var lifecycleGeneration = UUID()
@@ -66,6 +98,7 @@ final class BluetoothManager: ObservableObject {
             disconnectionNotifications.values.forEach { $0.unregister() }
             disconnectionNotifications.removeAll()
             connectedDevices = []
+            requestBatteries?([])
             knownDevices = []
             lastConnectedDevice = nil
             lastDisconnectedDeviceName = nil
@@ -129,6 +162,7 @@ final class BluetoothManager: ObservableObject {
         guard PermissionsManager.shared.checkBluetooth(), let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
             knownDevices = []
             connectedDevices = []
+            requestBatteries?([])
             lastConnectedDevice = nil
             disconnectionNotifications.values.forEach { $0.unregister() }
             disconnectionNotifications.removeAll()
@@ -163,6 +197,7 @@ final class BluetoothManager: ObservableObject {
         DispatchQueue.main.async {
             guard self.isEnabled, self.lifecycleGeneration == generation else { return }
             self.connectedDevices = devices
+            self.refreshBatteryDemand()
             if let latest = self.lastConnectedDevice, !devices.contains(where: { $0.id == latest.id }) {
                 self.lastConnectedDevice = nil
             }

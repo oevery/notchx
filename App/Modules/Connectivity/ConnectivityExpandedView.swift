@@ -6,6 +6,8 @@ struct ConnectivityExpandedView: View {
     @ObservedObject private var wifi = WiFiManager.shared
 
     @EnvironmentObject var appState: AppState
+    @Environment(\.islandContentActive) private var contentActive
+    @State private var batteryOwner = UUID()
     @Environment(\.islandPresentationState) private var presentationState
 
     var body: some View {
@@ -63,6 +65,10 @@ struct ConnectivityExpandedView: View {
                 }
             }
         }
+        .onChange(of: contentActive && appState.connectivityEnabled, initial: true) { _, active in
+            bluetooth.setBatteryView(active, owner: batteryOwner)
+        }
+        .onDisappear { bluetooth.setBatteryView(false, owner: batteryOwner) }
         .contextMenu {
             Button(L10n.text("Bluetooth Settings")) { PermissionsManager.shared.openBluetoothSettings(fromIsland: appState) }
             Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }

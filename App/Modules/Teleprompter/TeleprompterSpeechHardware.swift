@@ -5,7 +5,7 @@ import Speech
 // remain in TeleprompterSpeechRecognizer and run unchanged in native tests.
 protocol TeleprompterAudioInput: AnyObject {
     func outputFormat() -> AVAudioFormat
-    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void)
+    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void) throws
     func removeTap()
 }
 protocol TeleprompterAudioEngine: AnyObject {
@@ -34,8 +34,10 @@ final class SystemTeleprompterAudioInput: TeleprompterAudioInput {
     private let node: AVAudioInputNode
     init(_ node: AVAudioInputNode) { self.node = node }
     func outputFormat() -> AVAudioFormat { node.outputFormat(forBus: 0) }
-    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void) {
-        node.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in receive(buffer) }
+    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        try node.installAudioTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
+            receive(AVAudioPCMBuffer(copying: buffer))
+        }
     }
     func removeTap() { node.removeTap(onBus: 0) }
 }

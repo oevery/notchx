@@ -35,38 +35,10 @@ struct FullExpandedView: View {
             HomeScreenView()
         case .module(let module):
             if appState.canPresentFullExpandedModule(module) {
-                content(for: module)
+                ModuleContent(module: module, full: true, shelf: shelf)
             } else {
                 HomeScreenView()
             }
-        }
-    }
-
-    @ViewBuilder
-    private func content(for module: ActiveModule) -> some View {
-        switch module {
-        case .builtIn(.volumeHUD):
-            SystemHUDExpandedView()
-        case .builtIn(.battery):
-            BatteryExpandedView()
-        case .builtIn(.shelf):
-            ShelfFullExpandedView(shelf: shelf)
-        case .builtIn(.calendar):
-            CalendarExpandedView()
-        case .builtIn(.weather):
-            WeatherExpandedView(preferences: appState.weatherPreferences)
-        case .builtIn(.notifications):
-            NotificationExpandedView()
-        case .builtIn(.teleprompter):
-            TeleprompterExpandedView()
-        case .builtIn(.agent):
-            AgentFullExpandedView()
-        case .builtIn(.tools):
-            ToolsView()
-        case .builtIn(.nowPlaying):
-            NowPlayingExpandedView()
-        case .builtIn(.connectivity):
-            ConnectivityExpandedView()
         }
     }
 
@@ -415,6 +387,7 @@ struct FullExpandedTopBarView: View {
     }
 
     private func batteryButtonTint(isSelected: Bool) -> AnyShapeStyle {
+        guard batteryManager.hasLoadedInitialSnapshot else { return AnyShapeStyle(IslandPalette.secondary) }
         if batteryManager.isCharging {
             return AnyShapeStyle(Color.green.opacity(isSelected ? 0.96 : 0.84))
         }

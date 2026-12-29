@@ -29,6 +29,8 @@ struct AdvancedSettingsView: View {
 
             SettingGroup {
                 SettingDisclosureGroup(title: "Energy Diagnostics") {
+                    AutomationDiagnostics(session: appState.automation.session)
+                    SettingRowDivider()
                     if scheduler.diagnostics.isEmpty {
                         SettingNote("No scheduled refresh jobs")
                     } else {

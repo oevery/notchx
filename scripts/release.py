@@ -18,6 +18,8 @@ import tempfile
 import time
 from urllib.parse import quote
 
+import automation
+
 ROOT = Path(__file__).resolve().parent.parent
 CERTIFICATE = ROOT / "Config/Signing/NotchX.cer"
 PRIVATE_DIRECTORY = Path.home() / ".local/share/notchx/signing"
@@ -71,7 +73,7 @@ def metadata(path=None):
             "author": author, "copyright": values["NOTCHX_COPYRIGHT"], "bundle_id": APP_ID}
 
 
-ARCHITECTURES = ("arm64", "x86_64")
+ARCHITECTURES = ("arm64",)
 
 
 def artifact_name(meta, arch):
@@ -127,6 +129,7 @@ def publish_assets(directory):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         expected = {"version": context["version"], "build": context["build"],
                     "source_commit": context["commit"], "architectures": [arch],
+                    "automation_revision": automation.PIN["revision"],
                     "archive": archive.name, "sha256": digest,
                     "certificate_sha1": certificate_fingerprint(), "signing": "fixed-self-signed"}
         if any(report.get(key) != value for key, value in expected.items()) or report.get("source_dirty") is not False:
@@ -156,7 +159,7 @@ def publish_assets(directory):
         if (uploaded.get("state") != "uploaded" or uploaded.get("name") != asset.name
             or uploaded.get("digest") != "sha256:" + hashlib.sha256(asset.read_bytes()).hexdigest()):
             raise ValueError(f"上传后的附件状态或校验和不一致: {asset.name}")
-    print("两份 DMG 及各自的 .sha256 已上传（相同附件跳过）；JSON 仅保留在 CI 验证产物中。")
+    print("arm64 DMG 及其 .sha256 已上传（相同附件跳过）；JSON 仅保留在 CI 验证产物中。")
 
 
 def require_external(path):
@@ -349,17 +352,28 @@ def verify_resources(app):
 
 def verify_bundle(app, meta, arch):
     verify_resources(app)
+    helpers = app / "Contents/Helpers"
+    if helpers.is_symlink() or {p.name for p in helpers.iterdir()} != {"NotchXAgentBridge", automation.HELPER.name}:
+        raise ValueError("应用内辅助程序缺失或存在额外组件")
     with (app / "Contents/Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
     expected = {"CFBundleIdentifier": APP_ID, "CFBundleShortVersionString": meta["version"],
                 "CFBundleVersion": meta["build"], "NSHumanReadableCopyright": meta["copyright"],
-                "NotchXAuthor": meta["author"], "CFBundleIconFile": "AppIcon"}
+                "NotchXAuthor": meta["author"], "CFBundleIconFile": "AppIcon", "LSMinimumSystemVersion": "27.0"}
     for key, value in expected.items():
         if info.get(key) != value:
             raise ValueError(f"应用元信息与唯一配置不一致: {key}")
     helper = app / "Contents/Helpers/NotchXAgentBridge"
     for binary in [app / "Contents/MacOS/NotchX", helper, framework(app) / "Versions/A/MediaRemoteAdapter"]:
         verify_architectures(binary, arch)
+    engine = app / automation.HELPER
+    automation.validate_payload(engine)
+    if run(["codesign", "-d", "--entitlements", "-", engine]).strip():
+        raise ValueError("自动化引擎包含未声明的签名授权")
+    for relative in (automation.BINARY, automation.SPARKLE_BINARY):
+        verify_architectures(engine / relative, arch)
+    verify_signature(engine / automation.SPARKLE, automation.SPARKLE_ID, deep=True)
+    verify_signature(engine, automation.PIN["bundleID"], deep=True)
     verify_signature(framework(app), framework_identifier(app), deep=True)
     verify_signature(helper, HELPER_ID)
     verify_signature(app, APP_ID, deep=True)
@@ -423,6 +437,10 @@ def build(directory, arch="arm64"):
         if available != [arch]:
             run(["lipo", binary, "-thin", arch, "-output", binary])
         # 由内到外签名；不使用 --deep 重签，不修改源目录中的第三方框架。
+        engine = app / automation.HELPER
+        automation.validate_payload(engine)
+        sign(engine / automation.SPARKLE, automation.SPARKLE_ID, keychain)
+        sign(engine, automation.PIN["bundleID"], keychain)
         sign(framework(app), framework_identifier(app), keychain)
         sign(app / "Contents/Helpers/NotchXAgentBridge", HELPER_ID, keychain)
         sign(app, APP_ID, keychain, entitlements=ROOT / "App/NotchX.entitlements")
@@ -446,6 +464,7 @@ def build(directory, arch="arm64"):
               "certificate_sha256": hashlib.sha256(CERTIFICATE.read_bytes()).hexdigest(),
               "certificate_sha1": certificate_fingerprint(), "architectures": [arch],
               "archive": f"{name}.dmg", "sha256": checksum,
+              "automation_revision": automation.PIN["revision"],
               "source_commit": run(["git", "rev-parse", "HEAD"]).decode().strip(),
               "source_dirty": bool(run(["git", "status", "--porcelain"])),
               "notice": "固定自签，未经 Apple 公证；Gatekeeper 与实际权限升级行为仍需人工验收。"}
@@ -459,7 +478,7 @@ def main():
     parser.add_argument("command", choices=["metadata", "init-identity", "build", "verify", "ci-context", "publish-assets"])
     parser.add_argument("--artifacts", type=Path, default=ROOT / "build/release")
     parser.add_argument("--identity-directory", type=Path, default=PRIVATE_DIRECTORY)
-    parser.add_argument("--arch", choices=ARCHITECTURES, help="目标架构；build 不指定时依次构建两份 DMG")
+    parser.add_argument("--arch", choices=ARCHITECTURES, help="目标架构（arm64）")
     parser.add_argument("--app", type=Path)
     parser.add_argument("--dmg", type=Path)
     args = parser.parse_args()

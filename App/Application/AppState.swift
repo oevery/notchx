@@ -9,54 +9,6 @@ enum IslandState: Hashable {
     case fullExpanded
 }
 
-// MARK: - Module Type
-enum ModuleType: String, CaseIterable, Identifiable {
-    case nowPlaying
-    case volumeHUD
-    case battery
-    case shelf
-    case connectivity
-    case calendar
-    case weather
-    case notifications
-    case teleprompter
-    case agent
-    case tools
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .nowPlaying: return "Now Playing"
-        case .volumeHUD: return "Volume"
-        case .battery: return "Battery"
-        case .shelf: return "Shelf"
-        case .connectivity: return "Connectivity"
-        case .calendar: return "Calendar"
-        case .weather: return "Weather"
-        case .notifications: return "Notifications"
-        case .teleprompter: return "Teleprompter"
-        case .agent: return "Agent"
-        case .tools: return "Tools"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .nowPlaying: return "music.note"
-        case .volumeHUD: return "speaker.wave.2.fill"
-        case .battery: return "battery.100"
-        case .shelf: return "tray.full.fill"
-        case .connectivity: return "wifi"
-        case .calendar: return "calendar"
-        case .weather: return "cloud.sun.fill"
-        case .notifications: return "bell.fill"
-        case .teleprompter: return "scroll"
-        case .agent: return "terminal"
-        case .tools: return "wrench.and.screwdriver"
-        }
-    }
-}
-
 enum NotchHapticIntensity: Int, CaseIterable, Identifiable {
     case off = 0
     case subtle = 1
@@ -270,20 +222,45 @@ final class AppState: ObservableObject {
     @Published private(set) var presentationVisibleFrame: NSRect = .zero
     @Published private(set) var presentationHasNotch: Bool = false
     @Published private(set) var presentationNotchRect: NSRect? = nil
-    // Module enabled states (persisted via UserDefaults)
-    @AppStorage("module.nowPlaying.enabled") var nowPlayingEnabled = true
+    let moduleConfiguration: ModuleConfiguration
+    let automation = AutomationController()
+    var nowPlayingEnabled: Bool {
+        get { moduleConfiguration[.nowPlaying] }
+        set { setModuleEnabled(.nowPlaying, enabled: newValue) }
+    }
+    // AppStorage inside this ObservableObject cannot publish its own changes.
+    // Invalidate from the owning setter, never from unrelated defaults writes.
     @AppStorage(SettingsDefaults.NowPlaying.compactMusic.key) var compactMusicEnabled = SettingsDefaults.NowPlaying.compactMusic.value {
         willSet { objectWillChange.send() }
+        didSet { refreshEnergyState() }
     }
     @AppStorage(SettingsDefaults.NowPlaying.artworkGlow.key) var musicArtworkGlowEnabled = SettingsDefaults.NowPlaying.artworkGlow.value {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("module.volumeHUD.enabled") var volumeHUDEnabled = true
-    @AppStorage("module.battery.enabled") var batteryEnabled = true
-    @AppStorage("module.shelf.enabled") var shelfEnabled = true
-    @AppStorage("module.connectivity.enabled") var connectivityEnabled = true
-    @AppStorage("module.calendar.enabled") var calendarEnabled = true
-    @AppStorage("module.weather.enabled") var weatherEnabled = true
+    var volumeHUDEnabled: Bool {
+        get { moduleConfiguration[.volumeHUD] }
+        set { setModuleEnabled(.volumeHUD, enabled: newValue) }
+    }
+    var batteryEnabled: Bool {
+        get { moduleConfiguration[.battery] }
+        set { setModuleEnabled(.battery, enabled: newValue) }
+    }
+    var shelfEnabled: Bool {
+        get { moduleConfiguration[.shelf] }
+        set { setModuleEnabled(.shelf, enabled: newValue) }
+    }
+    var connectivityEnabled: Bool {
+        get { moduleConfiguration[.connectivity] }
+        set { setModuleEnabled(.connectivity, enabled: newValue) }
+    }
+    var calendarEnabled: Bool {
+        get { moduleConfiguration[.calendar] }
+        set { setModuleEnabled(.calendar, enabled: newValue) }
+    }
+    var weatherEnabled: Bool {
+        get { moduleConfiguration[.weather] }
+        set { setModuleEnabled(.weather, enabled: newValue) }
+    }
     let weatherPreferences: WeatherPreferences
     // Compatibility projections, not a second preference cache.
     var temperatureUnit: TemperatureUnit {
@@ -294,13 +271,31 @@ final class AppState: ObservableObject {
         get { weatherPreferences.windUnit }
         set { weatherPreferences.windUnit = newValue }
     }
-    @AppStorage("module.notifications.enabled") var notificationsEnabled = true
-    @AppStorage(SettingsDefaults.Notifications.showPreviews.key) var notificationPreviewsEnabled = SettingsDefaults.Notifications.showPreviews.value
-    @AppStorage("module.notifications.maxRetainedItems") var notificationMaxRetainedItems: Double = 10
-    @AppStorage(SettingsDefaults.Notifications.enabledSources.key) private var notificationEnabledSourcesRaw = SettingsDefaults.Notifications.enabledSources.value
-    @AppStorage("module.teleprompter.enabled") var teleprompterEnabled = false
-    @AppStorage("module.agent.enabled") var agentEnabled = false
-    @AppStorage("module.tools.enabled") var toolsEnabled = true
+    var notificationsEnabled: Bool {
+        get { moduleConfiguration[.notifications] }
+        set { setModuleEnabled(.notifications, enabled: newValue) }
+    }
+    @AppStorage(SettingsDefaults.Notifications.showPreviews.key) var notificationPreviewsEnabled = SettingsDefaults.Notifications.showPreviews.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("module.notifications.maxRetainedItems") var notificationMaxRetainedItems: Double = 10 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Notifications.enabledSources.key) private var notificationEnabledSourcesRaw = SettingsDefaults.Notifications.enabledSources.value {
+        willSet { objectWillChange.send() }
+    }
+    var teleprompterEnabled: Bool {
+        get { moduleConfiguration[.teleprompter] }
+        set { setModuleEnabled(.teleprompter, enabled: newValue) }
+    }
+    var agentEnabled: Bool {
+        get { moduleConfiguration[.agent] }
+        set { setModuleEnabled(.agent, enabled: newValue) }
+    }
+    var toolsEnabled: Bool {
+        get { moduleConfiguration[.tools] }
+        set { setModuleEnabled(.tools, enabled: newValue) }
+    }
     @AppStorage(SettingsDefaults.Tools.awakeDuration.key) private var keepAwakeDurationRaw = SettingsDefaults.Tools.awakeDuration.value
     @AppStorage(SettingsDefaults.Tools.customMinutes.key) private var keepAwakeCustomMinutesRaw = SettingsDefaults.Tools.customMinutes.value
     var keepAwakeCustomMinutes: Double {
@@ -311,46 +306,102 @@ final class AppState: ObservableObject {
         get { KeepAwakeDuration(rawValue: keepAwakeDurationRaw) ?? .thirtyMinutes }
         set { objectWillChange.send(); keepAwakeDurationRaw = newValue.rawValue }
     }
-    @AppStorage(SettingsDefaults.Shelf.autoOpenOnDrop.key) var shelfAutoOpenOnDrop = SettingsDefaults.Shelf.autoOpenOnDrop.value
-    @AppStorage(SettingsDefaults.Shelf.expandOnDragApproach.key) var shelfExpandOnDragApproach = SettingsDefaults.Shelf.expandOnDragApproach.value
-    @AppStorage("module.shelf.defaultToShelf") var shelfDefaultToShelf = false
-    @AppStorage(ModuleOrder.key) private var moduleOrderRaw = ""
+    @AppStorage(SettingsDefaults.Shelf.autoOpenOnDrop.key) var shelfAutoOpenOnDrop = SettingsDefaults.Shelf.autoOpenOnDrop.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Shelf.expandOnDragApproach.key) var shelfExpandOnDragApproach = SettingsDefaults.Shelf.expandOnDragApproach.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("module.shelf.defaultToShelf") var shelfDefaultToShelf = false {
+        willSet { objectWillChange.send() }
+    }
 
     // Appearance settings
-    @AppStorage("appearance.animationSpeed") var animationSpeed: Double = 1.0
-    @AppStorage(SettingsDefaults.Appearance.bounceAmount.key) var bounceAmount = SettingsDefaults.Appearance.bounceAmount.value
-    @AppStorage(SettingsDefaults.Appearance.animationLevel.key) var animationLevelRaw = SettingsDefaults.Appearance.animationLevel.value
-    @AppStorage(SettingsDefaults.Appearance.reduceMotion.key) var reduceMotion = SettingsDefaults.Appearance.reduceMotion.value
-    @AppStorage(SettingsDefaults.Appearance.compactWidth.key) var compactIslandWidth = SettingsDefaults.Appearance.compactWidth.value
-    @AppStorage(SettingsDefaults.Appearance.compactHeight.key) var compactIslandHeight = SettingsDefaults.Appearance.compactHeight.value
+    @AppStorage("appearance.animationSpeed") var animationSpeed: Double = 1.0 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.bounceAmount.key) var bounceAmount = SettingsDefaults.Appearance.bounceAmount.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.animationLevel.key) var animationLevelRaw = SettingsDefaults.Appearance.animationLevel.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.reduceMotion.key) var reduceMotion = SettingsDefaults.Appearance.reduceMotion.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.compactWidth.key) var compactIslandWidth = SettingsDefaults.Appearance.compactWidth.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.compactHeight.key) var compactIslandHeight = SettingsDefaults.Appearance.compactHeight.value {
+        willSet { objectWillChange.send() }
+    }
 
-    @AppStorage("home.leadingPanel") var homeLeadingPanelRaw = HomePanel.nowPlaying.rawValue
-    @AppStorage("home.centerPanel") var homeCenterPanelRaw = HomePanel.calendar.rawValue
-    @AppStorage("home.trailingPanel") var homeTrailingPanelRaw = HomePanel.weather.rawValue
+    @AppStorage("home.leadingPanel") var homeLeadingPanelRaw = HomePanel.nowPlaying.rawValue {
+        willSet { objectWillChange.send() }
+        didSet { refreshEnergyState() }
+    }
+    @AppStorage("home.centerPanel") var homeCenterPanelRaw = HomePanel.calendar.rawValue {
+        willSet { objectWillChange.send() }
+        didSet { refreshEnergyState() }
+    }
+    @AppStorage("home.trailingPanel") var homeTrailingPanelRaw = HomePanel.weather.rawValue {
+        willSet { objectWillChange.send() }
+        didSet { refreshEnergyState() }
+    }
 
     // General settings
-    @AppStorage("general.showMenuBarIcon") var showMenuBarIcon = true
-    @AppStorage("general.showOnAllSpaces") var showOnAllSpaces = true
-    @AppStorage("general.showInScreenRecordings") var showInScreenRecordings = false
-    @AppStorage("general.expandedAutoDismissDelay") var expandedAutoDismissDelay: Double = 0.5
-    @AppStorage("general.hoverExpandDelay") var hoverExpandDelay: Double = 0.2
-    @AppStorage("general.notchHapticIntensity") var notchHapticIntensity = NotchHapticIntensity.medium.rawValue
-    @AppStorage(QuitHotkeyGuard.defaultsKey) var allowQuitHotkey = true
-    @AppStorage("general.lockFullExpandedInPlace") var lockFullExpandedInPlace = false
-    @AppStorage("general.hideSideSlots") var hideSideSlots = false
-    @AppStorage("general.hideOnFullscreen") var hideOnFullscreen = false
+    @AppStorage("general.showMenuBarIcon") var showMenuBarIcon = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.showOnAllSpaces") var showOnAllSpaces = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.showInScreenRecordings") var showInScreenRecordings = false {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.expandedAutoDismissDelay") var expandedAutoDismissDelay: Double = 0.5 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.hoverExpandDelay") var hoverExpandDelay: Double = 0.2 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.notchHapticIntensity") var notchHapticIntensity = NotchHapticIntensity.medium.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(QuitHotkeyGuard.defaultsKey) var allowQuitHotkey = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.lockFullExpandedInPlace") var lockFullExpandedInPlace = false {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.hideSideSlots") var hideSideSlots = false {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("general.hideOnFullscreen") var hideOnFullscreen = false {
+        willSet { objectWillChange.send() }
+    }
     /// User-chosen display for the island. Empty string == "Automatic"
     /// (original fallback chain: panel.screen → cursor → primary).
-    @AppStorage("general.displayIdentifier") var displayIdentifier: String = ""
+    @AppStorage("general.displayIdentifier") var displayIdentifier: String = "" {
+        willSet { objectWillChange.send() }
+    }
     /// Trackpad two-finger and drag swipes on the island surface (cycle modules, expand/dismiss).
-    @AppStorage("general.islandSurfaceSwipeEnabled") var islandSurfaceSwipeEnabled = true
+    @AppStorage("general.islandSurfaceSwipeEnabled") var islandSurfaceSwipeEnabled = true {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("onboarding.completed") var onboardingCompleted = false
     @AppStorage("debug.alwaysShowOnboarding") var debugAlwaysShowOnboarding = false
 
     // Energy settings
-    @AppStorage("energy.mode") private var energyModeRawValue = EnergyMode.smart.rawValue
-    @AppStorage(SettingsDefaults.Appearance.reduceAnimations.key) var reduceAnimations = SettingsDefaults.Appearance.reduceAnimations.value
-    @AppStorage("energy.lowPowerSuggestionDoNotAskAgain") var lowPowerSuggestionDoNotAskAgain = false
+    @AppStorage("energy.mode") private var energyModeRawValue = EnergyMode.smart.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage(SettingsDefaults.Appearance.reduceAnimations.key) var reduceAnimations = SettingsDefaults.Appearance.reduceAnimations.value {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("energy.lowPowerSuggestionDoNotAskAgain") var lowPowerSuggestionDoNotAskAgain = false {
+        willSet { objectWillChange.send() }
+    }
 
     private var autoDismissWorkItem: DispatchWorkItem?
     private var fullExpandedDismissWorkItem: DispatchWorkItem?
@@ -394,24 +445,14 @@ final class AppState: ObservableObject {
 
     /// Bind the resettable preferences to an isolated store in tests. The host uses standard defaults.
     init(preferenceStore: UserDefaults = .standard, preferenceDomainName: String = Bundle.main.bundleIdentifier ?? "app.notchx") {
+        moduleConfiguration = ModuleConfiguration(defaults: preferenceStore)
         self.preferenceDomainName = preferenceDomainName
         restoredPreferenceStore = preferenceStore
         weatherPreferences = preferenceStore === UserDefaults.standard ? .shared : WeatherPreferences(defaults: preferenceStore)
         _presentationPreferences = Published(initialValue: IslandPresentationPreferences.load(from: preferenceStore))
-        _nowPlayingEnabled = AppStorage(wrappedValue: true, "module.nowPlaying.enabled", store: preferenceStore)
         _compactMusicEnabled = AppStorage(wrappedValue: SettingsDefaults.NowPlaying.compactMusic.value, SettingsDefaults.NowPlaying.compactMusic.key, store: preferenceStore)
         _musicArtworkGlowEnabled = AppStorage(wrappedValue: SettingsDefaults.NowPlaying.artworkGlow.value, SettingsDefaults.NowPlaying.artworkGlow.key, store: preferenceStore)
-        _volumeHUDEnabled = AppStorage(wrappedValue: true, "module.volumeHUD.enabled", store: preferenceStore)
-        _batteryEnabled = AppStorage(wrappedValue: true, "module.battery.enabled", store: preferenceStore)
-        _shelfEnabled = AppStorage(wrappedValue: true, "module.shelf.enabled", store: preferenceStore)
         _shelfDefaultToShelf = AppStorage(wrappedValue: false, "module.shelf.defaultToShelf", store: preferenceStore)
-        _connectivityEnabled = AppStorage(wrappedValue: true, "module.connectivity.enabled", store: preferenceStore)
-        _calendarEnabled = AppStorage(wrappedValue: true, "module.calendar.enabled", store: preferenceStore)
-        _weatherEnabled = AppStorage(wrappedValue: true, "module.weather.enabled", store: preferenceStore)
-        _notificationsEnabled = AppStorage(wrappedValue: true, "module.notifications.enabled", store: preferenceStore)
-        _teleprompterEnabled = AppStorage(wrappedValue: false, "module.teleprompter.enabled", store: preferenceStore)
-        _agentEnabled = AppStorage(wrappedValue: false, "module.agent.enabled", store: preferenceStore)
-        _toolsEnabled = AppStorage(wrappedValue: true, "module.tools.enabled", store: preferenceStore)
         _keepAwakeDurationRaw = AppStorage(wrappedValue: SettingsDefaults.Tools.awakeDuration.value, SettingsDefaults.Tools.awakeDuration.key, store: preferenceStore)
         _keepAwakeCustomMinutesRaw = AppStorage(wrappedValue: SettingsDefaults.Tools.customMinutes.value, SettingsDefaults.Tools.customMinutes.key, store: preferenceStore)
         _homeLeadingPanelRaw = AppStorage(wrappedValue: HomePanel.nowPlaying.rawValue, "home.leadingPanel", store: preferenceStore)
@@ -432,7 +473,6 @@ final class AppState: ObservableObject {
         _debugAlwaysShowOnboarding = AppStorage(wrappedValue: false, "debug.alwaysShowOnboarding", store: preferenceStore)
         _lowPowerSuggestionDoNotAskAgain = AppStorage(wrappedValue: false, "energy.lowPowerSuggestionDoNotAskAgain", store: preferenceStore)
         _hoverExpandDelay = AppStorage(wrappedValue: 0.2, "general.hoverExpandDelay", store: preferenceStore)
-        _moduleOrderRaw = AppStorage(wrappedValue: "", ModuleOrder.key, store: preferenceStore)
         _animationLevelRaw = AppStorage(wrappedValue: SettingsDefaults.Appearance.animationLevel.value, SettingsDefaults.Appearance.animationLevel.key, store: preferenceStore)
         _animationSpeed = AppStorage(wrappedValue: 1.0, "appearance.animationSpeed", store: preferenceStore)
         _displayIdentifier = AppStorage(wrappedValue: "", "general.displayIdentifier", store: preferenceStore)
@@ -457,7 +497,7 @@ final class AppState: ObservableObject {
         if case .module = scope { presentationPreferences = .load(from: defaults) }
         switch scope {
         case .moduleOrder:
-            moduleOrderRaw = defaults.string(forKey: ModuleOrder.key) ?? ""
+            moduleConfiguration.reloadOrder()
         case .animation:
             animationLevelRaw = SettingsDefaults.Appearance.animationLevel.read(from: defaults)
             reduceMotion = SettingsDefaults.Appearance.reduceMotion.read(from: defaults)
@@ -1321,40 +1361,15 @@ final class AppState: ObservableObject {
         // AppStorage nested in an ObservableObject does not forward view invalidation.
         objectWillChange.send()
         if !enabled { clearPendingEvents(for: module) }
-        switch module {
-        case .nowPlaying: nowPlayingEnabled = enabled
-        case .volumeHUD: volumeHUDEnabled = enabled
-        case .battery: batteryEnabled = enabled
-        case .shelf:
-            shelfEnabled = enabled
-            if !enabled { cancelShelfDragPresentation() }
-        case .connectivity: connectivityEnabled = enabled
-        case .calendar: calendarEnabled = enabled
-        case .weather: weatherEnabled = enabled
-        case .notifications: notificationsEnabled = enabled
-        case .teleprompter: teleprompterEnabled = enabled
-        case .agent: agentEnabled = enabled
-        case .tools: toolsEnabled = enabled
-        }
+        moduleConfiguration[module] = enabled
+        if module == .shelf && !enabled { cancelShelfDragPresentation() }
         reconcileEnabledModules()
         moduleEnablementDidChange?()
         refreshEnergyState()
     }
 
     func isModuleEnabled(_ module: ModuleType) -> Bool {
-        switch module {
-        case .nowPlaying: return nowPlayingEnabled
-        case .volumeHUD: return volumeHUDEnabled
-        case .battery: return batteryEnabled
-        case .shelf: return shelfEnabled
-        case .connectivity: return connectivityEnabled
-        case .calendar: return calendarEnabled
-        case .weather: return weatherEnabled
-        case .notifications: return notificationsEnabled
-        case .teleprompter: return teleprompterEnabled
-        case .agent: return agentEnabled
-        case .tools: return toolsEnabled
-        }
+        moduleConfiguration[module]
     }
 
     var activeBuiltInModule: ModuleType? {
@@ -1364,28 +1379,12 @@ final class AppState: ObservableObject {
         return module
     }
 
-    private func isCyclableIslandModule(_ module: ModuleType) -> Bool {
-        switch module {
-        case .volumeHUD, .battery:
-            return false
-        default:
-            return true
-        }
-    }
-
     var availableModules: [ActiveModule] {
-        let builtIns = orderedModules
-            .filter { isCyclableIslandModule($0) && isModuleEnabled($0) }
+        orderedModules.filter { $0.definition.participatesInCycle && isModuleEnabled($0) }
             .map(ActiveModule.builtIn)
-        return builtIns
     }
 
-    var fullExpandedModules: [ActiveModule] {
-        let builtIns = orderedModules
-            .filter { isCyclableIslandModule($0) && supportsFullExpandedModule(.builtIn($0)) && isModuleEnabled($0) }
-            .map(ActiveModule.builtIn)
-        return builtIns
-    }
+    var fullExpandedModules: [ActiveModule] { availableModules }
 
     var fullExpandedTabs: [FullExpandedTab] {
         var tabs: [FullExpandedTab] = [.home]
@@ -1394,7 +1393,7 @@ final class AppState: ObservableObject {
     }
 
     /// Navigation order is independent of event interruption and presentation priority.
-    var orderedModules: [ModuleType] { ModuleOrder.resolve(moduleOrderRaw) }
+    var orderedModules: [ModuleType] { moduleConfiguration.order }
 
     /// Apply an insertion offset measured before the moved module is removed.
     func moveModules(from source: IndexSet, to destination: Int) {
@@ -1413,7 +1412,7 @@ final class AppState: ObservableObject {
         modules.remove(at: source)
         modules.insert(module, at: destination)
         objectWillChange.send()
-        moduleOrderRaw = modules.map(\.rawValue).joined(separator: ",")
+        moduleConfiguration.setOrder(modules)
     }
 
     func moveModule(_ module: ModuleType, by offset: Int) {
@@ -1422,348 +1421,26 @@ final class AppState: ObservableObject {
         moveModule(module, to: modules[index + offset])
     }
 
-    var hasFullExpandedShoulderBarSpace: Bool {
-        currentState == .fullExpanded && currentContentTopInset > 0 && fullExpandedShoulderGapWidth > 0
-    }
-
-    var fullExpandedShoulderGapWidth: CGFloat {
-        guard let notch = currentNotchRect else {
-            return 0
-        }
-
-        let minimumGap = notch.width + 20
-        let maximumGap = max(160, contentSize(for: .fullExpanded).width * 0.42)
-        return min(maximumGap, minimumGap)
+    private func activityFacts() -> ActivityFacts {
+        ActivityFacts(music: nowPlayingEnabled ? .shared : nil, agent: agentEnabled ? .shared : nil)
     }
 
     /// Shared by compact content and sizing so the two never select different modules.
     var compactPresentationModule: ActiveModule? {
-        let nowPlaying = nowPlayingEnabled ? NowPlayingManager.shared : nil
-        let hasMedia = nowPlayingEnabled && (currentState != .compact || compactMusicEnabled) && (
-            nowPlaying.map { !$0.title.isEmpty || $0.albumArt != nil || !$0.sourceName.isEmpty } == true
-        )
+        let facts = activityFacts()
         return CompactModuleSelection.resolve(
             active: activeModule,
             explicitSelection: explicitlySelectedModule,
             presentationHold: presentationHoldModule,
-            hasVerifiedAgentAttention: agentEnabled && AgentManager.shared.attentionCount > 0,
-            hasMedia: hasMedia,
-            mediaIsPlaying: nowPlaying?.isEligibleForCompactPresentation == true,
+            hasVerifiedAgentAttention: facts.agentAttention,
+            hasMedia: facts.hasMedia && (currentState != .compact || compactMusicEnabled),
+            mediaIsPlaying: facts.playing,
             batteryEnabled: batteryEnabled,
             isCompact: currentState == .compact,
             idleModule: presentationPreferences.idleContent.module.flatMap { isModuleEnabled($0) ? .builtIn($0) : nil },
-            hasVerifiedAgentActivity: agentEnabled && AgentManager.shared.groups.contains { AgentManager.shared.interaction.liveSessionIDs.contains($0.id) && $0.status == .running },
+            hasVerifiedAgentActivity: facts.agentRunning,
             isKeepingAwake: toolsEnabled && isKeepAwakeActive
         )
-    }
-
-    var shouldUseMinimalCompactLayout: Bool {
-        guard presentationHasNotch,
-              !hideSideSlots,
-              let module = compactPresentationModule else {
-            return false
-        }
-
-        return supportsMinimalCompactLayout(module)
-    }
-
-    var compactMinimalCenterGapWidth: CGFloat {
-        presentationNotchRect?.width ?? compactBaseSize.width
-    }
-
-    var compactSideSlotWidth: CGFloat { compactSideLayout.contentWidth }
-    var compactSideCornerInset: CGFloat {
-        shouldUseMinimalCompactLayout && usesOutwardTopCorners ? compactSideLayout.cornerInset : 0
-    }
-
-    // MARK: - Size Helpers
-
-    var currentSize: CGSize {
-        size(for: currentState)
-    }
-
-    var currentContentSize: CGSize {
-        contentSize(for: currentState)
-    }
-
-    func size(for state: IslandState) -> CGSize {
-        let contentSize = self.contentSize(for: state)
-        // On non-notch Macs the outward arch insets walls by the top
-        // corner radius — widen the surface so the inner wall-to-wall
-        // width matches the content frame.
-        let archWidthBoost: CGFloat = state == .compact && shouldUseMinimalCompactLayout
-            ? compactSideCornerInset * 2
-            : usesOutwardTopCorners && !presentationHasNotch
-            ? topCornerRadius(for: state) * 2
-            : 0
-        switch state {
-        case .compact:
-            return CGSize(
-                width: contentSize.width + archWidthBoost,
-                height: contentSize.height
-            )
-        case .expanded, .fullExpanded:
-            return CGSize(
-                width: contentSize.width + archWidthBoost,
-                height: contentSize.height + contentTopInset(for: state)
-            )
-        }
-    }
-
-    /// Whether the compact view has room to show extra info (e.g. song title).
-    var usesWideCompactLayout: Bool {
-        !presentationHasNotch
-    }
-
-    func contentSize(for state: IslandState) -> CGSize {
-        switch state {
-        case .compact:
-            if usesWideCompactLayout {
-                return Constants.nonNotchCompactSize
-            }
-            let baseSize = compactBaseSize
-            guard shouldUseMinimalCompactLayout else {
-                return baseSize
-            }
-
-            return CGSize(
-                width: compactMinimalCenterGapWidth + (compactSideSlotWidth * 2),
-                height: baseSize.height
-            )
-        case .expanded:
-            return Constants.expandedSize
-        case .fullExpanded:
-            let base = Constants.fullExpandedSize
-            let inlineToolbar = usesOutwardTopCorners && !presentationHasNotch
-            if fullExpandedSelectedTab == .module(.builtIn(.agent)), agentEnabled {
-                let preferred = agentPanelContentHeight
-                let available: CGFloat? = presentationScreenFrame == .zero ? nil
-                    : presentationScreenFrame.maxY - presentationVisibleFrame.minY - contentTopInset(for: state) - Constants.expandedShadowBottomPadding - 12
-                return CGSize(width: base.width, height: FullExpandedLayout.agentContentHeight(
-                    measuredHeight: preferred, inlineToolbar: inlineToolbar, availableHeight: available))
-            }
-            if fullExpandedSelectedTab == .module(.builtIn(.shelf)), shelfEnabled {
-                let available = presentationScreenFrame == .zero ? nil
-                    : presentationScreenFrame.maxY - presentationVisibleFrame.minY
-                        - contentTopInset(for: state) - Constants.expandedShadowBottomPadding - 12
-                return CGSize(width: base.width, height: FullExpandedLayout.shelfContentHeight(
-                    inlineToolbar: inlineToolbar, availableHeight: available))
-            }
-            // On non-notch Macs the toolbar is inline (no shoulder area),
-            // so reserve its 50pt plus the extra 8pt top padding (12 vs 4).
-            if inlineToolbar {
-                return CGSize(width: base.width, height: base.height + FullExpandedLayout.inlineHeightBoost)
-            }
-            return base
-        }
-    }
-
-    var windowSize: CGSize {
-        windowSize(for: currentState)
-    }
-
-    func windowSize(for state: IslandState) -> CGSize {
-        let islandSize = size(for: state)
-        switch state {
-        case .compact:
-            // Window must be exactly island-sized so the transparent area
-            // outside the pill doesn't absorb clicks (see issue #1 / #15).
-            // The viewport stays expanded until the surface animation's
-            // completion callback releases it; no extra compact buffer is needed.
-            return CGSize(
-                width: islandSize.width,
-                height: islandSize.height
-            )
-        case .expanded, .fullExpanded:
-            return CGSize(
-                width: islandSize.width + (Constants.expandedShadowHorizontalPadding * 2),
-                height: islandSize.height + Constants.expandedShadowBottomPadding
-            )
-        }
-    }
-
-    var currentCornerRadius: CGFloat {
-        switch currentState {
-        case .compact: return currentBottomCornerRadius
-        case .expanded: return Constants.expandedCornerRadius
-        case .fullExpanded: return Constants.fullExpandedBottomCornerRadius
-        }
-    }
-
-    var currentTopLeadingCornerRadius: CGFloat {
-        if shouldUseSquaredTopCorners {
-            return notchedExpandedShoulderRadius
-        }
-        return currentTopCornerRadius
-    }
-
-    var currentTopTrailingCornerRadius: CGFloat {
-        if shouldUseSquaredTopCorners {
-            return notchedExpandedShoulderRadius
-        }
-        return currentTopCornerRadius
-    }
-
-    var currentBottomLeadingCornerRadius: CGFloat {
-        currentBottomCornerRadius
-    }
-
-    var currentBottomTrailingCornerRadius: CGFloat {
-        currentBottomCornerRadius
-    }
-
-    var currentTopCornerRadius: CGFloat {
-        switch currentState {
-        case .compact:
-            if shouldUseMinimalCompactLayout { return compactSideCornerInset }
-            return compactIslandMetrics?.bottomCornerRadius ?? Constants.compactCornerRadius
-        case .expanded:
-            return Constants.expandedCornerRadius
-        case .fullExpanded:
-            return Constants.fullExpandedCornerRadius
-        }
-    }
-
-    var currentBottomCornerRadius: CGFloat {
-        switch currentState {
-        case .compact:
-            return compactIslandMetrics?.bottomCornerRadius ?? Constants.compactCornerRadius
-        case .expanded:
-            return Constants.expandedCornerRadius
-        case .fullExpanded:
-            return Constants.fullExpandedBottomCornerRadius
-        }
-    }
-
-    var currentTopCutoutWidth: CGFloat {
-        0
-    }
-
-    var currentTopCutoutDepth: CGFloat {
-        0
-    }
-
-    var currentTopCutoutCornerRadius: CGFloat {
-        0
-    }
-
-    var currentContentTopInset: CGFloat {
-        contentTopInset(for: currentState)
-    }
-
-    var currentContentFrameHeight: CGFloat {
-        currentContentSize.height
-    }
-
-    var contentHorizontalPadding: CGFloat {
-        switch currentState {
-        case .compact:
-            return 0
-        case .expanded:
-            return 26
-        case .fullExpanded:
-            return 32
-        }
-    }
-
-    var contentTopPadding: CGFloat {
-        switch currentState {
-        case .compact:
-            return 0
-        case .expanded:
-            return 8
-        case .fullExpanded:
-            return hasFullExpandedShoulderBarSpace ? FullExpandedLayout.shoulderTopPadding : FullExpandedLayout.inlineTopPadding
-        }
-    }
-
-    var contentBottomPadding: CGFloat {
-        switch currentState {
-        case .compact:
-            return 0
-        case .expanded:
-            return 10
-        case .fullExpanded:
-            return FullExpandedLayout.bottomPadding
-        }
-    }
-
-    var expandedContentScale: CGFloat {
-        guard currentState == .expanded, shouldUseSquaredTopCorners else {
-            return 1
-        }
-        return 0.95
-    }
-
-    var expandedContentTopOffset: CGFloat {
-        guard currentState == .expanded, shouldUseSquaredTopCorners else {
-            return 0
-        }
-        return 4
-    }
-
-    private var compactBaseSize: CGSize {
-        compactIslandMetrics?.size ?? CGSize(
-            width: compactIslandWidth,
-            height: compactIslandHeight
-        )
-    }
-
-    private let compactSideLayout = CompactSideLayout()
-
-    private var compactIslandMetrics: ScreenDetector.CompactIslandMetrics? {
-        guard let notch = presentationNotchRect else {
-            return nil
-        }
-
-        return ScreenDetector.compactIslandMetrics(notch: notch,
-            requestedSize: CGSize(width: compactIslandWidth, height: compactIslandHeight))
-    }
-
-    var usesOutwardTopCorners: Bool {
-        true
-    }
-
-    private var shouldUseSquaredTopCorners: Bool {
-        shouldUseSquaredTopCorners(for: currentState)
-    }
-
-    private func contentTopInset(for state: IslandState) -> CGFloat {
-        guard shouldUseSquaredTopCorners(for: state), let notch = currentNotchRect else {
-            return 0
-        }
-        return notch.height + Constants.expandedNotchHeightBoost
-    }
-
-    private func topCornerRadius(for state: IslandState) -> CGFloat {
-        switch state {
-        case .compact:
-            let base = compactIslandMetrics?.bottomCornerRadius ?? Constants.compactCornerRadius
-            // Clamp to half the compact height (shape does the same internally).
-            let height = contentSize(for: .compact).height
-            return min(base, height / 2)
-        case .expanded:
-            return Constants.expandedCornerRadius
-        case .fullExpanded:
-            return Constants.fullExpandedCornerRadius
-        }
-    }
-
-    private func shouldUseSquaredTopCorners(for state: IslandState) -> Bool {
-        state != .compact && presentationHasNotch
-    }
-
-    private var notchedExpandedShoulderRadius: CGFloat {
-        guard let notch = presentationNotchRect else {
-            return currentTopCornerRadius
-        }
-
-        let targetRadius = (notch.height + Constants.expandedNotchHeightBoost) / 2
-        return min(currentBottomCornerRadius, max(Constants.compactNotchBottomCornerRadius, targetRadius))
-    }
-
-    private var currentNotchRect: NSRect? {
-        presentationNotchRect
     }
 
     private func performNotchEntryHapticIfNeeded() {
@@ -1789,7 +1466,7 @@ final class AppState: ObservableObject {
             nextTab = .module(.builtIn(.shelf))
         } else if prefersHome {
             nextTab = .home
-        } else if let activeModule, supportsFullExpandedModule(activeModule) {
+        } else if let activeModule, canPresentFullExpandedModule(activeModule) {
             nextTab = .module(activeModule)
         } else {
             nextTab = .home
@@ -1830,29 +1507,9 @@ final class AppState: ObservableObject {
         updateShelfDefaultSelection(for: nextTab)
     }
 
-    private func supportsFullExpandedModule(_ module: ActiveModule) -> Bool {
-        switch module {
-        default:
-            return true
-        }
-    }
-
-    private func supportsMinimalCompactLayout(_ module: ActiveModule) -> Bool {
-        switch module {
-        case .builtIn(.nowPlaying), .builtIn(.agent), .builtIn(.tools):
-            return true
-        default:
-            return false
-        }
-    }
-
     func canPresentFullExpandedModule(_ module: ActiveModule) -> Bool {
-        if case .builtIn(let builtIn) = module, !isModuleEnabled(builtIn) { return false }
         switch module {
-        case .builtIn(.volumeHUD), .builtIn(.battery), .builtIn(.shelf):
-            return true
-        default:
-            return fullExpandedModules.contains(module)
+        case .builtIn(let builtIn): return isModuleEnabled(builtIn)
         }
     }
 

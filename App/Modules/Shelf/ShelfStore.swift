@@ -1351,45 +1351,35 @@ final class ShelfStore: ObservableObject {
     }
 
     private static func loadURL(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> URL? {
-        guard let item = await loadItem(from: provider, typeIdentifier: type.identifier, session: session) else {
-            return nil
-        }
-
-        if let url = item as? URL {
+        if let url = await loadObject(from: provider, as: NSURL.self, session: session) as URL?,
+           type != .fileURL || url.isFileURL {
             return url
         }
-        if let url = item as? NSURL {
-            return url as URL
-        }
-        if let data = item as? Data {
-            return URL(dataRepresentation: data, relativeTo: nil)
-        }
-        if let string = item as? String {
-            return URL(string: string)
-        }
-        if let string = item as? NSString {
-            return URL(string: string as String)
-        }
-
-        return nil
+        guard let data = await loadData(from: provider, type: type, session: session) else { return nil }
+        return URL(dataRepresentation: data, relativeTo: nil)
     }
 
     private static func loadString(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> String? {
-        guard let item = await loadItem(from: provider, typeIdentifier: type.identifier, session: session) else {
-            return nil
+        if let text = await loadObject(from: provider, as: NSString.self, session: session) {
+            return text as String
         }
+        guard let data = await loadData(from: provider, type: type, session: session) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
 
-        if let string = item as? String {
-            return string
+    private static func loadObject<Value: NSItemProviderReading>(
+        from provider: NSItemProvider, as type: Value.Type, session: ShelfDropSession
+    ) async -> Value? {
+        guard provider.canLoadObject(ofClass: type) else { return nil }
+        return await withCheckedContinuation { continuation in
+            let request = ShelfDropRequest(continuation)
+            session.onCancel { request.finish(nil) }
+            guard session.isActive else { return }
+            let progress = provider.loadObject(ofClass: type) { item, error in
+                request.finish(session.isActive && error == nil ? item as? Value : nil)
+            }
+            session.track(progress)
         }
-        if let string = item as? NSString {
-            return string as String
-        }
-        if let data = item as? Data {
-            return String(data: data, encoding: .utf8)
-        }
-
-        return nil
     }
 
     private static func loadData(from provider: NSItemProvider, type: UTType, session: ShelfDropSession) async -> Data? {
@@ -1421,20 +1411,6 @@ final class ShelfStore: ObservableObject {
             session.track(progress)
         }
     }
-
-    private static func loadItem(from provider: NSItemProvider, typeIdentifier: String, session: ShelfDropSession) async -> NSSecureCoding? {
-        await withCheckedContinuation { continuation in
-            let request = ShelfDropRequest(continuation)
-            session.onCancel { request.finish(nil) }
-            guard session.isActive else { return }
-            // Unlike representation loading, loadItem has no cancellable Progress.
-            // The one-shot request releases our task immediately on cancellation.
-            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, error in
-                request.finish(session.isActive && error == nil ? item : nil)
-            }
-        }
-    }
-
 }
 
 @MainActor

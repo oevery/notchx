@@ -7,37 +7,6 @@ import UserNotifications
 
 /// Compiled-in modules share AppState's persisted enablement switches.
 extension ModuleType {
-    var title: String {
-        switch self {
-        case .nowPlaying: return "Now Playing"
-        case .volumeHUD: return "Volume HUD"
-        case .battery: return "Battery"
-        case .shelf: return "Shelf"
-        case .connectivity: return "Connectivity"
-        case .calendar: return "Calendar"
-        case .weather: return "Weather"
-        case .notifications: return "Notifications"
-        case .teleprompter: return "Teleprompter"
-        case .agent: return "Agent"
-        case .tools: return "Tools"
-        }
-    }
-    var icon: String {
-        switch self {
-        case .nowPlaying: return "music.note"
-        case .volumeHUD: return "speaker.wave.2"
-        case .battery: return "battery.100"
-        case .shelf: return "tray"
-        case .connectivity: return "wifi"
-        case .calendar: return "calendar"
-        case .weather: return "cloud.sun"
-        case .notifications: return "bell"
-        case .teleprompter: return "text.alignleft"
-        case .agent: return "terminal"
-        case .tools: return "wrench.and.screwdriver"
-        }
-    }
-
     @MainActor
     func enabledBinding(in appState: AppState) -> Binding<Bool> {
         Binding(
@@ -129,6 +98,7 @@ private struct ModuleDetailSettingsContent: View {
                 SettingSwitch(title: "Enable module", isOn: module.enabledBinding(in: appState))
                     .dataAnnotationID(module == .teleprompter ? "teleprompter-module-toggle" : "module-detail-toggle-\(module.rawValue)")
             }
+            AutomationUsageNote(module: module, controller: appState.automation)
             if module.enabledBinding(in: appState).wrappedValue || module == .agent {
                 moduleDetails
             } else {

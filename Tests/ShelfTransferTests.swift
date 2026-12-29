@@ -178,6 +178,27 @@ final class ShelfTransferTests: XCTestCase {
         }
     }
 
+    func testObjectAndDataDropProvidersKeepFileLinkAndTextSemantics() async throws {
+        try await withStore { store, root, _ in
+            let file = root.appendingPathComponent("导入文件.txt")
+            try Data("sample".utf8).write(to: file)
+            let link = try XCTUnwrap(URL(string: "https://example.org/shelf"))
+            let text = NSItemProvider()
+            text.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) {
+                $0(Data("示例文本".utf8), nil)
+                return nil
+            }
+            let providers = [NSItemProvider(object: file as NSURL), NSItemProvider(object: link as NSURL), text]
+            let added = await withCheckedContinuation { completion in
+                _ = store.handleDrop(providers: providers) { completion.resume(returning: $0) }
+            }
+            XCTAssertEqual(added, 3)
+            XCTAssertEqual(store.items.compactMap(\.resolvedFileURL).first?.lastPathComponent, file.lastPathComponent)
+            XCTAssertTrue(store.items.contains { $0.resolvedURL == link })
+            XCTAssertEqual(store.items.compactMap(\.textValue), ["示例文本"])
+        }
+    }
+
     func testMixedImportReportsAddedDuplicateAndFailure() async throws {
         try await withStore { store, _, _ in
             let missing = NSItemProvider(object: URL(fileURLWithPath: "/notchx-nonexistent/absent.pdf") as NSURL)

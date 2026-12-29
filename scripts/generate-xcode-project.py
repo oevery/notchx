@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the checked-in, dependency-free native Xcode project.
+"""Generate the checked-in native Xcode project.
 Run after adding/removing Swift files. No XcodeGen or package download is needed.
 """
 import hashlib
@@ -69,7 +69,7 @@ def encode(value, level=0):
 def configs(name, extra):
     values = []
     for mode in ['Debug', 'Release']:
-        settings = dict(SWIFT_VERSION='5.0', MACOSX_DEPLOYMENT_TARGET='26.0', SDKROOT='macosx',
+        settings = dict(SWIFT_VERSION='5.0', ARCHS='arm64', MACOSX_DEPLOYMENT_TARGET='27.0', SDKROOT='macosx',
                         CLANG_ENABLE_MODULES='YES', SWIFT_OPTIMIZATION_LEVEL='-Onone' if mode=='Debug' else '-O',
                         SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG' if mode=='Debug' else '',
                         ENABLE_TESTABILITY='YES' if mode=='Debug' else 'NO',
@@ -108,7 +108,7 @@ helper_phase=add('helper-sources','PBXSourcesBuildPhase',buildActionMask='214748
 helper=add('helper-target','PBXNativeTarget',name='NotchXAgentBridge',productName='NotchXAgentBridge',productReference=helper_product,productType='com.apple.product-type.tool',buildConfigurationList=configs('helper',dict(PRODUCT_NAME='NotchXAgentBridge',PRODUCT_BUNDLE_IDENTIFIER='app.notchx.agent-bridge',SKIP_INSTALL='YES')),buildPhases=[helper_phase],buildRules=[],dependencies=[])
 helper_proxy=add('helper-proxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=helper,remoteInfo='NotchXAgentBridge')
 helper_dep=add('helper-dep','PBXTargetDependency',target=helper,targetProxy=helper_proxy)
-resource_phase=add('native-resources','PBXShellScriptBuildPhase',name='Assemble native resources and agent bridge',buildActionMask='2147483647',files=[],inputPaths=['$(BUILT_PRODUCTS_DIR)/NotchXAgentBridge'],outputPaths=[],runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='set -euo pipefail\n/bin/bash "${SRCROOT}/scripts/build-native-components.sh"\n',alwaysOutOfDate='1')
+resource_phase=add('native-resources','PBXShellScriptBuildPhase',name='Assemble resources and embedded helpers',buildActionMask='2147483647',files=[],inputPaths=['$(BUILT_PRODUCTS_DIR)/NotchXAgentBridge'],outputPaths=[],runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='set -euo pipefail\n/bin/bash "${SRCROOT}/scripts/build-native-components.sh"\n',alwaysOutOfDate='1')
 app=add('app-target','PBXNativeTarget',name='NotchX',productName='NotchX',productReference=app_product,productType='com.apple.product-type.application',buildConfigurationList=configs('app',dict(PRODUCT_BUNDLE_IDENTIFIER='app.notchx',PRODUCT_NAME='NotchX',INFOPLIST_FILE='App/Info.plist',CODE_SIGN_ENTITLEMENTS='App/NotchX.entitlements',ENABLE_HARDENED_RUNTIME='YES',LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks')),buildPhases=[phases['App'],resource_phase],buildRules=[],dependencies=[helper_dep])
 proxy=add('test-proxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=app,remoteInfo='NotchX')
 dep=add('test-dep','PBXTargetDependency',target=app,targetProxy=proxy)

@@ -1,0 +1,3 @@
+[submodule "Vendor/Hammerspoon2"]
+	path = Vendor/Hammerspoon2
+	url = https://github.com/Hammerspoon/Hammerspoon2.git

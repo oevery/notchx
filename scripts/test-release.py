@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import automation
 import release
 
 
@@ -77,14 +78,15 @@ class ReleaseTests(unittest.TestCase):
             checksum.write_text(f'{digest}  {archive.name}\n')
             report = self.directory / (name + '.json')
             report.write_text(json.dumps({**context, 'source_commit': context['commit'], 'source_dirty': False,
+                'automation_revision': release.automation.PIN['revision'],
                 'architectures': [arch], 'archive': archive.name, 'sha256': digest,
                 'certificate_sha1': release.certificate_fingerprint(), 'signing': 'fixed-self-signed'}))
             files.extend([archive, checksum, report])
         return context, files
 
-    def test_publish_verifies_both_architectures_and_never_overwrites_conflicting_assets(self):
+    def test_publish_verifies_arm64_and_never_overwrites_conflicting_assets(self):
         context, files = self.publish_fixture()
-        public_files = [files[0], files[1], files[3], files[4]]
+        public_files = files[:2]
         remote_assets = [
             {'name': f.name, 'digest': 'sha256:' + hashlib.sha256(f.read_bytes()).hexdigest(), 'state': 'uploaded'}
             for f in public_files
@@ -109,9 +111,9 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError): release.publish_assets(self.directory)
                 else:
                     release.publish_assets(self.directory)
-                self.assertEqual(verify.call_count, 2)
+                self.assertEqual(verify.call_count, 1)
                 uploads = [c.args[0] for c in api.call_args_list if '--method' in c.args[0]]
-                self.assertEqual(len(uploads), {'new': 4, 'partial': 3, 'bad-upload-response': 1}.get(mode, 0))
+                self.assertEqual(len(uploads), {'new': 2, 'partial': 1, 'bad-upload-response': 1}.get(mode, 0))
                 if mode == 'new':
                     self.assertEqual([c[-1].name for c in uploads], [f.name for f in public_files])
                 self.assertTrue(all(file.is_file() for file in files))
@@ -121,15 +123,15 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue(command[4].startswith('https://uploads.github.com/repos/oevery/notchx/releases/123/assets?name='))
 
     def test_publish_rejects_manual_missing_or_invalid_artifacts_before_remote_writes(self):
-        for failure in ['manual', 'wrong-job-commit', 'missing-intel', 'dirty', 'wrong-report-commit', 'checksum', 'invalid-signature']:
+        for failure in ['manual', 'wrong-job-commit', 'missing-dmg', 'dirty', 'wrong-report-commit', 'checksum', 'invalid-signature']:
             context, files = self.publish_fixture()
             if failure == 'manual': context['release_id'] = ''
-            if failure == 'missing-intel': files[3].unlink()
+            if failure == 'missing-dmg': files[0].unlink()
             if failure in ['dirty', 'wrong-report-commit']:
-                report = json.loads(files[5].read_text())
+                report = json.loads(files[2].read_text())
                 report.update({'source_dirty': True} if failure == 'dirty' else {'source_commit': 'b' * 40})
-                files[5].write_text(json.dumps(report))
-            if failure == 'checksum': files[4].write_text('wrong')
+                files[2].write_text(json.dumps(report))
+            if failure == 'checksum': files[1].write_text('wrong')
             with (self.subTest(failure=failure), patch.object(release, 'ci_context', return_value=context),
                   patch.dict(os.environ, {'NOTCHX_EXPECTED_COMMIT': 'b' * 40 if failure == 'wrong-job-commit' else context['commit']}),
                   patch.object(release, 'verify_dmg', side_effect=RuntimeError('bad signature') if failure == 'invalid-signature' else None),
@@ -208,7 +210,7 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.metadata(path)
 
-    def test_cli_build_selects_both_or_exact_requested_architecture(self):
+    def test_cli_build_selects_only_arm64(self):
         for selected in [None, *release.ARCHITECTURES]:
             arguments = ["release.py", "build"] + (["--arch", selected] if selected else [])
             with (self.subTest(arch=selected), patch.object(release.sys, "argv", arguments),
@@ -461,6 +463,66 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(payload=name), self.assertRaises(ValueError):
                 release.verify_resources(app)
 
+    def test_automation_source_and_build_overlay_match_the_pinned_upstream(self):
+        automation.validate_source()
+        source = self.directory / "source"
+        lifecycle = source / "Hammerspoon 2/Lifecycle"
+        lifecycle.mkdir(parents=True)
+        project = source / automation.PROJECT / "project.pbxproj"
+        project.parent.mkdir()
+        project.write_bytes((automation.UPSTREAM / automation.PROJECT / project.name).read_bytes())
+        automation.overlay(source)
+        self.assertEqual((lifecycle / "Hammerspoon_2App.swift").read_bytes(), automation.ENTRY.read_bytes())
+        self.assertEqual((lifecycle / automation.CHANNEL.name).read_bytes(), automation.CHANNEL.read_bytes())
+        self.assertNotIn("INFOPLIST_KEY_NSCameraUsageDescription", project.read_text())
+        with self.assertRaises(ValueError):
+            automation.overlay(source)
+        with patch.dict(automation.PIN, revision="0" * 40), self.assertRaises(ValueError):
+            automation.validate_source()
+
+    def test_automation_rejects_unknown_code_scripts_permissions_and_update_entries(self):
+        app = self.directory / automation.HELPER
+        with self.assertRaises(ValueError):
+            automation.validate_payload(app)
+        resources = app / "Contents/Resources"
+        licenses = resources / "Licenses"
+        licenses.mkdir(parents=True)
+        info = {"CFBundleIdentifier": automation.PIN["bundleID"], "LSMinimumSystemVersion": "27.0",
+                "CFBundleShortVersionString": automation.PIN["version"], "LSUIElement": True,
+                "CFBundleExecutable": automation.BINARY.name, automation.BLUETOOTH_USAGE: "fixture"}
+        metadata = app / "Contents/Info.plist"
+        metadata.write_bytes(plistlib.dumps(info))
+        for binary in [automation.BINARY, automation.SPARKLE_BINARY]:
+            (app / binary).parent.mkdir(parents=True)
+            (app / binary).touch(mode=0o755)
+        for source in [automation.MANIFEST, automation.SCRIPT,
+                       *(automation.UPSTREAM / "Hammerspoon 2").rglob("*.js")]:
+            (resources / source.name).write_bytes(source.read_bytes())
+        (licenses / "Hammerspoon2.txt").write_bytes((automation.UPSTREAM / "LICENSE").read_bytes())
+        (licenses / "fixture.txt").write_bytes(b"test")
+        digests = {"Licenses/fixture.txt": hashlib.sha256(b"test").hexdigest()}
+        with patch.dict(automation.PIN, resources=digests):
+            automation.validate_payload(app)
+            for relative in ["Contents/MacOS/unknown", "Contents/Resources/other.js",
+                             "Contents/Library", "Contents/XPCServices"]:
+                path = app / relative
+                path.touch(mode=0o755 if path.name == "unknown" else 0o644)
+                with self.subTest(relative=relative), self.assertRaises(ValueError):
+                    automation.validate_payload(app)
+                path.unlink()
+            for key in ["SUFeedURL", "NSCameraUsageDescription", "CFBundleURLTypes", "CFBundleDocumentTypes"]:
+                metadata.write_bytes(plistlib.dumps({**info, key: "unexpected"}))
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    automation.validate_payload(app)
+            metadata.write_bytes(plistlib.dumps(info))
+            for item in ["NotchX.js", "Hammerspoon2.json", "hs.usb.js", "Licenses/fixture.txt"]:
+                path = resources / item
+                original = path.read_bytes()
+                path.write_bytes(b"changed")
+                with self.subTest(item=item), self.assertRaises(ValueError):
+                    automation.validate_payload(app)
+                path.write_bytes(original)
+
     def test_cli_preflight_failure_stops_before_any_signing_or_verification(self):
         for command, operation in [("build", "build"), ("verify", "verify_bundle"), ("init-identity", "initialize_identity")]:
             with self.subTest(command=command), patch.object(release.sys, "argv", ["release.py", command]), \
@@ -480,12 +542,12 @@ class ReleaseTests(unittest.TestCase):
         binary.mkdir()
         log = self.directory / "commands.log"
         stubs = {
-            "uname": 'printf "%s\\n" "${FIXTURE_OS:-Darwin}"',
-            "sw_vers": 'printf "%s\\n" "${FIXTURE_MACOS:-26.0}"',
-            "xcrun": 'printf "%s\\n" "${FIXTURE_SDK:-26.0}"',
+            "uname": 'if [[ "$1" == -m ]]; then echo "${FIXTURE_ARCH:-arm64}"; else echo "${FIXTURE_OS:-Darwin}"; fi',
+            "sw_vers": 'printf "%s\\n" "${FIXTURE_MACOS:-27.0}"',
+            "xcrun": 'printf "%s\\n" "${FIXTURE_SDK:-27.0}"',
             "xcodebuild": '''if [[ "$1" == -version ]]; then
   printf '%s\\n' preflight >> "$FIXTURE_LOG"
-  printf 'Xcode %s\\nBuild version fixture\\n' "${FIXTURE_XCODE:-26.0}"
+  printf 'Xcode %s\\nBuild version fixture\\n' "${FIXTURE_XCODE:-27.0}"
   exit 0
 fi
 printf '%s\\n' xcodebuild "$@" >> "$FIXTURE_LOG"
@@ -501,8 +563,8 @@ exit "${FIXTURE_PYTHON_EXIT:-0}"''',
 
     def test_shared_preflight_rejects_unsupported_os_xcode_and_sdk(self):
         environment, _ = self.tool_environment()
-        for variables in [{}, {"FIXTURE_OS": "Linux"}, {"FIXTURE_MACOS": "15.0"},
-                          {"FIXTURE_XCODE": "16.4"}, {"FIXTURE_SDK": "15.5"}, {"FIXTURE_XCODE": "invalid"}]:
+        for variables in [{}, {"FIXTURE_OS": "Linux"}, {"FIXTURE_ARCH": "x86_64"}, {"FIXTURE_MACOS": "26.0"},
+                          {"FIXTURE_XCODE": "26.4"}, {"FIXTURE_SDK": "26.5"}, {"FIXTURE_XCODE": "invalid"}]:
             with self.subTest(variables=variables):
                 result = subprocess.run(["/bin/bash", str(release.ROOT / "scripts/require-macos.sh")],
                                         env={**environment, **variables}, capture_output=True)

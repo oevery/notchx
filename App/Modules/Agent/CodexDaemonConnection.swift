@@ -297,7 +297,10 @@ final class CodexDaemonConnection: @unchecked Sendable {
     private func read(_ count: Int) throws -> Data {
         guard count <= maximumBytes else { throw Failure(submitted: false, code: nil) }
         while buffer.count < count { try fill() }
-        let data = Data(buffer.prefix(count)); buffer.removeFirst(count); return data
+        let data = Data(buffer.prefix(count))
+        // Keep the persistent socket's buffer bounded by unread bytes.
+        buffer.removeSubrange(..<(buffer.startIndex + count))
+        return data
     }
 
     private func sendFrame(_ payload: Data, opcode: UInt8) throws {

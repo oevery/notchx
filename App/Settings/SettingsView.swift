@@ -2,13 +2,14 @@ import SwiftUI
 import AppKit
 
 enum SettingsPane: Hashable, Identifiable {
-    case general, modules, home, appearance, advanced
+    case general, modules, home, automation, appearance, advanced
     case module(ModuleType)
     init?(id: String) {
         switch id {
         case "general": self = .general
         case "modules": self = .modules
         case "home": self = .home
+        case "automation": self = .automation
         case "appearance": self = .appearance
         case "advanced": self = .advanced
         default:
@@ -22,6 +23,7 @@ enum SettingsPane: Hashable, Identifiable {
         case .general: return "general"
         case .modules: return "modules"
         case .home: return "home"
+        case .automation: return "automation"
         case .appearance: return "appearance"
         case .advanced: return "advanced"
         }
@@ -31,6 +33,7 @@ enum SettingsPane: Hashable, Identifiable {
         case .general: return L10n.text("General")
         case .modules: return L10n.text("Module management")
         case .home: return L10n.text("Home layout")
+        case .automation: return L10n.text("Automation")
         case .appearance: return L10n.text("Appearance")
         case .advanced: return L10n.text("Advanced")
         case .module(let module): return L10n.text(module.title)
@@ -41,6 +44,7 @@ enum SettingsPane: Hashable, Identifiable {
         case .general: return "gear"
         case .modules: return "square.grid.2x2"
         case .home: return "rectangle.split.3x1"
+        case .automation: return "bolt.horizontal.circle"
         case .appearance: return "paintbrush"
         case .advanced: return "wrench.and.screwdriver"
         case .module(let module): return module.icon
@@ -56,7 +60,7 @@ struct SettingsView: View {
         // A fixed sibling sidebar cannot be hidden by NavigationSplitView's toggle.
         HStack(spacing: 0) {
             List(selection: $navigation.selectedPane) {
-                ForEach([SettingsPane.general, .home, .appearance, .advanced]) { pane in
+                ForEach([SettingsPane.general, .home, .automation, .appearance, .advanced]) { pane in
                     Label(pane.title, systemImage: pane.icon).tag(pane)
                 }
                 Section(L10n.text("Modules")) {
@@ -111,6 +115,7 @@ struct SettingsView: View {
             ModuleSettingsView(appState: appState) { module in navigation.selectedPane = .module(module) }
         case .module(let module): ModuleDetailSettingsView(module: module, appState: appState)
         case .home: HomeLayoutSettingsView()
+        case .automation: AutomationSettingsView(controller: appState.automation, session: appState.automation.session)
         case .appearance: AppearanceSettingsView(appState: appState)
         case .advanced: AdvancedSettingsView()
         }

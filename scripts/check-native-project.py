@@ -10,6 +10,8 @@ import hashlib
 import sys
 import xml.etree.ElementTree as ET
 
+import automation
+
 
 GENERATED_PROJECT_PATHS = [
     'NotchX.xcodeproj/project.pbxproj',
@@ -367,8 +369,11 @@ for name in ['Core', 'DesktopUI']:
 if selections['Core'] & selections['DesktopUI']:
     sys.exit('Core and DesktopUI must not overlap.')
 deployment_targets = re.findall(r'"MACOSX_DEPLOYMENT_TARGET" = "([^"]+)";', project)
-if not deployment_targets or set(deployment_targets) != {'26.0'}:
-    sys.exit("All native targets must require macOS 26.0.")
+if not deployment_targets or set(deployment_targets) != {'27.0'}:
+    sys.exit("All native targets must require macOS 27.0.")
+architectures = re.findall(r'"ARCHS" = "([^"]+)";', project)
+if len(architectures) != len(deployment_targets) or set(architectures) != {'arm64'}:
+    sys.exit('All native targets must require Apple Silicon.')
 if scheme.find("./LaunchAction/EnvironmentVariables/EnvironmentVariable[@key='NOTCHX_UNIT_TEST_HOST']") is not None:
     sys.exit("Normal Run must not enable the unit-test host flag.")
 for old in obsolete_source_paths(root):
@@ -386,6 +391,7 @@ for path in (root/'App/Resources').rglob('*'):
 framework = root/'App/Resources/MediaRemoteAdapter/MediaRemoteAdapter.framework'
 try:
     validate_media_adapter(root)
+    automation.validate_source()
 except (ValueError, KeyError, OSError) as error:
     sys.exit(str(error))
 if not (framework/'Versions/Current').is_symlink() or not (framework/'MediaRemoteAdapter').is_symlink():

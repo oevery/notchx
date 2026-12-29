@@ -1,3 +1,21 @@
+/// Only the activity predicates used by the island cross this boundary.
+struct ActivityFacts: Equatable {
+    let hasMedia: Bool
+    let playing: Bool
+    let agentAttention: Bool
+    let agentRunning: Bool
+
+    @MainActor
+    init(music: NowPlayingManager?, agent: AgentManager?) {
+        hasMedia = music.map { !$0.title.isEmpty || $0.albumArt != nil || !$0.sourceName.isEmpty } ?? false
+        playing = music?.isEligibleForCompactPresentation == true
+        agentAttention = (agent?.attentionCount ?? 0) > 0
+        agentRunning = agent.map { manager in
+            manager.groups.contains { manager.interaction.liveSessionIDs.contains($0.id) && $0.status == .running }
+        } ?? false
+    }
+}
+
 /// A single presentation policy for compact layout metrics and rendered content.
 /// Includes the enabled Battery idle fallback; nil means no module content.
 enum CompactModuleSelection {

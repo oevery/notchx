@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/Hammerspoon/Hammerspoon2.git",
+  "version": "2.0.1",
+  "revision": "735612665d76968805448ddffa914b76f1ae83e6",
+  "bundleID": "app.notchx.automation",
+  "protocol": 1,
+  "resources": {
+    "Licenses/axswift.txt": "d136d5752140bc0b934578d38ce7545eec1d124bbc67efa296a9aae274eb3f32",
+    "Licenses/javascript-core-extras.txt": "430ea9a5389db4a57095b2e407d092480acac824d18a200832a4f70e2280125a",
+    "Licenses/sparkle.txt": "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe",
+    "Licenses/swift-commandlinekit.txt": "50c7435ec10997a0015098e91ad51bfce463a8ac55d8994e37e11cc08b45a0c7",
+    "Licenses/swift-issue-reporting.txt": "e26e14493356d7abf33f426942a1c451832a8a4a309297d44c5b8a03af1d9ea1",
+    "Licenses/swift-mqtt.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "Licenses/xctest-dynamic-overlay.txt": "e26e14493356d7abf33f426942a1c451832a8a4a309297d44c5b8a03af1d9ea1",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/AbortController.js": "35fbcdec2ab5a3036349b11608bb3889662cd122bf5dc9bde9497b9616f2e6d2",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/Crypto.js": "b9e92f7a8d50b3d72eb3126df4dbb384f0d9c57b192ca90fc1e95d2e9c7af87c",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/DOMException.js": "e2da4d82681e4b6fa829a1570fac5741707843c1da6ce9166abdfdfacc70ca99",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/FormData.js": "ceec583d1218e90fe25f873169b2370d07f44520d85ac0520ad7e5b9f6db48b6",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/HTTPBody.js": "c5e816e80789354c36535acac3ae348aa5a65d2c3ae1a47504764bf03b431037",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/HTTPOptions.js": "fa5af26360f622c964962104de94f4e2658ef5c972b7459cb7ba5e8316a32002",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/Headers.js": "d40afe83a9e2be5ba2b50eaab4f426872ae082d2ddde7b6d90d3781531095ae3",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/Request.js": "2e192ece4866d2dab7f2f4e00e6629374423da987ddbb17f139a65196cc949e1",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/Response.js": "7a656bec1b1284ff89ed759f5f7ee6d599836dd5613628c192107ad7b0224857",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/Utils.js": "cda4c3c7786bc57f30adecbdb806da531f4217d3974501585844ac9a9b46304b",
+    "javascript-core-extras_JavaScriptCoreExtras.bundle/Contents/Resources/fetch.js": "1f14d38a157f3777d458df79f6364d622c29acf96a2e0c3295ccbff4c7e200b5"
+  }
+}

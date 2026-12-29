@@ -25,6 +25,25 @@ private final class CenteringContainerView: NSView {
     }
 }
 
+/// Only changes to these inputs can require AppKit window work.
+struct IslandWindowPreferences: Equatable {
+    let display: String
+    let allSpaces: Bool
+    let screenRecordings: Bool
+    let hideOnFullscreen: Bool
+    let shelfDrag: Bool
+    let compactSize: CGSize
+
+    @MainActor init(_ state: AppState) {
+        display = state.displayIdentifier
+        allSpaces = state.showOnAllSpaces
+        screenRecordings = state.showInScreenRecordings
+        hideOnFullscreen = state.hideOnFullscreen
+        shelfDrag = state.shelfEnabled && state.shelfExpandOnDragApproach
+        compactSize = state.layout.windowSize(for: .compact)
+    }
+}
+
 @MainActor
 final class IslandWindowController {
     /// Panels keyed by the display id string they live on.
@@ -34,7 +53,6 @@ final class IslandWindowController {
     private let appState: AppState
     private let shelf: ShelfStore?
     private var screenObserver: Any?
-    private var defaultsObserver: Any?
     private var activeSpaceObserver: Any?
     private var fullscreenPollTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
@@ -256,16 +274,17 @@ final class IslandWindowController {
 
     func shelfDragApproachFrames(keepingPresentation: Bool) -> [NSRect] {
         guard isShowing else { return [] }
+        let layout = appState.layout
+        let compact = layout.windowSize(for: .compact)
         return panels.compactMap { id, panel in
             guard panel.isVisible, panelIsOnActiveSpace(panel), !hiddenForFullscreen.contains(id),
                   let screen = ScreenDetector.screen(withIDString: id) else { return nil }
-            let compact = appState.windowSize(for: .compact)
             // A narrow band below the compact island; no screen-wide hot zone.
             var region = NSRect(x: panel.frame.midX - compact.width / 2 - 40,
                                 y: panel.frame.maxY - compact.height - 80,
                                 width: compact.width + 80, height: compact.height + 80)
             if keepingPresentation {
-                let size = appState.currentSize
+                let size = layout.currentSize
                 region = region.union(NSRect(x: panel.frame.midX - size.width / 2,
                                              y: panel.frame.maxY - size.height, width: size.width, height: size.height))
             }
@@ -339,8 +358,9 @@ final class IslandWindowController {
     // MARK: - Positioning
 
     private var maxWindowSize: CGSize {
-        let full = appState.windowSize(for: .fullExpanded)
-        let expanded = appState.windowSize(for: .expanded)
+        let layout = appState.layout
+        let full = layout.windowSize(for: .fullExpanded)
+        let expanded = layout.windowSize(for: .expanded)
         return CGSize(
             width: max(full.width, expanded.width),
             height: max(full.height, expanded.height)
@@ -429,7 +449,7 @@ final class IslandWindowController {
         appState.suppressDismissScheduling = false
         let size = appState.windowSize
         applyFrameToAll(size: size)
-        settledWindowSize = appState.windowSize
+        settledWindowSize = size
         motionHoverFrames.removeAll()
         for (id, panel) in panels { settledHoverFrames[id] = logicalHoverFrame(for: panel) }
         for panel in panels.values {
@@ -496,25 +516,31 @@ final class IslandWindowController {
     }
 
     private func observeSettingsChanges() {
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                for panel in self.panels.values {
-                    panel.setVisibleInScreenRecordings(self.appState.showInScreenRecordings)
+        var previous = IslandWindowPreferences(appState)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: appState.modulePreferenceStore)
+            .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, isShowing else { return }
+                let next = IslandWindowPreferences(appState)
+                guard previous != next else { return }
+                defer { previous = next }
+                if previous.display != next.display {
+                    syncPanels(display: true)
+                    updateCompactFrameIfNeeded()
+                    updateFullscreenVisibility()
+                    return
                 }
-                // The display identifier may have changed — reconcile the
-                // panel set (handles switching to/from All Displays and
-                // moving between single screens). Also keeps compact frame
-                // in sync with size-affecting settings like "Hide side slots".
-                self.syncPanels(display: true)
-                self.updateCompactFrameIfNeeded()
-                self.updateFullscreenVisibility()
+                if previous.allSpaces != next.allSpaces {
+                    for panel in panels.values { panel.setVisibleOnAllSpaces(next.allSpaces) }
+                }
+                if previous.screenRecordings != next.screenRecordings {
+                    for panel in panels.values { panel.setVisibleInScreenRecordings(next.screenRecordings) }
+                }
+                if previous.shelfDrag != next.shelfDrag { updateShelfDragMonitoring() }
+                if previous.compactSize != next.compactSize { updateCompactFrameIfNeeded() }
+                if previous.hideOnFullscreen != next.hideOnFullscreen { updateFullscreenVisibility() }
             }
-        }
+            .store(in: &cancellables)
     }
 
     // MARK: - Fullscreen hiding
@@ -612,10 +638,6 @@ final class IslandWindowController {
             NotificationCenter.default.removeObserver(observer)
         }
         screenObserver = nil
-        if let observer = defaultsObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        defaultsObserver = nil
         if let observer = activeSpaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
@@ -627,7 +649,6 @@ final class IslandWindowController {
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let activeSpaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(activeSpaceObserver) }
         if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor) }
         if let globalPointerMonitor { NSEvent.removeMonitor(globalPointerMonitor) }

@@ -33,7 +33,7 @@ struct BatteryExpandedView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("\(manager.batteryLevel)%")
+                    Text(verbatim: manager.levelText)
                         .font(.system(size: 20, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
 
@@ -71,7 +71,7 @@ struct BatteryExpandedView: View {
                     }
                 }
 
-                Text("\(manager.batteryLevel)%")
+                Text(verbatim: manager.levelText)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
 
@@ -124,6 +124,7 @@ struct BatteryExpandedView: View {
     }
 
     private var batteryColor: Color {
+        guard manager.hasLoadedInitialSnapshot else { return .secondary }
         if manager.isCharging { return .green }
         if manager.batteryLevel <= 10 { return .red }
         if manager.batteryLevel <= 20 { return .yellow }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var menuBarDefaultsObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
+    private var connectivityPermissions: AnyCancellable?
     private var quitHotkeyMonitor: Any?
     private var didBootstrapApp = false
     private let moduleRegistry = NativeModuleRegistry()
@@ -46,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !isUnitTestHost else { return }
         didBootstrapApp = false
+        connectivityPermissions = nil
+        BluetoothManager.shared.requestBatteries = nil
+        AppState.shared.automation.stop()
         modulePresentationBridge?.stop()
         modulePresentationBridge = nil
         AppState.shared.moduleEnablementDidChange = nil
@@ -137,47 +142,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.presentationPreferencesDidChange = { [weak state] in
             if state?.calendarEnabled == true { CalendarManager.shared.refreshReminderSchedule() }
         }
-        activateModules()
+        state.automation.batteryLevelsChanged = { levels in BluetoothManager.shared.updateBatteryLevels(levels) }
+        BluetoothManager.shared.requestBatteries = { [weak state] devices in
+            state?.automation.requestBatteries(devices)
+        }
+        state.automation.demandChanged = { [weak self] in self?.activateModules() }
+        state.automation.start()
+        connectivityPermissions = PermissionState.shared.$snapshot
+            .map { $0?.granted.intersection([.bluetooth, .location]) }
+            .removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.activateModules(refreshPermissions: true) }
         rebuildStatusMenu()
-        state.refreshEnergyState()
-
     }
 
     private func activateModules(refreshPermissions: Bool = false) {
         let state = AppState.shared
         // Connect before start, disconnect before stop, so initial events are not lost.
         modulePresentationBridge?.reconcile()
-        moduleRegistry.activateEnabledModules(in: state, refreshPermissions: refreshPermissions) { [weak self] in
-            self?.configurePresentation(for: $0, state: state)
+        modulePresentationBridge?.connectEvents()
+        moduleRegistry.activateEnabledModules(in: state, refreshPermissions: refreshPermissions,
+                                              rules: state.automation.preferences.activeRules)
+        if let owners = moduleRegistry.owners[.connectivity] {
+            WiFiManager.shared.configureDemand(module: owners.contains(.module), automation: owners != [.module])
         }
+        state.automation.useNativePower(state.batteryEnabled && state.automation.preferences.activeRules.contains { $0.powerSource != nil })
+        if refreshPermissions { state.automation.refreshPermissions() }
         state.refreshEnergyState()
-    }
-
-    private func configurePresentation(for module: ModuleType, state: AppState) {
-        switch module {
-        case .nowPlaying:
-            NowPlayingManager.shared.onPlaybackAvailable = { [weak state] in state?.setActiveModule(.nowPlaying) }
-        case .volumeHUD:
-            VolumeManager.shared.onVolumeChanged = { [weak state] in state?.presentEvent(.volume) }
-        case .battery:
-            BatteryManager.shared.lowBatteryThreshold = { [weak state] in state?.presentationPreferences.lowBatteryThreshold ?? 20 }
-            BatteryManager.shared.onPowerEvent = { [weak state] in state?.presentEvent($0) }
-            BatteryManager.shared.onBatteryPower = { EnergySuggestionPresenter.shared.suggestLowPower(reason: .battery) }
-        case .connectivity:
-            BluetoothManager.shared.onConnectionChanged = { [weak state] id, connected in
-                guard let state, !state.presentationPreferences.ignoredBluetoothDeviceIDs.contains(id) else { return }
-                state.presentEvent(connected ? .bluetoothConnected : .bluetoothDisconnected)
-            }
-        case .calendar:
-            let manager = CalendarManager.shared
-            manager.remindersEnabled = { [weak state] in state?.presentationPreferences[.calendarReminder].enabled == true }
-            manager.onReminderPresented = { [weak state] in state?.presentEvent(.calendarReminder) }
-            manager.onReminderCleared = { [weak state] in state?.clearPendingEvents(for: .calendar) }
-            manager.onReminderSnoozed = { [weak state] in
-                if state?.currentState == .expanded, state?.activeBuiltInModule == .calendar { state?.dismiss() }
-            }
-        default: break
-        }
     }
 
     private func installQuitHotkeyMonitor() {
@@ -257,22 +248,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = nil
     }
 
+    private struct MenuPreferences: Equatable {
+        let order: [ModuleType]
+        let enabled: Set<ModuleType>
+        let visible: Bool
+        let language: String
+
+        @MainActor init(_ state: AppState) {
+            order = state.orderedModules
+            enabled = state.moduleConfiguration.enabled
+            visible = state.showMenuBarIcon
+            language = L10n.languageCode
+        }
+    }
+
+    private var menuPreferences: MenuPreferences?
+    private var pendingPreferences: Task<Void, Never>?
+
     private func observeMenuBarSetting() {
         guard menuBarDefaultsObserver == nil else { return }
+        menuPreferences = MenuPreferences(.shared)
         menuBarDefaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil,
+            object: UserDefaults.standard,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                AppState.shared.objectWillChange.send()
-                self?.applyMenuBarVisibility()
-                if self?.didBootstrapApp == true {
-                    self?.activateModules()
-                    self?.rebuildStatusMenu()
+            MainActor.assumeIsolated { self?.schedulePreferenceUpdate() }
+        }
+    }
+
+    private func schedulePreferenceUpdate() {
+        guard pendingPreferences == nil else { return }
+        pendingPreferences = Task { [weak self] in
+            guard let self else { return }
+            pendingPreferences = nil
+            let state = AppState.shared
+            let changed = state.moduleConfiguration.reloadExternalChanges()
+            if didBootstrapApp && !changed.isEmpty {
+                for module in changed where !state.isModuleEnabled(module) {
+                    state.clearPendingEvents(for: module)
+                    if module == .shelf { state.cancelShelfDragPresentation() }
                 }
-                ModuleRefreshScheduler.shared.refreshScheduling()
+                activateModules()
             }
+            let next = MenuPreferences(state)
+            guard menuPreferences != next else { return }
+            let needsRebuild = menuPreferences?.visible == true && next.visible
+            menuPreferences = next
+            state.objectWillChange.send()
+            applyMenuBarVisibility()
+            if needsRebuild { rebuildStatusMenu() }
         }
     }
 
@@ -311,8 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let newState = !AppState.shared.isModuleEnabled(module)
         AppState.shared.setModuleEnabled(module, enabled: newState)
-        sender.state = newState ? .on : .off
-        rebuildStatusMenu()
+        sender.state = AppState.shared.isModuleEnabled(module) ? .on : .off
     }
 
     @objc private func openSettings() {

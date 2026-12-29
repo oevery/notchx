@@ -3,13 +3,14 @@ import XCTest
 @testable import NotchX
 
 private final class AudioInputProbe: TeleprompterAudioInput {
-    var valid = true, installed = false
+    var valid = true, installed = false, failInstall = false
     var removals = 0
     func outputFormat() -> AVAudioFormat {
         valid ? AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)! : AVAudioFormat()
     }
-    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void) {
+    func installTap(format: AVAudioFormat, receive: @escaping (AVAudioPCMBuffer) -> Void) throws {
         XCTAssertFalse(installed)
+        if failInstall { throw NSError(domain: "audio fixture", code: 2) }
         installed = true
     }
     func removeTap() { XCTAssertTrue(installed); installed = false; removals += 1 }
@@ -49,7 +50,7 @@ private final class SpeechServiceProbe: TeleprompterSpeechService {
     }
 }
 private final class SpeechHardwareProbe {
-    var microphone = true, speech = true, validFormat = true, failStart = false
+    var microphone = true, speech = true, validFormat = true, failStart = false, failInstall = false
     var permissionRequests = 0
     let service = SpeechServiceProbe()
     var engines: [AudioEngineProbe] = []
@@ -58,6 +59,7 @@ private final class SpeechHardwareProbe {
             requestAccess: { self.permissionRequests += 1 }, makeEngine: {
                 let engine = AudioEngineProbe()
                 engine.node.valid = self.validFormat
+                engine.node.failInstall = self.failInstall
                 engine.failStart = self.failStart
                 self.engines.append(engine)
                 return engine
@@ -128,6 +130,12 @@ final class TeleprompterAudioLifecycleTests: XCTestCase {
         XCTAssertFalse(recognizer.isListening)
         XCTAssertEqual(hardware.engines[1].node.removals, 1)
         XCTAssertEqual(hardware.engines[1].stops, 0)
+        hardware.failStart = false
+        hardware.failInstall = true
+        recognizer.start(with: script, localeIdentifier: "en-US")
+        XCTAssertFalse(recognizer.isListening)
+        XCTAssertEqual(hardware.engines[2].node.removals, 0)
+        XCTAssertEqual(hardware.service.tasks.count, 1)
         hardware.assertReleased()
     }
     func testResumeRejectsOldTranscriptsAndLanguageChangeResetsProgress() async throws {

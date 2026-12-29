@@ -29,11 +29,11 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>NotchX uses Bluetooth access to show connected devices and available battery information.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>NotchX uses your location to show local weather.</string>
+	<string>NotchX uses your location to show local weather and identify Wi-Fi networks for automation.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>NotchX uses your location to show local weather.</string>
+	<string>NotchX uses your location to show local weather and identify Wi-Fi networks for automation.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>NotchX uses your location to show local weather.</string>
+	<string>NotchX uses your location to show local weather and identify Wi-Fi networks for automation.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>NotchX uses the microphone for audio visualization and to follow your reading in Teleprompter.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

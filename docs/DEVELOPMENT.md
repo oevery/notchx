@@ -2,9 +2,9 @@
 
 ## 环境与入口
 
-最低 macOS 26，使用 Swift 6 工具链、Swift 5 语言模式和 Xcode 26 或更新版本。不增加旧系统兼容层。应用与测试只有 `NotchX.xcodeproj` 一个工程入口。
+仅支持 Apple Silicon 和 macOS 27 及以上。使用 Swift 6 工具链、宿主 Swift 5 语言模式和 Xcode 27 或更新版本。不增加旧系统兼容层。应用与测试只有 `NotchX.xcodeproj` 一个工程入口。
 
-`mise.toml` 是项目工具版本的唯一来源：Python 3.15.0、actionlint 1.7.12。任务只调用已有脚本，不复制测试／打包逻辑。已有版本直接复用；缺失工具由使用者显式 `mise install` 安装到工具缓存，不修改全局版本配置。审阅后信任本项目配置；自动化可以仅在进程内设置 `MISE_TRUSTED_CONFIG_PATHS` 为本仓库配置路径，不添加全局信任。Xcode、SDK、Perl、codesign 和 hdiutil 由系统提供；不单独安装 Swift 或替换系统工具。CI 使用固定 SHA 的 mise-action 读取同一配置，工具缓存与签名目录隔离。
+`mise.toml` 是项目工具版本的唯一来源：Python 3.15.0、actionlint 1.7.12 和 ShellCheck 0.12.0。任务只调用已有脚本，不复制测试／打包逻辑。已有版本直接复用；缺失工具由使用者显式 `mise install` 安装到工具缓存，不修改全局版本配置。审阅后信任本项目配置；自动化可以仅在进程内设置 `MISE_TRUSTED_CONFIG_PATHS` 为本仓库配置路径，不添加全局信任。Xcode、SDK、Perl、codesign 和 hdiutil 由系统提供；不单独安装 Swift 或替换系统工具。CI 使用固定 SHA 的 mise-action 读取同一配置，工具缓存与签名目录隔离。
 
 ```sh
 mise run test
@@ -45,11 +45,18 @@ Xcode 共享计划为 Core 和 DesktopUI，默认选中 Core。Core 保留协议
 - `check-native-project.py`：在隔离目录生成后比对，检查唯一宿主、测试隔离、系统版本、媒体来源清单、文件 SHA-256 与框架链接。
 - `check-localization.py`：检查本地化键与格式契约；不检查文档语言。
 - `test.sh`：默认 `--core`；`--full` 核心测试加工具自测；`--ui` 显式桌面回归；`--checks-only` 仅运行 CI 快速检查；兼容 `--native-only` 核心定向测试。所有模式执行一次环境预检，不读取发布凭据；测试筛选校验通过后才调用 Xcode。
-- `release.py`：统一读取版本信息，`build` 构建固定自签的 arm64／x86_64 两份 DMG；`--arch` 可指定单一架构，`verify --arch` 只读校验身份、元信息、资源与架构，`--dmg` 可复验镜像，不启动应用；见 [发布准备](RELEASE.md)。
+- `release.py`：统一读取版本信息，`build` 构建固定自签的 arm64 镜像，`verify --arch` 只读校验身份、元信息、资源与架构，`--dmg` 可复验镜像，不启动应用；见 [发布准备](RELEASE.md)。
 - `test-release.py`：验证环境预检、测试入口参数与失败传播、版本契约、实际发布路径的架构／资源拒绝分支、真实 P12 导出、私钥路径／权限、CI 缺少凭据时拒绝降级及临时钥匙串失败清理。
-- `build-native-components.sh`：仅供 Xcode 构建阶段调用，组装资源、许可证及已构建的 Agent 辅助程序，保留嵌套代码签名顺序。资源仍每次重新组装，防止删除的资源残留；不再在脚本里调用 Swift 编译器。
-- `require-macos.sh`：测试与发布命令共用的只读环境预检，统一要求 macOS、Xcode 和 SDK 均为 26 或更新版本；不自动安装工具或切换 Xcode。
+- `build-native-components.sh`：仅供 Xcode 构建阶段调用，组装资源、许可证、内置自动化引擎及已构建的 Agent 辅助程序，保留嵌套代码签名顺序。资源仍每次重新组装，防止删除的资源残留；不再在脚本里调用 Swift 编译器。
+- `require-macos.sh`：测试与发布命令共用的只读环境预检，统一要求 macOS、Xcode 和 SDK 均为 27 或更新版本且原生架构为 arm64；不自动安装工具或切换 Xcode。
 - `prepare-agent-icons.py`：从保留的品牌 SVG 重建 PNG，保留可复现的资源处理路径。
+
+## 内置自动化
+
+- 首次检出或切换版本后执行 `git submodule update --init Vendor/Hammerspoon2`。上游 SHA 应与 `Config/Hammerspoon2.json` 一致。Xcode Run 和正式构建共用 `scripts/automation.py`。缓存存放在 `build/Automation/`。
+- 在构建副本中替换入口、加入共享通道、修改标识与 Info.plist、跳过上游开发用的文档和 SwiftLint 任务。按 Package.resolved 解析包。应用仅保留引擎程序与链接所需的 Sparkle 库，移除上游 CLI、启动代理、脚本 XPC、默认配置与更新程序。
+- 升级时同时核查上游入口、引擎设置、模块 API、私有接口、授权主体、包依赖、许可和签名清单。工程覆盖匹配数、资源或身份变化时先查明差异。
+- `mise run test:automation` 是显式集成入口。原生测试宿主启动包内辅助程序，验证规则快照、重连、退出与受控设备回执。默认 Core 与 `--full` 跳过需要真实子进程的用例。常规 UI 测试仍须显式 `--ui`。
 
 ## 测试维护
 
@@ -59,7 +66,7 @@ Xcode 共享计划为 Core 和 DesktopUI，默认选中 Core。Core 保留协议
 
 更新时检出清单中的确定提交，用清单命令构建 `MediaRemoteAdapter` 目标（不运行上游测试播放器），保持框架符号链接并同步脚本、框架和校验值。CMake 只在维护第三方框架时需要，普通开发／CI 使用已入库框架；本次构建的 CMake／Xcode／SDK 版本记录在清单，不自动安装或切换本机工具链。不同工具链重建可能产生不同二进制哈希，清单用于验证入库副本，不承诺跨机器逐字节可复现。
 
-`mise run check` 拒绝脚本、框架、许可证或清单不一致；`mise run test:media` 只选择媒体核心套件；`mise run build` 验证两份分架构应用与固定签名。来源清单随应用复制到 `Contents/Resources/MediaRemoteAdapter/Provenance.json`。其中哈希针对原始双架构入库副本，分发包内框架经裁剪／重签后哈希会改变，分发完整性以最终签名和 DMG 校验和为准。
+`mise run check` 拒绝脚本、框架、许可证或清单不一致；`mise run test:media` 只选择媒体核心套件；`mise run build` 验证主应用、自动化引擎、桥接程序和框架的架构及固定签名。来源清单随应用复制到 `Contents/Resources/MediaRemoteAdapter/Provenance.json`。其中哈希针对原始双架构入库副本，分发包内框架经裁剪／重签后哈希会改变，分发完整性以最终签名和 DMG 校验和为准。
 
 继续使用 `stream --no-diff`，不自动启用无标题输出或实验性防抖。升级后播放、暂停、切歌、seek、封面、播放器切换与系统兼容性仍须人工验收；核心测试不能证明私有接口在真实播放器中可用。
 
@@ -69,7 +76,7 @@ Xcode 共享计划为 Core 和 DesktopUI，默认选中 Core。Core 保留协议
 
 设置布局矩阵保留全部语言和宽度；管理操作只在每种语言的窄宽度上重复，宽宽度仍检查布局。等待以页面身份、控件出现和状态变化为条件；动画轨迹与真实超时测试保留必要的时间采样。错误推送测试通过真实 socket 的有序推送、ACK 和 EOF 结束，不为每个错误字段重复等待完整超时；独立无推送场景仍验证真实超时。截图仅在 `NOTCHX_CAPTURE_TEST_IMAGES=1` 时写入 `build/verification/compact-polish/`，并不是图片基准比较。
 
-Agent 辅助程序由 `NotchXAgentBridge` 命令行目标构建，是应用的原生依赖，不是第二个宿主。Xcode 跟踪其源码、SDK、架构与编译选项，Debug 使用 `-Onone` 且只编译当前机器架构，Release 使用 `-O`。Core/DesktopUI 共用 `build/NativeTests`，不要在普通切换时清空构建缓存；发布按 arm64／x86_64 分别构建并验证最终嵌套签名。
+Agent 辅助程序由 `NotchXAgentBridge` 命令行目标构建，是应用的原生依赖，不是第二个宿主。Xcode 跟踪其源码、SDK、架构与编译选项，Debug 使用 `-Onone` 且只编译当前机器架构，Release 使用 `-O`。Core/DesktopUI 共用 `build/NativeTests`，不要在普通切换时清空构建缓存；发布按 arm64 构建并验证最终嵌套签名。
 
 关键覆盖按职责保留：
 

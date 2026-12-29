@@ -1,6 +1,7 @@
 {
   "coreSuites": [
     "AdapterProcessRunnerTests",
+    "AutomationTests",
     "AgentExperienceTests",
     "AgentHookConfigurationTests",
     "AgentHookTransportTests",

@@ -2,15 +2,15 @@ import SwiftUI
 
 struct CompactView: View {
     @EnvironmentObject var appState: AppState
-    let module: ActiveModule?
-    let minimal: Bool
+    let layout: IslandLayout
 
     var body: some View {
+        let module = layout.compactModule
         ZStack {
             if let module {
                 IslandContentScope(state: .compact, module: module) {
                     Group {
-                        if minimal { minimalCompactContent(for: module).padding(.horizontal, appState.compactSideCornerInset) }
+                        if layout.shouldUseMinimalCompactLayout { minimalCompactContent(for: module).padding(.horizontal, layout.compactSideCornerInset) }
                         else { standardCompactContent(for: module) }
                     }
                 }
@@ -27,7 +27,7 @@ struct CompactView: View {
         let isNowPlayingActive = module == .builtIn(.nowPlaying)
         let base: CGFloat = isNowPlayingActive ? 4 : 12
         // On non-notch Macs, add padding to keep content within the arch walls.
-        if appState.usesWideCompactLayout {
+        if layout.usesWideCompactLayout {
             return base + Constants.compactCornerRadius
         }
         return base
@@ -68,18 +68,18 @@ struct CompactView: View {
         switch module {
         case .builtIn(.nowPlaying):
             CompactSideSlots(
-                centerGapWidth: appState.compactMinimalCenterGapWidth,
-                sideWidth: appState.compactSideSlotWidth,
+                centerGapWidth: layout.compactMinimalCenterGapWidth,
+                sideWidth: layout.compactSideSlotWidth,
                 leading: AnyView(NowPlayingMinimalCompactAlbumView()),
                 trailing: AnyView(NowPlayingMinimalCompactPlaybackView())
             )
         case .builtIn(.agent):
-            CompactSideSlots(centerGapWidth: appState.compactMinimalCenterGapWidth,
-                sideWidth: appState.compactSideSlotWidth,
+            CompactSideSlots(centerGapWidth: layout.compactMinimalCenterGapWidth,
+                sideWidth: layout.compactSideSlotWidth,
                 leading: AnyView(AgentCompactLeadingView()), trailing: AnyView(AgentCompactCountView()))
         case .builtIn(.tools):
-            CompactSideSlots(centerGapWidth: appState.compactMinimalCenterGapWidth,
-                sideWidth: appState.compactSideSlotWidth,
+            CompactSideSlots(centerGapWidth: layout.compactMinimalCenterGapWidth,
+                sideWidth: layout.compactSideSlotWidth,
                 leading: AnyView(KeepAwakeCompactIcon()), trailing: AnyView(KeepAwakeCompactCountdown()))
         default:
             standardCompactContent(for: module)

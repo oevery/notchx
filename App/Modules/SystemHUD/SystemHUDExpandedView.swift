@@ -6,6 +6,9 @@ struct SystemHUDExpandedView: View {
     @Environment(\.islandPresentationState) private var presentationState
     @ObservedObject private var volumeManager = VolumeManager.shared
 
+    @Environment(\.islandContentActive) private var contentActive
+    @ObservedObject private var media = MediaAppVolumeManager.shared
+    @State private var mediaOwner = UUID()
     @State private var overshootScale: CGFloat = 1.0
 
     var body: some View {
@@ -111,7 +114,7 @@ struct SystemHUDExpandedView: View {
             Text("Media app sliders support selected players and browser media only. They are not a system-wide app mixer.")
                 .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
 
-            if volumeManager.mediaAppVolumes.isEmpty {
+            if media.mediaAppVolumes.isEmpty {
                 Text("No supported media apps are currently playing.")
                     .font(.system(size: 11))
                     .foregroundStyle(IslandPalette.secondary)
@@ -119,9 +122,9 @@ struct SystemHUDExpandedView: View {
             } else {
                 StableScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 8) {
-                        ForEach(volumeManager.mediaAppVolumes.prefix(5)) { app in
+                        ForEach(media.mediaAppVolumes.prefix(5)) { app in
                             MediaAppVolumeRow(app: app) { newValue in
-                                volumeManager.setMediaAppVolume(appID: app.id, volume: newValue)
+                                media.setMediaAppVolume(appID: app.id, volume: newValue)
                             }
                         }
                     }
@@ -130,10 +133,11 @@ struct SystemHUDExpandedView: View {
                 .frame(maxHeight: 106)
             }
         }
-        .onAppear {
-            volumeManager.refreshOutputDevices()
-            volumeManager.refreshMediaAppVolumes()
+        .onAppear { volumeManager.refreshOutputDevices() }
+        .onChange(of: contentActive && appState.volumeHUDEnabled, initial: true) { _, active in
+            media.setVisible(active, owner: mediaOwner)
         }
+        .onDisappear { media.setVisible(false, owner: mediaOwner) }
     }
 
     private var iconName: String {

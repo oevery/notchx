@@ -1,10 +1,10 @@
-# SwiftUI 排序（macOS 26+）
+# SwiftUI 排序（macOS 27+）
 
 `App/Views/Shared/ReorderableContainer.swift` 直接适配 Maccy 的新系统实现，固定上游修订 `c700182f638d9d29bfa0aec9dc560422698854c6`。原始路径为 `Maccy/Views/ReorderableContainer.swift`；保留 MIT 版权与完整许可证（`Licenses/Maccy-MIT.txt`，随应用打包）。来源与差异另见 `THIRD_PARTY_NOTICES.md`。没有引入依赖或复制 Telegram 代码。
 
 ## 适配边界
 
-- 保留上游 `.onDrag`、`.onDragSessionUpdated`、`.onDropSessionUpdated`、本进程 item provider、上下半区与移动索引算法。整个应用最低 macOS 26，不保留 `LegacyReorderableContainer` 或 AppKit 旧系统桥接。
+- 保留上游 `.onDrag`、`.onDragSessionUpdated`、`.onDropSessionUpdated`、本进程 item provider、上下半区与移动索引算法。整个应用最低 macOS 27，不保留 `LegacyReorderableContainer` 或 AppKit 旧系统桥接。
 - 移除 Maccy 自有的多选／导航全局状态耦合，当前仅拖动一个项目。容器与条目不认识模块、列表、偏好持久化；其他纵向排序视图可复用，但不是文件拖出或二维网格的通用拖放引擎。
 - `ModuleManagementList` 使用稳定模块身份渲染原生 SwiftUI 行；整行可拖动，预览包含名称、开关和详情。换位沿用 `PinsView.swift` 的 `.default.speed(2)`，减少动态效果时不增加换位动画。没有 NSTableView、gap、独立浮层、位图／坐标追踪或自定义松手收尾。
 - 与 Maccy 一致，悬停越过目标即换位并持久化；成功或取消仅清除拖动态，不回滚已经完成的换位。项目退出／结束不需要等待手写动画回调。

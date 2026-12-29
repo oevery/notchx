@@ -28,6 +28,7 @@ mkdir -p "$destination"
 test -x "$BUILT_PRODUCTS_DIR/NotchXAgentBridge"
 /usr/bin/ditto "$BUILT_PRODUCTS_DIR/NotchXAgentBridge" "$destination/NotchXAgentBridge"
 chmod 755 "$destination/NotchXAgentBridge"
+python3 "$SRCROOT/scripts/automation.py" "$CONFIGURATION" "$destination/NotchXAutomation.app"
 
 # This is nested code in Contents/Helpers. Sign the final target executable
 # before Xcode signs the containing app. Keep unsigned developer builds unsigned.

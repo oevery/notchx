@@ -191,7 +191,7 @@ final class SettingsOrganizationTests: XCTestCase {
             navigation.selectedPane = oldPane
             UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         }
-        let panes: [SettingsPane] = [.general, .modules, .home, .appearance, .advanced] + ModuleType.allCases.map(SettingsPane.module)
+        let panes: [SettingsPane] = [.general, .modules, .home, .automation, .appearance, .advanced] + ModuleType.allCases.map(SettingsPane.module)
         for language in ["zh-Hans", "en"] {
             // Process-local arguments override localization without writing the user's preference.
             UserDefaults.standard.setVolatileDomain(arguments.merging([L10n.preferenceKey: language]) { _, value in value }, forName: UserDefaults.argumentDomain)

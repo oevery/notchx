@@ -168,11 +168,16 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
             return
         }
 
-        inputNode.installTap(format: hardwareFormat) { [weak self] buffer in
-            self?.append(buffer, to: request)
-            self?.recordAudioLevel(from: buffer, generation: generation)
+        do {
+            try inputNode.installTap(format: hardwareFormat) { [weak self] buffer in
+                self?.append(buffer, to: request)
+                self?.recordAudioLevel(from: buffer, generation: generation)
+            }
+            installedTapNode = inputNode
+        } catch {
+            reportAudioFailure(error)
+            return
         }
-        installedTapNode = inputNode
 
         recognitionTask = speechRecognizer.recognize(request) { [weak self] spoken, error in
             guard let self else { return }
@@ -217,10 +222,14 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
             isListening = true
             startPreemptiveRestart(localeIdentifier: localeIdentifier)
         } catch {
-            self.error = L10n.format("Audio engine failed: %@", error.localizedDescription)
-            stop()
-            reportTerminalFailure()
+            reportAudioFailure(error)
         }
+    }
+
+    private func reportAudioFailure(_ error: Error) {
+        self.error = L10n.format("Audio engine failed: %@", error.localizedDescription)
+        stop()
+        reportTerminalFailure()
     }
 
     private func reportTerminalFailure() {
