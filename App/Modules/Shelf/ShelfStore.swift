@@ -892,11 +892,14 @@ final class ShelfStore: ObservableObject {
         var stale = false
         _ = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
                      relativeTo: nil, bookmarkDataIsStale: &stale)
-        guard stale || item.path != url.path else { return }
+        guard stale || item.path != url.path,
+              let index = items.firstIndex(where: { $0.id == item.id }),
+              items[index].ownership == .reference, items[index].path == item.path,
+              items[index].bookmarkData == data else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let updated = item.replacingFile(with: url, ownership: .reference)
-        guard updated.bookmarkData != nil, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let updated = items[index].replacingFile(with: url, ownership: .reference)
+        guard updated.bookmarkData != nil else { return }
         items[index] = updated
         persist()
     }

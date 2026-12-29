@@ -1491,12 +1491,13 @@ extension AppState {
         return session
     }
 
-    func finishPresentationHandoff(_ session: IslandPresentationHandoff, outcome: IslandHandoffOutcome) {
-        guard presentationHandoffs.removeValue(forKey: session.id) != nil else { return }
-        let isLatest = latestHandoffID == session.id
-        guard isLatest, session.module.map(isModuleEnabled) ?? true else {
+    /// Always release the session. Only the current intent may act on its result.
+    @discardableResult
+    func finishPresentationHandoff(_ session: IslandPresentationHandoff, outcome: IslandHandoffOutcome) -> Bool {
+        guard presentationHandoffs.removeValue(forKey: session.id) != nil else { return false }
+        guard latestHandoffID == session.id, session.module.map(isModuleEnabled) ?? true else {
             resumeDismissAfterInteraction()
-            return
+            return false
         }
         latestHandoffID = nil
         if session.kind == .external, outcome == .completed { collapseForHandoff() }
@@ -1508,6 +1509,7 @@ extension AppState {
             }
         }
         resumeDismissAfterInteraction()
+        return true
     }
 
     func isPresentationHandoffActive(_ session: IslandPresentationHandoff) -> Bool {

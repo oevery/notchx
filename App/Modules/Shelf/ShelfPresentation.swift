@@ -51,9 +51,10 @@ final class ShelfPresentation {
             guard let self, self.activeOpenPanel === panel else { return }
             self.activeOpenPanel = nil
             self.panelHandoff = nil
-            let valid = self.appState.isPresentationHandoffActive(session)
-            self.appState.finishPresentationHandoff(session, outcome: valid ? (response == .OK ? .completed : .cancelled) : .failed)
-            if valid { completion(response) }
+            let outcome: IslandHandoffOutcome = response == .OK ? .completed : .cancelled
+            if self.appState.finishPresentationHandoff(session, outcome: outcome) {
+                completion(response)
+            }
         }
         if let context {
             let minimum = IslandWindowPlacement.minimumFrameSize(for: panel)

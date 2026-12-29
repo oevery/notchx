@@ -448,6 +448,7 @@
         "ShelfRemovalTests/testDisableCancelsQueuedWorkButReconcilesInFlightSuccessOrFailure()",
         "ShelfRemovalTests/testExpiryRechecksRetentionAndProtectsPinnedAndOriginalFiles()",
         "ShelfRemovalTests/testSlowRemoveKeepsUIResponsiveCoalescesRequestsAndPreservesNewItems()",
+        "ShelfTransferTests/testBookmarkRefreshPreservesCurrentPinAndCannotReplaceSavedCopy()",
         "ShelfTransferTests/testDisableDuringProviderLoadRejectsLateFileAndKeepsCompletedItems()",
         "ShelfTransferTests/testExportCacheExpiresCurrentAndPreviousBatchesButPreservesActiveLeases()",
         "ShelfTransferTests/testLegacyOwnershipDoesNotAdoptAnotherApplicationsFiles()",

@@ -65,6 +65,33 @@ final class ShelfTransferTests: XCTestCase {
         }
     }
 
+    func testBookmarkRefreshPreservesCurrentPinAndCannotReplaceSavedCopy() async throws {
+        try await withStore { store, root, preferences in
+            let source = root.appendingPathComponent("moved.txt")
+            try Data("content".utf8).write(to: source)
+            let file = ShelfItem.file(from: source)
+            let snapshot = ShelfItem(kind: file.kind, displayName: "original.txt",
+                                     path: root.appendingPathComponent("original.txt").path,
+                                     bookmarkData: try XCTUnwrap(file.bookmarkData))
+            store.add([snapshot])
+            store.togglePinned(snapshot)
+            _ = store.dragProvider(for: snapshot)
+            let current = try XCTUnwrap(store.items.first)
+            XCTAssertEqual(current.path, snapshot.resolvedFileURL?.path)
+            XCTAssertNotEqual(current.path, snapshot.path)
+            XCTAssertTrue(current.isPinned)
+
+            await store.saveCopy(current)?.value
+            let copy = try XCTUnwrap(store.items.first)
+            XCTAssertEqual(copy.ownership, .managedCopy)
+            _ = store.dragProvider(for: snapshot)
+            XCTAssertEqual(store.items.first, copy)
+            let reopened = ShelfStore(preferences: preferences, managedRoot: root.appendingPathComponent("managed"))
+            XCTAssertEqual(reopened.items.first?.path, copy.path)
+            XCTAssertEqual(reopened.items.first?.ownership, .managedCopy)
+        }
+    }
+
     func testRemovingItemDuringCopyDoesNotResurrectItOrLeakManagedFiles() async throws {
         try await withStore { store, root, _ in
             let source = root.appendingPathComponent("original.txt")
