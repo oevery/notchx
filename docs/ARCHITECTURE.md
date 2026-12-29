@@ -1,81 +1,48 @@
 # 架构与所有权
 
-NotchX 面向 Apple Silicon 和 macOS 27 及以上。`NotchX.xcodeproj` 组装 SwiftUI／AppKit 宿主、原生 Agent 桥接程序和 XCTest。构建阶段将固定版本的 Hammerspoon 2 组装为 `Contents/Helpers/NotchXAutomation.app`。用户安装一个 NotchX 应用。
+[宿主契约](../.rsp/specs/design.md)说明各层负责什么。这里按运行时的调用顺序定位实现。应用从 `NotchX.xcodeproj` 构建，Swift 宿主、内置自动化和 Agent 桥接程序各有独立入口。
 
 ## 宿主与模块
 
-- `AppDelegate` 负责组装：安装模块回调、先连接消费者再启动模块、先断开消费者再停用模块，以及菜单、设置和退出。模块准备早于窗口内容创建。
-- `IslandWindowController` 管理窗口、显示器、空间可见性与共享指针采样；SwiftUI 负责渲染和上报交互、动画完成。
-- `AppState` 管理呈现、导航和交互保持。`ActivityFacts` 提取音乐和 Agent 的活动状态，`CompactModuleSelection` 选择当前内容，`IslandLayout` 把这次选择、页面和屏幕几何固化为一份渲染输入。紧凑内容、肩栏、展开页、动画和视口共用尺寸算法。
-- `ModuleType.definition` 统一声明原生管理器、设置入口、默认开关、轮换、侧槽和主页能力。`ModuleConfiguration` 按注入的 UserDefaults 域读写 `module.<id>.enabled` 与 `modules.displayOrder`。外部偏好变更按批次重读，按开关差集更新模块。菜单按可见性、语言、开关和顺序更新。窗口层单独比较显示器、空间、录屏、全屏隐藏、拖入与紧凑尺寸。
-- `NativeModuleRegistry` 按模块和规则 UUID 合并需求。首个消费者启动服务，最后一个消费者释放服务。音量和连接页面可以独立停用。规则只取得所需的系统输出与 Wi-Fi 身份，应用音量扫描、信号刷新、蓝牙和 HUD 回调按各自的显示与权限条件启用。
-- `ModulePresentationBridge` 连接音乐、Agent 和已启用日历的权限消费者，合并变化并在停用时解除订阅，窗口层不重复订阅。
-- `ModuleRefreshScheduler` 提供公共刷新设施；模块拥有业务调度和取消。可见性从传入的活动快照取得，诊断耗时不代表网络完成时间。
-
-停用模块时立即释放它持有的回调和订阅，终止无其他消费者的生产者、观察者和定时器，拒绝旧异步结果。模块不能停止应用拥有的公共设施。偏好、用户内容和最近有效快照可以保留。已开始且不可中断的 Apple Events 或文件操作按实际完成结果收尾，不能假装立即取消。
-
-Tools 停用可能失败：若保持唤醒断言未成功释放，保留启用状态、错误和重试入口。正常设置入口在修改呈现与持久化状态前检查停用结果；注册表也会修正绕过入口的失败停用。
+1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时依次释放自动化、呈现订阅、原生服务和公共调度器。
+2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 中的 `ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入。外部偏好变化经 `schedulePreferenceUpdate()` 批量重读，开关差集驱动模块更新。菜单另行比较可见性、语言、开关和顺序。
+3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 按模块和规则 UUID 合并服务需求。Wi-Fi 采样需求和原生供电复用在调用方配置，蓝牙另查授权。
+4. [ModuleRefreshScheduler](../App/Utilities/ModuleRefreshScheduler.swift) 根据 `AppState.refreshEnergyState()` 给出的页面、活动和可见性调整刷新。区分调度回调耗时和后续异步请求耗时。排查停用后仍有工作时，先看剩余使用者，再检查模块持有的令牌。
 
 ## 内置自动化
 
-`AutomationController` 在引导完成后加载规则。自动化默认关闭。引擎按三种需求启动，包括生效的规则、明确请求的条件预览或 USB 列表，以及可见连接页的已授权设备电量。需求归零时宿主关闭通道并取消重试。核心测试宿主跳过应用引导。
+以「音量提示已关闭，规则仍能调音量」为例。`NativeModuleRegistry.owners` 中的规则可以继续持有系统输出。`ModulePresentationBridge.connectEvents()` 负责解除 HUD 回调并停止应用音量会话。沿以下路径定位规则生效或被阻止的原因。
 
-### 数据与权限
+| 要确认的事实 | 代码入口 |
+| --- | --- |
+| 保存了哪条规则，哪些条件需要观察 | [AutomationSettingsView](../App/Settings/AutomationSettingsView.swift) → [AutomationRule](../App/Automation/AutomationRule.swift) → [AutomationStore](../App/Automation/AutomationStore.swift) |
+| 当前网络、时段、工具暂停和供电如何进入请求 | [AutomationController](../App/Automation/AutomationController.swift) 的 `reconfigure`、`inputs` 与 `refresh` |
+| 引擎为何启动、重连或停止 | [AutomationSession](../App/Automation/AutomationSession.swift) → [AutomationChannel](../App/Automation/AutomationChannel.swift) → [AutomationEntry](../Automation/Entry/AutomationEntry.swift) |
+| 哪些规则匹配，哪条拥有动作优先级 | [NotchX.js](../Automation/Builtins/NotchX.js) 返回快照，宿主经 `accept` 交给 [AutomationPolicy](../App/Automation/AutomationPolicy.swift) |
+| 音量是否写入、回读、被手动覆盖或恢复 | [AutomationActions](../App/Automation/AutomationActions.swift) → [VolumeManager](../App/Modules/SystemHUD/VolumeManager.swift) |
+| 闲置何时到期，在哪里复查输入 | [IdleLockSchedule](../App/Automation/IdleLockSchedule.swift) → `requestIdleLock` → `NotchX.js` 的 `screenState` |
 
-- `AutomationStore` 在应用支持目录的 `NotchX/Automation/` 下原子替换 `rules.json`，保存前保留上一份可读配置 `rules.previous.json`。主文件损坏、版本未知或规则非法时保留原文件并暂停规则，设置提供重读。`last-action.json` 单独记录最近一次规则 ID、时间和结果。启动时把遗留的待确认回执显示为结果未知。
-- Wi-Fi 名称在宿主按 UTF-8 字节比较。断开、身份受限、不可用和可读连接分别处理。引擎只接收比较结果。CoreWLAN 事件负责变化检测，信号强度按连接页面的需求刷新。事件注册失败且存在规则时借用公共调度器复查。时间规则按本地日历计算半开区间，支持跨午夜、夏令时、时区变动和睡眠唤醒重算。
-- 电池模块开启时，规则复用 `BatteryManager` 的 IOPS 供电来源。模块关闭后，按需订阅 `hs.power`。供电来源独立于内置电池是否存在，缺少读数时清空电量与低电量事件基线。
-- USB 按厂商、产品和可用的端口位置匹配。重名设备按身份区分，身份冲突时保持待定。蓝牙连接与忽略列表由原生模块维护。可见页面请求电量时，宿主和辅助进程分别检查授权，辅助进程通过上游 `hs.bluetooth` 返回已连接设备的可用电量。缺少权限或设备不支持时显示不可用。
-- `VolumeManager` 独占系统输出设备选择、静音、音量监听和写入。`MediaAppVolumeManager` 仅在应用音量详情可见时启动 Apple Events 会话，多窗口按展示者 ID 共享，最后一处退出时取消过期工作。
-
-### 进程与协议
-
-- `AutomationSession` 只启动随包的辅助程序。引擎入口在初始化上游设置前指定包内 `NotchX.js`，关闭重载拉起和更新检查。协议传送事实、条件和快照，另支持宿主发出的一次性闲置锁屏请求。脚本不接收用户代码、外部脚本路径、目标音量、SSID 或输出 UID。
-- 宿主通过 `socketpair(AF_UNIX, SOCK_STREAM)` 创建私有双向连接，把一端作为子进程标准输入传入。两端共享 `AutomationChannel`，每帧为 4 字节大端长度和最多 64 KiB 的 UTF-8 JSON。父进程退出或关闭端点时，子进程执行上游清理退出。正常停止给子进程 2 秒退出时间。
-- 每次发送完整订阅与条件，首份快照同时确认协议与引擎版本。会话 UUID 隔离进程，修订号隔离条件变化，单调序号过滤旧帧，缺帧时重建基线。发送后按清醒时间等待 5 秒。断线后按 1 秒、2 秒退避，60 秒内第 3 次失败或版本异常时等待明确重试。诊断展示进程、最近同步耗时、失败原因和重启次数。
-- 用户只能配置内置条件与动作。宿主保有权限、规则优先级和设备操作权。引擎故障时，原生界面和手动控制可继续使用。
-
-### 场景规则与动作
-
-- 多个条件支持全部满足或任一满足。音量和锁屏分别选择第一条匹配该动作的规则。高优先级条件未知时暂停该动作的后续候选。预览仅计算草稿和冲突。旧规则缺少 `idleLockMinutes` 时继续只调音量，单独的锁屏规则不占用音频服务。
-- 首次启动、修改音量规则和重连先建立音量基线。“立即应用音量”只作用于当前匹配的音量规则。
-- 进入场景前复核生效规则和实际网络、时间条件。目标输出按持久 UID 定位。仅明确允许切换的 USB 规则可等待音频设备注册，最多等待约 5 秒，只提交一次切换请求。系统音量写入前记下待确认回执，写后在同一设备有界回读。结果未知时等待下次有效操作。
-- 手动调节或更换设备后取消待恢复状态。仅勾选退出恢复、输出仍相同且音量仍等于本次已确认写入值时，才恢复进入前的音量。引擎重连、规则取消和进程重启都不会重放遗留动作。
-
-### 闲置锁屏
-
-- `IdleLockSchedule` 使用单调时钟和 `hs.hostinfo.idleTime()`。从场景生效和最近输入中较晚的时刻起，经过 1～1440 分钟才可发出锁屏请求。只在预计到期时唤醒复查。未匹配、暂停、已锁屏或休眠时取消计时。唤醒、解锁、恢复规则和引擎重连都重新计时。
-- “保持唤醒”和“键盘清洁”暂停 NotchX 自动锁屏。普通音量动作和条件监听继续按原有规则运行。系统的显示器睡眠、密码延迟和锁屏策略独立生效。
-- 宿主确认当前规则、会话和订阅后发送一次性 `requestLock`。随包脚本再次检查规则优先级、当前锁屏状态和实际闲置时长，仅在仍满足条件时调用上游 `hs.power.lockScreen()`。请求不进入重连配置，每段连续闲置最多触发一次。设置显示请求时间，系统锁屏状态由 `hs.power` 读回。
+条件未知、跨时段、重连与动作回执的处理见[自动化契约](../.rsp/specs/automation.md)。上游修订和构建副本见[开发手册](DEVELOPMENT.md#内置自动化)。
 
 ## 权限、偏好与本地化
 
-`PermissionState` 是共享权限快照与请求／回读的所有者，不轮询、不自动申请权限。设置在显示、应用激活和显式授权完成后刷新；位置授权回调不等于采样位置。日历与通知只在启用时消费权限状态。
-
-偏好按域隔离。天气单位由 `WeatherPreferences` 持有；设置恢复使用页面的同一个 AppState、存储和域名，保留恢复范围、撤销和缺失键语义。登录启动状态在写入成功或失败后都从 ServiceManagement 回读。
-
-`L10n` 与根视图共享语言偏好。协议字段、标识符和用户内容不翻译。天气保存条件码和时区等原始数据，切换语言不需要重新请求网络。灵动岛及其浮层在自身边界内使用深色外观，普通设置窗口遵循系统外观。组件规则见 [设置约定](SETTINGS.md)。
+- [PermissionState](../App/Utilities/Permissions.swift) 汇总系统回读。设置显示、应用激活和主动请求完成都可能更新权限。定位日历重复查询时，检查注册表的 `refreshPermissions`、桥接层的日历订阅以及[设置页](../App/Settings/ModuleSettingsView.swift)的激活回调。这三处都可进入 `CalendarManager.refreshAccessStatus()`。事件库变更也使用该入口。
+- [SettingsRestore](../App/Settings/SettingsRestore.swift) 管理恢复范围、确认和撤销。`AppState.synchronizeRestoredPreferences` 将结果交还对应状态所有者。切换偏好域、数值编辑、翻译和真实窗口控件见[设置组件](SETTINGS.md)。
+- [L10n](../App/Localization/L10n.swift) 与根视图共用语言偏好。内置文案来自 `App/Resources` 的中英文目录，外部文本按原值显示。
 
 ## 呈现与交互
 
-宿主统一管理悬停、拖动、控制器交互、短期保护与收起。保持令牌按所有者独立释放，重复或过期释放不能影响其他交互。隐藏宿主必须清理监听器、计时器与待处理输入。
-
-窗口视口在动画前扩展，所有当前屏幕动画完成后才缩小；中断回调不能完成新的动画。退出中的内容立即停止接收输入和页面自有工作。减少动态效果、动画速度与省电设置由同一策略处理。
-
-从岛内打开独立窗口时使用统一交接：未锁定的岛收起，但不禁止后续悬停和主动导航；已锁定的岛保持展开。文件选择只返回捕获的源页面，新导航和新交接使旧返回意图失效。外部应用／URL 仅在最新打开成功后收起，不自动返回。控件、浮层、共享和原生窗口各自释放自己的保持与资源会话。
+- 音乐和 Agent 的订阅通知 [AppState](../App/Application/AppState.swift) 更新呈现。`activityFacts()` 从启用的管理器读取当前事实，[CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定紧凑内容。[IslandLayout](../App/Application/IslandLayout.swift) 固化当前选择、页面与屏幕几何，供内容、侧槽、动画和视口共用。
+- [IslandWindowController](../App/Window/IslandWindowController.swift) 负责面板、显示器、空间、全屏隐藏和共享指针采样。[IslandContainerView](../App/Views/IslandContainerView.swift) 上报交互与动画完成。查切页后弹回旧状态时，核对 [IslandInteraction](../App/Application/IslandInteraction.swift) 的所有者、交接类型和返回标签。
+- [ModuleManagementList](../App/Settings/ModuleManagementList.swift) 经拖动容器调用 `AppState.moveModules`。偏好持久化与拖动状态分别定位。[排序组件](REORDERING.md)
 
 ## 媒体与文件生命周期
 
-- 媒体完整快照替换旧值，增量快照保留省略字段、删除显式 null。播放位置按源时间戳和速率投影；达到本地时长不等于播放器已停止。
-- 媒体流按代次独占，断线退避；按字节分帧，避免拆坏 UTF-8。控制进程有输出上限、超时和退出清理。新流更新覆盖旧校准结果，不能发布过期状态。
-- 暂存架区分引用与受管副本。普通文件删除只移除条目；受管删除经串行后台队列执行，成功后移除条目，失败保留重试。队列复核置顶、保留期和路径所有权；停用取消未开始的请求，已开始的删除按结果收尾。
-- 用户删除先进入持久化的十秒撤销事务，期间不删除文件；撤销或到期前停用恢复可见性。清空只作用于确认时捕获的条目。
-- 拖出、复制和共享使用独立临时副本，不转移原文件或受管文件。副本由租约持有，最后一个租约结束后保留 24 小时；过期回收不遍历符号链接目录。共享准备成功不等于 AirDrop 已送达。
-- 拖动保持与异步导入分开管理，导入完成不能解除新的拖动或其他控件保持。提前打开暂存架复用宿主指针采样，只读拖放类型元数据，不读取内容、不申请权限。
-- 提词器草稿与已应用文稿分开持久化；完成应用草稿，普通关闭保留草稿。阅读检查点按文稿身份记录，恢复时保持暂停，不自动创建音频资源。全局快捷键只在启用时注册，冲突时撤销整组。
-
-Agent 的原会话、通道、审批和消息确认边界见 [Agent 接入](AGENT.md)。排序组件的适配与持久化语义见 [排序组件](REORDERING.md)。
+- 播放器来源和命令从 [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 查起。按字节分帧、快照合并和位置投影分别在 `MediaRemoteStream.swift`、`MediaRemoteProtocol.swift` 和 `PlaybackPosition.swift`。
+- [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 负责条目、导入和删除事务。`ShelfFileStorage.swift` 包含路径所有权和导出缓存，`ShelfExportSession` 持有复制与共享租约。历史目录回退见 [NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift)。
+- 提词器文稿与阅读恢复由 [TeleprompterSessionStore](../App/Modules/Teleprompter/TeleprompterSessionStore.swift) 和 `TeleprompterManager` 配合。设备、识别和快捷键的生命周期分别在模块内部处理。[原生模块契约](../.rsp/specs/modules.md)
+- 智能体的状态来源从 [AgentManager](../App/Modules/Agent/AgentManager.swift) 进入 [CodexLiveStatusSource](../App/Modules/Agent/CodexLiveStatusSource.swift)。[Agent 桥接程序](../Helpers/NotchXAgentBridge/main.swift)只服务于备用 Hooks。[原会话协议与确认](../.rsp/specs/agent.md)
 
 ## 验证边界
 
-原生测试针对真实内部协作，在文件、网络、时钟、权限与硬件边界注入受控替身。便携测试不能证明 AppKit、SwiftUI、系统媒体或真机交互有效。构建、测试与人工验收分开记录，不把历史成功次数当作当前结果。来源修订和许可见 [第三方说明](../THIRD_PARTY_NOTICES.md)。
+[按场景选择测试](DEVELOPMENT.md#选择验证入口) · [真机验收清单](ACCEPTANCE.md) · [第三方来源与许可](../THIRD_PARTY_NOTICES.md)
