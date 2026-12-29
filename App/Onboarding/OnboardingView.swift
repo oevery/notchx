@@ -34,9 +34,9 @@ struct OnboardingView: View {
                 case 1:
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Use the island").font(.largeTitle)
-                        Label("Hover over the island to peek at an activity.", systemImage: "cursorarrow")
-                        Label("Click to expand the current activity.", systemImage: "cursorarrow.click")
-                        Label("Swipe left or right on the notch to switch between modules.", systemImage: "hand.draw")
+                        Label("Hover to open the current activity or Home when idle.", systemImage: "cursorarrow")
+                        Label("Click an activity or idle information to open its details.", systemImage: "cursorarrow.click")
+                        Label("Use All Modules or swipe across empty space on an open page.", systemImage: "hand.draw")
                         Text("Adjust hover delay, motion, and module preferences in Settings.")
                             .foregroundStyle(.secondary)
                     }

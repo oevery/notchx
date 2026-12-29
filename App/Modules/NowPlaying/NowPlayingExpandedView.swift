@@ -96,6 +96,7 @@ struct PlaybackSeekBar: View {
             .tint(Color(white: 0.9))
             .disabled(!canSeek)
             .accessibilityLabel(L10n.text("Playback position"))
+            .islandLocalGestures()
             .accessibilityValue(draggedProgress.map { formattedTime($0 * duration) } ?? elapsedText)
             if showsTimes {
                 HStack {

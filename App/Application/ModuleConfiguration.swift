@@ -40,15 +40,15 @@ enum ModuleType: String, CaseIterable, Identifiable {
             return Definition("Volume", "speaker.wave.2.fill", VolumeManager.self, settingsTitle: "Volume HUD",
                               settingsSymbol: "speaker.wave.2", participatesInCycle: false)
         case .battery:
-            return Definition("Battery", "battery.100", BatteryManager.self, participatesInCycle: false)
+            return Definition("Battery", "battery.100", BatteryManager.self, participatesInCycle: false, sideSlots: true)
         case .shelf:
             return Definition("Shelf", "tray.full.fill", ShelfStore.self, settingsSymbol: "tray")
         case .connectivity:
             return Definition("Connectivity", "wifi", WiFiManager.self)
         case .calendar:
-            return Definition("Calendar", "calendar", CalendarManager.self, homePanel: .calendar)
+            return Definition("Calendar", "calendar", CalendarManager.self, sideSlots: true, homePanel: .calendar)
         case .weather:
-            return Definition("Weather", "cloud.sun.fill", WeatherManager.self, settingsSymbol: "cloud.sun", homePanel: .weather)
+            return Definition("Weather", "cloud.sun.fill", WeatherManager.self, settingsSymbol: "cloud.sun", sideSlots: true, homePanel: .weather)
         case .notifications:
             return Definition("Notifications", "bell.fill", NotificationManager.self, settingsSymbol: "bell")
         case .teleprompter:

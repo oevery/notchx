@@ -40,6 +40,7 @@ struct PlaybackFavoriteButton: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .islandLocalGestures()
             .disabled((currentState == nil && !controller.needsPermission) || controller.isPending)
             .help(label)
             .accessibilityLabel(label)

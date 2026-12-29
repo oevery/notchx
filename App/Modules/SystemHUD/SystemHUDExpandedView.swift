@@ -261,6 +261,7 @@ struct SliderBar: View {
             } else { endDragging() }
         }
         .accessibilityLabel(Text("Volume"))
+        .islandLocalGestures()
         .onChange(of: contentActive) { _, active in if !active { endDragging() } }
         .onDisappear { endDragging() }
     }

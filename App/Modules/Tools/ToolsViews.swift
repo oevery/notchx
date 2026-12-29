@@ -255,6 +255,7 @@ struct ToolsCompactView: View {
     var body: some View {
         HStack(spacing: 8) {
             KeepAwakeCompactIcon()
+            Text("Keep Awake").font(IslandTypography.metadata).lineLimit(1)
             Spacer(minLength: 0)
             KeepAwakeCompactCountdown()
         }
@@ -264,7 +265,7 @@ struct ToolsCompactView: View {
 struct KeepAwakeCompactIcon: View {
     @EnvironmentObject private var appState: AppState
     var body: some View {
-        Button { appState.presentFullExpandedModule(.tools) } label: {
+        Button { appState.activateIslandEntry(tapped: .tools) } label: {
             CompactSlot(kind: .indicator) { _ in
                 Image(systemName: "cup.and.saucer.fill")
                     .font(.system(size: 15, weight: .medium)).foregroundStyle(.orange)
@@ -288,7 +289,7 @@ struct KeepAwakeCompactCountdown: View {
     }
 
     private func countdownButton(remaining: TimeInterval?) -> some View {
-        Button { appState.presentFullExpandedModule(.tools) } label: {
+        Button { appState.activateIslandEntry(tapped: .tools) } label: {
             KeepAwakeCountdownLabel(remaining: remaining)
         }
         .buttonStyle(.plain).help(L10n.text("Open Tools"))

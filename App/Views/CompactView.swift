@@ -7,7 +7,7 @@ struct CompactView: View {
     var body: some View {
         let module = layout.compactModule
         ZStack {
-            if let module {
+            if let module, layout.usesWideCompactLayout || !layout.hideSideSlots {
                 IslandContentScope(state: .compact, module: module) {
                     Group {
                         if layout.shouldUseMinimalCompactLayout { minimalCompactContent(for: module).padding(.horizontal, layout.compactSideCornerInset) }
@@ -19,8 +19,20 @@ struct CompactView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .overlay(alignment: .trailing) { PendingIslandEventsMenu().padding(.trailing, 4) }
+        .overlay(alignment: .trailing) {
+            if reservesReminderSpace && !appState.pendingIslandEvents.isEmpty {
+                PendingIslandEventsMenu().frame(width: Constants.islandControlHeight).padding(.trailing, 4)
+            }
+        }
         .animation(appState.contentSwapAnimation, value: module)
+    }
+
+    private var reservesReminderSpace: Bool {
+        guard layout.usesWideCompactLayout else { return false }
+        switch layout.compactModule {
+        case nil, .builtIn(.battery), .builtIn(.weather), .builtIn(.calendar): return true
+        default: return false
+        }
     }
 
     private func horizontalPadding(for module: ActiveModule) -> CGFloat {
@@ -41,15 +53,15 @@ struct CompactView: View {
             case .builtIn(.volumeHUD):
                 SystemHUDCompactView()
             case .builtIn(.battery):
-                BatteryCompactView()
+                idleButton(.battery) { BatteryCompactView() }
             case .builtIn(.shelf):
                 ShelfCompactView()
             case .builtIn(.connectivity):
                 ConnectivityCompactView()
             case .builtIn(.calendar):
-                CalendarCompactView()
+                idleButton(.calendar) { CalendarCompactView() }
             case .builtIn(.weather):
-                WeatherCompactView(preferences: appState.weatherPreferences)
+                idleButton(.weather) { WeatherCompactView(preferences: appState.weatherPreferences) }
             case .builtIn(.notifications):
                 NotificationCompactView()
             case .builtIn(.teleprompter):
@@ -61,6 +73,14 @@ struct CompactView: View {
             }
         }
         .padding(.horizontal, horizontalPadding(for: module))
+        .padding(.horizontal, reservesReminderSpace ? Constants.islandControlHeight / 2 : 0)
+    }
+
+    private func idleButton(_ module: ModuleType, @ViewBuilder label: () -> some View) -> some View {
+        Button { appState.activateIslandEntry(tapped: module) } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("compact-open-" + module.rawValue)
+            .help(L10n.text(module.displayName))
     }
 
     @ViewBuilder
@@ -68,6 +88,12 @@ struct CompactView: View {
         switch module {
         case .builtIn(.nowPlaying):
             NowPlayingCompactView(layout: layout)
+        case .builtIn(.battery):
+            idleButton(.battery) { BatteryCompactView(layout: layout) }
+        case .builtIn(.weather):
+            idleButton(.weather) { WeatherCompactView(preferences: appState.weatherPreferences, layout: layout) }
+        case .builtIn(.calendar):
+            idleButton(.calendar) { CalendarCompactView(layout: layout) }
         case .builtIn(.agent):
             CompactSideSlots(centerGapWidth: layout.compactMinimalCenterGapWidth,
                 sideWidth: layout.compactSideSlotWidth,

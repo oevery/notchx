@@ -164,7 +164,7 @@
 "Clear All" = "全部清除";
 "Clear Sky" = "晴朗";
 "Clear Unpinned" = "清除未置顶条目";
-"Click to expand the current activity." = "点按即可展开当前活动。";
+"Click an activity or idle information to open its details." = "点按活动或空闲信息，直接查看详情。";
 "Collapse duplicate events" = "隐藏重复日程";
 "Compact Island Size" = "紧凑灵动岛尺寸";
 "Compatible app broadcasts" = "兼容应用广播";
@@ -251,7 +251,7 @@
 "Highlights words as you read aloud." = "朗读时高亮对应文字。";
 "Home" = "主页";
 "Hover expand delay" = "悬停展开延迟";
-"Hover over the island to peek at an activity." = "将鼠标悬停在灵动岛上即可预览活动。";
+"Hover to open the current activity or Home when idle." = "悬停打开当前活动，空闲时进入主页。";
 "How long expanded content stays visible" = "鼠标移开后，等待多久自动收起";
 "How long to hover the notch before it peeks open" = "鼠标悬停多久后展开灵动岛";
 "How many days appear in the Upcoming column." = "“即将开始”栏显示的天数。";
@@ -436,7 +436,7 @@
 "Subscription" = "订阅";
 "Subtle" = "轻微";
 "Supported sources will appear here" = "受支持的通知来源将显示在这里";
-"Swipe left or right on the notch to switch between modules." = "在刘海区域向左或向右轻扫，即可切换模块。";
+"Use All Modules or swipe across empty space on an open page." = "通过「全部模块」切换，或在展开页面的空白处左右轻扫。";
 "System" = "系统";
 "System Events" = "系统事件";
 "System Media" = "系统媒体";
@@ -578,7 +578,7 @@
 /* Compact module restore row */
 "Restore Defaults…" = "恢复默认设置…";
 "Your content and macOS permissions are kept." = "保留你的内容和 macOS 权限。";
-"Drag rows to reorder navigation. This does not change notification priority or Home layout." = "拖动整行调整导航顺序，不改变通知优先级和主页布局。";
+"Drag to reorder modules. Earlier modules appear first in navigation and take priority when several activities are running." = "拖动调整模块顺序。靠前的模块优先显示在导航栏中，多个活动同时进行时也会优先展示。";
 "Move Up" = "上移";
 "Move Down" = "下移";
 "Position %d of %d" = "第 %d 项，共 %d 项";
@@ -587,7 +587,7 @@
 "Restore Module Defaults" = "恢复本模块默认设置";
 "Restore Module Defaults…" = "恢复本模块默认设置…";
 "Restore Group Defaults" = "恢复本组默认设置";
-"Restores module navigation order. Module settings and event priority are kept." = "恢复模块导航顺序，保留模块设置和事件优先级。";
+"Restore the default order for navigation and simultaneous activities." = "恢复模块的默认导航顺序和同时运行时的展示优先级。";
 "Playback command failed. Please try again." = "播放控制失败，请重试。";
 "Unable to refresh playback. Waiting for the player." = "暂时无法更新播放状态，正在等待播放器响应。";
 "Added" = "已加入";
@@ -1198,3 +1198,6 @@
 "Both" = "两者";
 "Lock after inactivity" = "闲置后锁屏";
 "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "使用“保持唤醒”或“键盘清洁”时暂停自动锁屏，结束后重新计时。";
+"All modules" = "全部模块";
+"%d running" = "%d 个运行中";
+"%d waiting" = "%d 个待处理";

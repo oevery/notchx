@@ -8,7 +8,7 @@
 
 [IslandDesign.swift](../App/Views/Shared/IslandDesign.swift) 提供岛内公共组件。`IslandPalette` 管理文字和状态色，`IslandTypography` 管理标题、辅助信息与元数据，`IslandButtonStyle` 提供导航、图标、行和主次操作的反馈。空状态和分组标题复用 `IslandEmptyState`、`IslandSectionHeading`。辅助文字用不透明语义色，天气、事件来源和需要关注的状态保留必要着色。
 
-二级界面按呈现位置取外观。暂存架导入结果和提词器阅读设置等原生浮层随岛深色。`IslandMenuButton` 为岛内时长、待处理事件、音频设备、通知暂停、提词跳段和暂存架清理菜单指定岛内外观，AppKit 处理当前项、键盘导航与取消。系统文件选择和 Quick Look 沿用原生外观。
+二级界面按呈现位置取外观。暂存架导入结果和提词器阅读设置等原生浮层随岛深色。`IslandMenuButton` 为全部模块、岛内时长、待处理事件、音频设备、通知暂停、提词跳段和暂存架清理菜单指定岛内外观，AppKit 处理当前项、键盘导航与取消。系统文件选择和 Quick Look 沿用原生外观。
 
 ### 基础控件尺寸
 

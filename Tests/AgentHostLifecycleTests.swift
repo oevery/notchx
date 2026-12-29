@@ -78,15 +78,17 @@ final class AgentHostLifecycleTests: XCTestCase {
     func testCompactSelectionPriorityMatrix() {
         func resolve(_ active: ActiveModule? = nil, explicit: ActiveModule? = nil, hold: ActiveModule? = nil,
                      attention: Bool = false, media: Bool = false, playing: Bool = false,
-                     battery: Bool = true, compact: Bool = true, running: Bool = false) -> ActiveModule? {
+                     battery: Bool = true, compact: Bool = true, running: Bool = false,
+                     order: [ModuleType] = ModuleType.allCases) -> ActiveModule? {
             CompactModuleSelection.resolve(active: active, explicitSelection: explicit, presentationHold: hold,
                 hasVerifiedAgentAttention: attention, hasMedia: media, mediaIsPlaying: playing,
-                batteryEnabled: battery, isCompact: compact, hasVerifiedAgentActivity: running)
+                batteryEnabled: battery, isCompact: compact, hasVerifiedAgentActivity: running, order: order)
         }
         XCTAssertEqual(resolve(media: true), .builtIn(.battery))
         XCTAssertEqual(resolve(media: true, playing: true), .builtIn(.nowPlaying))
         XCTAssertEqual(resolve(attention: true, media: true, playing: true), .builtIn(.agent))
         XCTAssertEqual(resolve(running: true), .builtIn(.agent))
+        XCTAssertEqual(resolve(media: true, playing: true, running: true, order: [.agent, .nowPlaying]), .builtIn(.agent))
         XCTAssertEqual(resolve(media: true, playing: true, running: true), .builtIn(.nowPlaying))
         XCTAssertEqual(resolve(hold: .builtIn(.shelf), running: true), .builtIn(.shelf))
         XCTAssertEqual(resolve(explicit: .builtIn(.shelf), media: true, playing: true), .builtIn(.nowPlaying))

@@ -436,6 +436,117 @@ final class PresentationBehaviorTests: XCTestCase {
         try await NativeUI.waitFor("player withdrawn") { viewport.layout(for: state).compactModule == .builtIn(.battery) }
     }
 
+    func testActivityOrderAppliesImmediatelyAcrossRestoreUndoAndPauseRetention() throws {
+        try withState { state, defaults, domain in
+            let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+            let media = try playingTrackFixture(scheduler: scheduler)
+            let bridge = ModulePresentationBridge(state: state, music: { media }, calendarAccessDidChange: {})
+            defer {
+                bridge.stop()
+                media.setEnabled(false)
+                scheduler.shutdown()
+            }
+            bridge.reconcile()
+            state.setKeepAwakeActive(true)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            state.moveModule(.tools, to: .nowPlaying)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.tools))
+            let restore = SettingsRestoreSession(defaults: defaults, domainName: domain, appState: state)
+            restore.restoreGroup(.moduleOrder)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            restore.undo(.moduleOrder)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.tools))
+            state.moveModule(.nowPlaying, to: .tools)
+            media.isPlaying = false
+            media.providerStatus = .paused("Test player")
+            bridge.reconcile()
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.tools))
+            state.setKeepAwakeActive(false)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            state.compactMusicEnabled = false
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.battery))
+        }
+    }
+
+    func testPressAndEarlyExitCancelHoverBeforeOpeningTools() async throws {
+        let domain = "app.notchx.tests.hover.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let state = AppState(preferenceStore: defaults)
+        defer {
+            state.cancelHoverActivation()
+            state.endCompactControlInteraction()
+            state.cancelFullExpandedDismiss()
+            defaults.removePersistentDomain(forName: domain)
+        }
+        state.hoverExpandDelay = 0.01
+        state.setKeepAwakeActive(true)
+        state.handleHoverChange(true)
+        state.handleHoverChange(false)
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(state.currentState, .compact)
+        state.handleHoverChange(true)
+        state.beginIslandPress()
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(state.currentState, .compact)
+        state.handlePointerSample(hovering: false, moved: true, leftButtonDown: false)
+        state.handleHoverChange(true)
+        try await NativeUI.waitFor("hover opens the displayed activity") { state.currentState == .fullExpanded }
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.tools)))
+    }
+
+    func testPointerKeepsTheVisibleActivityAndCancelsDisabledPress() {
+        withPlayingMedia { state, _, _ in
+            state.moveModule(.tools, to: .nowPlaying)
+            state.handleHoverChange(true)
+            state.setKeepAwakeActive(true)
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.nowPlaying))
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+            state.handleHoverChange(false)
+            state.dismiss()
+            XCTAssertEqual(state.compactPresentationModule, .builtIn(.tools))
+            state.handlePointerSample(hovering: true, moved: true, leftButtonDown: true)
+            state.toolsEnabled = false
+            state.activateIslandEntry(tapped: .tools)
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.currentState, .compact)
+            state.handlePointerSample(hovering: false, moved: true, leftButtonDown: false)
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+        }
+    }
+
+    func testIdleInformationOpensDetailsButHoverOpensHomeAndDisabledAlertsAllowManualVolume() {
+        withState { state, _, _ in
+            for idle in [IslandIdleContent.weather, .battery, .calendar] {
+                guard let module = idle.module else { return XCTFail("Expected an information module") }
+                state.presentationPreferences.idleContent = idle
+                state.handleHorizontalSwipe(forward: true)
+                XCTAssertEqual(state.currentState, .compact)
+                state.activateIslandEntry()
+                XCTAssertEqual(state.fullExpandedSelectedTab, .home)
+                state.dismiss()
+                state.activateIslandEntry(tapped: module)
+                XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(module)))
+                state.dismiss()
+            }
+            state.presentationPreferences[.volume].enabled = false
+            state.presentEvent(.volume)
+            XCTAssertEqual(state.currentState, .compact)
+            XCTAssertTrue(state.enabledModulesInOrder.contains(.volumeHUD))
+            XCTAssertTrue(state.enabledModulesInOrder.contains(.battery))
+            XCTAssertFalse(state.availableModules.contains(.builtIn(.volumeHUD)))
+            state.open()
+            state.selectFullExpandedTab(.module(.builtIn(.volumeHUD)))
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.volumeHUD)))
+            for module in state.enabledModulesInOrder { state.setModuleEnabled(module, enabled: false) }
+            XCTAssertTrue(state.enabledModulesInOrder.isEmpty)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .home)
+            state.dismiss()
+            XCTAssertNil(state.compactPresentationModule)
+        }
+    }
+
     func testCompactMusicPreferenceDoesNotDisableManualPlaybackOrStealOpenPages() {
         withPlayingMedia { state, _, _ in
             state.compactMusicEnabled = false
@@ -622,6 +733,21 @@ final class PresentationBehaviorTests: XCTestCase {
         }
     }
 
+    func testWithdrawingAPressedHUDCancelsTheClickOnTheUnderlyingPage() {
+        withState { state, _, _ in
+            state.setActiveModule(.calendar)
+            state.showHUD(module: .volumeHUD)
+            state.handlePointerSample(hovering: true, moved: true, leftButtonDown: true)
+            state.volumeHUDEnabled = false
+            XCTAssertEqual(state.activeModule, .builtIn(.calendar))
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.currentState, .expanded)
+            state.handlePointerSample(hovering: true, moved: false, leftButtonDown: false)
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.calendar)))
+        }
+    }
+
     func testDisablingTransientRestoresUnderlyingModule() {
         withState { state, _, _ in
             state.setActiveModule(.calendar)
@@ -711,6 +837,35 @@ final class PresentationBehaviorTests: XCTestCase {
                 XCTAssertEqual(state.currentState, .fullExpanded)
             }
         }
+    }
+
+    func testScrollKeepsItsLocalOwnerAndOnlyNavigatesOncePerSwipe() {
+        let regions = IslandGestureRegions()
+        regions.frames = [CGRect(x: 0, y: 0, width: 100, height: 44)]
+        let outside = CGPoint(x: 150, y: 20)
+        var scroll = IslandScrollGesture()
+        func input(_ phase: NSEvent.Phase, at time: TimeInterval, point: CGPoint = outside,
+                   momentum: NSEvent.Phase = [], dy: CGFloat = 0) -> SwipeDirection? {
+            scroll.consume(phase: phase, momentum: momentum, timestamp: time, dx: -12, dy: dy, canNavigate: true) {
+                regions.ownsSurface(at: point)
+            }
+        }
+        XCTAssertNil(input(.began, at: 1, point: CGPoint(x: 15, y: 10)))
+        XCTAssertNil(input(.changed, at: 1.5))
+        XCTAssertNil(input(.changed, at: 1.6))
+        XCTAssertNil(input(.began, at: 2))
+        XCTAssertEqual(input(.changed, at: 2.1), .left)
+        XCTAssertNil(input(.changed, at: 2.6))
+        XCTAssertNil(input(.changed, at: 2.7))
+        XCTAssertNil(input([], at: 3.2, momentum: .began))
+        XCTAssertNil(input([], at: 3.3, momentum: .changed))
+        XCTAssertNil(input(.began, at: 4, dy: 30))
+        XCTAssertNil(input(.changed, at: 4.1))
+        XCTAssertNil(input(.began, at: 5))
+        scroll.cancel()
+        XCTAssertNil(input(.changed, at: 5.1))
+        XCTAssertNil(input([], at: 6))
+        XCTAssertEqual(input([], at: 6.1), .left)
     }
 
     func testScrubbingBlocksSurfaceGesturesAndDismissal() {

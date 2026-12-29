@@ -131,7 +131,7 @@ enum SettingsRestoreScope: Hashable {
 
     var description: String {
         switch self {
-        case .moduleOrder: return L10n.text("Restores module navigation order. Module settings and event priority are kept.")
+        case .moduleOrder: return L10n.text("Restore the default order for navigation and simultaneous activities.")
         case .animation: return L10n.text("Restores motion and visual effects preferences and bounce. Animation speed is kept.")
         case .compactSize: return L10n.text("Restore compact island width and height.")
         case .module(.nowPlaying): return L10n.text("Restores music display, pause retention, artwork glow, and browser detection. macOS permissions are kept.")

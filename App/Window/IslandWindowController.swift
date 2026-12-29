@@ -170,6 +170,11 @@ final class IslandWindowController {
                 MainActor.assumeIsolated { self?.receivePointerEvent(event.type) }
             }
             localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                if event.type == .leftMouseDown, let self,
+                   self.inputPanels.contains(where: { $0 === event.window }) {
+                    // Cancel before deferred pointer sampling and native button tracking.
+                    self.appState.beginIslandPress()
+                }
                 self?.receivePointerEvent(event.type)
                 return event
             }

@@ -26,7 +26,7 @@ struct AgentCompactLeadingView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var manager = AgentManager.shared
     var body: some View {
-        Button { appState.presentFullExpandedModule(.agent) } label: {
+        Button { appState.activateIslandEntry(tapped: .agent) } label: {
             CompactSlot(kind: .brand) { size in
                 AgentBrandIcon(provider: manager.currentGroup?.id.providerID ?? "codex.local.catalog", size: size)
             }
@@ -41,17 +41,34 @@ struct AgentCompactCountView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var manager = AgentManager.shared
     var body: some View {
-        Button { manager.showSessionList(); appState.presentFullExpandedModule(.agent) } label: {
+        let waiting = manager.attentionCount
+        let label = waiting > 0 ? L10n.format("%d waiting", waiting) : L10n.format("%d sessions", manager.activeGroups.count)
+        Button { appState.activateIslandEntry(tapped: .agent) } label: {
+            if waiting > 0 {
+                CompactSlot(kind: .indicator) { _ in
+                    Text(verbatim: "! \(min(waiting, 99))").font(IslandTypography.metadata).foregroundStyle(.orange)
+                }
+            } else {
                 CompactSlotCount(count: manager.activeGroups.count)
+            }
         }
-        .buttonStyle(.plain).help(L10n.format("%d sessions", manager.activeGroups.count))
-        .accessibilityLabel(L10n.format("%d sessions", manager.activeGroups.count))
+        .buttonStyle(.plain).help(label)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("agent-compact-count")
     }
 }
 
 struct AgentCompactView: View {
-    var body: some View { HStack { AgentCompactLeadingView(); Spacer(minLength: 8); AgentCompactCountView() } }
+    @ObservedObject private var manager = AgentManager.shared
+    var body: some View {
+        HStack {
+            AgentCompactLeadingView()
+            Text(verbatim: manager.attentionCount > 0 ? L10n.text("Needs attention") : L10n.text("Running"))
+                .font(IslandTypography.metadata).lineLimit(1)
+            Spacer(minLength: 8)
+            AgentCompactCountView()
+        }
+    }
 }
 
 struct AgentExpandedView: View {

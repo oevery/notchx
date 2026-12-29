@@ -164,7 +164,7 @@
 "Clear All" = "Clear All";
 "Clear Sky" = "Clear Sky";
 "Clear Unpinned" = "Clear Unpinned";
-"Click to expand the current activity." = "Click to expand the current activity.";
+"Click an activity or idle information to open its details." = "Click an activity or idle information to open its details.";
 "Collapse duplicate events" = "Hide duplicate events";
 "Compact Island Size" = "Compact Island Size";
 "Compatible app broadcasts" = "Compatible app broadcasts";
@@ -251,7 +251,7 @@
 "Highlights words as you read aloud." = "Highlights words as you read aloud.";
 "Home" = "Home";
 "Hover expand delay" = "Hover expand delay";
-"Hover over the island to peek at an activity." = "Hover over the island to peek at an activity.";
+"Hover to open the current activity or Home when idle." = "Hover to open the current activity or Home when idle.";
 "How long expanded content stays visible" = "How long to wait before collapsing after the pointer leaves";
 "How long to hover the notch before it peeks open" = "How long to hover before the island opens";
 "How many days appear in the Upcoming column." = "How many days appear in the Upcoming column.";
@@ -436,7 +436,7 @@
 "Subscription" = "Subscription";
 "Subtle" = "Subtle";
 "Supported sources will appear here" = "Supported sources will appear here";
-"Swipe left or right on the notch to switch between modules." = "Swipe left or right on the notch to switch between modules.";
+"Use All Modules or swipe across empty space on an open page." = "Use All Modules or swipe across empty space on an open page.";
 "System" = "System";
 "System Events" = "System Events";
 "System Media" = "System Media";
@@ -578,7 +578,7 @@
 /* Compact module restore row */
 "Restore Defaults…" = "Restore Defaults…";
 "Your content and macOS permissions are kept." = "Your content and macOS permissions are kept.";
-"Drag rows to reorder navigation. This does not change notification priority or Home layout." = "Drag rows to reorder navigation. This does not change notification priority or Home layout.";
+"Drag to reorder modules. Earlier modules appear first in navigation and take priority when several activities are running." = "Drag to reorder modules. Earlier modules appear first in navigation and take priority when several activities are running.";
 "Move Up" = "Move Up";
 "Move Down" = "Move Down";
 "Position %d of %d" = "Position %d of %d";
@@ -587,7 +587,7 @@
 "Restore Module Defaults" = "Restore Module Defaults";
 "Restore Module Defaults…" = "Restore Module Defaults…";
 "Restore Group Defaults" = "Restore Group Defaults";
-"Restores module navigation order. Module settings and event priority are kept." = "Restores module navigation order. Module settings and event priority are kept.";
+"Restore the default order for navigation and simultaneous activities." = "Restore the default order for navigation and simultaneous activities.";
 "Playback command failed. Please try again." = "Playback command failed. Please try again.";
 "Unable to refresh playback. Waiting for the player." = "Unable to refresh playback. Waiting for the player.";
 "Added" = "Added";
@@ -1198,3 +1198,6 @@
 "Both" = "Both";
 "Lock after inactivity" = "Lock after inactivity";
 "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end.";
+"All modules" = "All modules";
+"%d running" = "%d running";
+"%d waiting" = "%d waiting";

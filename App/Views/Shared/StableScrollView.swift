@@ -31,6 +31,7 @@ struct StableScrollView<Content: View>: View {
                 }))
         }
         .scrollIndicators(showsIndicators ? .automatic : .never, axes: axes)
+        .islandLocalGestures(axes.contains(.horizontal))
     }
 }
 

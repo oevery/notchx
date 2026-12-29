@@ -407,6 +407,7 @@ private struct SwipeToDismissNotificationRow<Content: View>: View {
         .opacity(isRemoving ? 0 : 1)
         .contentShape(Rectangle())
         .simultaneousGesture(rowDragGesture)
+        .islandLocalGestures()
         .onTapGesture {
             onTap?()
         }

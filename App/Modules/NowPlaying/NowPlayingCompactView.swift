@@ -10,7 +10,7 @@ struct NowPlayingCompactView: View {
 
     var body: some View {
         if layout.shouldUseMinimalCompactLayout || layout.usesWideCompactLayout {
-            Button(action: appState.presentNowPlaying) {
+            Button { appState.activateIslandEntry(tapped: .nowPlaying) } label: {
                 musicRow.contentShape(Rectangle())
             }
             .buttonStyle(.plain)

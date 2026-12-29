@@ -134,6 +134,7 @@ struct CalendarExpandedView: View {
             rows()
         } else {
             StableScrollView(showsIndicators: false) { rows() }
+                .islandLocalGestures()
                 .scrollBounceBehavior(.basedOnSize)
         }
     }

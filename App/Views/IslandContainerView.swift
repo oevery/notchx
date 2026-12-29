@@ -87,7 +87,11 @@ struct IslandContainerView: View {
         .contentShape(IslandInteractionShape(surface: islandShape, horizontalInset: compactInteractionInset))
         .modifier(IslandSurfaceSwipeModifier(
             enabled: appState.islandSurfaceSwipeEnabled,
-            suppressGesture: !appState.canHandleIslandSurfaceGesture,
+            selection: layout.selection,
+            canNavigate: {
+                viewport.isActive && appState.canHandleIslandSurfaceGesture
+                    && viewport.layout(for: appState).selection == layout.selection
+            },
             onTrackpad: { appState.handleHorizontalSwipe(forward: $0 == .left) },
             onDragEnded: { handleSwipe(value: $0) }
         ))
@@ -276,7 +280,7 @@ struct IslandContainerView: View {
         if abs(horizontal) > abs(vertical) {
             appState.handleHorizontalSwipe(forward: horizontal < 0)
         } else if vertical < 0 {
-            appState.open()
+            appState.activateIslandEntry()
         } else {
             appState.dismiss()
         }
@@ -314,7 +318,19 @@ struct IslandContainerView: View {
 
 private struct IslandSurfaceSwipeModifier: ViewModifier {
     let enabled: Bool
-    let suppressGesture: Bool
+    let selection: IslandContentSelection
+    let canNavigate: () -> Bool
+    @State private var regions = IslandGestureRegions()
+    // GestureState may reset before onEnded. Keep the owner through dispatch
+    // and use SwiftUI's reset only to clean up a cancelled gesture.
+    @GestureState private var dragging = false
+    @State private var dragOwner: DragOwner?
+
+    private enum DragOwner {
+        case local
+        case surface(IslandContentSelection)
+    }
+
     let onTrackpad: (SwipeDirection) -> Void
     let onDragEnded: (DragGesture.Value) -> Void
 
@@ -322,14 +338,32 @@ private struct IslandSurfaceSwipeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             content
-                .onTrackpadSwipe(perform: onTrackpad)
-                .gesture(
+                .coordinateSpace(name: IslandGestureRegions.space)
+                .overlayPreferenceValue(IslandGestureRegions.self) { frames in
+                    TrackpadSwipeOverlay(regions: regions, frames: frames, selection: selection,
+                                         canNavigate: canNavigate, onSwipe: onTrackpad)
+                        .allowsHitTesting(false)
+                }
+                .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
+                        .updating($dragging) { _, active, _ in active = true }
+                        .onChanged { value in
+                            if !canNavigate() {
+                                dragOwner = .local
+                            } else if dragOwner == nil {
+                                let available = regions.ownsSurface(at: value.startLocation)
+                                dragOwner = available ? .surface(selection) : .local
+                            }
+                        }
                         .onEnded { value in
+                            defer { dragOwner = nil }
+                            guard canNavigate(), case .surface(let start) = dragOwner, start == selection else { return }
                             onDragEnded(value)
-                        },
-                    including: suppressGesture ? .subviews : .all
+                        }
                 )
+                .onChange(of: dragging) { _, active in
+                    if !active { dragOwner = nil }
+                }
         } else {
             content
         }

@@ -399,7 +399,7 @@ final class ToolsTests: XCTestCase {
                 hasVerifiedAgentAttention: attention, hasMedia: true, mediaIsPlaying: true,
                 batteryEnabled: true, isCompact: compact, isKeepingAwake: true)
         }
-        XCTAssertEqual(resolve(attention: false, compact: true), .builtIn(.tools))
+        XCTAssertEqual(resolve(attention: false, compact: true), .builtIn(.nowPlaying))
         XCTAssertEqual(resolve(attention: true, compact: true), .builtIn(.agent))
         XCTAssertEqual(resolve(attention: false, compact: false), .builtIn(.calendar))
     }

@@ -186,7 +186,12 @@ final class AppState: ObservableObject {
         }
     }
     @Published private var navigation = IslandNavigation() {
-        didSet { refreshEnergyState() }
+        didSet {
+            if currentState == .expanded, oldValue.active != navigation.active, isHovering || islandPressActive {
+                cancelIslandTarget()
+            }
+            refreshEnergyState()
+        }
     }
     var activeModule: ActiveModule? { navigation.active }
     var fullExpandedSelectedTab: FullExpandedTab { navigation.tab }
@@ -209,6 +214,8 @@ final class AppState: ObservableObject {
     // A collapse must not bounce open from a geometry-only resample under the
     // same pointer. Real movement (not necessarily an exit) rearms hovering.
     private var hoverActivationAwaitsMovement = false
+    private var islandPressActive = false
+    private(set) var cancelledIslandPress = false
     private var hasVisibleIsland = true
     var pointerSamplingRequested: (() -> Void)?
     var pointerMovementResetRequested: (() -> Void)?
@@ -393,7 +400,7 @@ final class AppState: ObservableObject {
     var moduleEnablementWillChange: ((ModuleType, Bool) -> Bool)?
     var presentationPreferencesDidChange: (() -> Void)?
     var refreshScheduler: ModuleRefreshScheduler?
-    private var activityFacts = ActivityFacts(music: nil, agent: nil)
+    private(set) var activityFacts = ActivityFacts(music: nil, agent: nil)
     @Published private(set) var compactPresentationModule: ActiveModule?
     @Published private(set) var playbackArtworkTrackID = ""
 
@@ -471,6 +478,7 @@ final class AppState: ObservableObject {
         switch scope {
         case .moduleOrder:
             moduleConfiguration.reloadOrder()
+            refreshEnergyState()
         case .animation:
             animationLevelRaw = SettingsDefaults.Appearance.animationLevel.read(from: defaults)
             reduceMotion = SettingsDefaults.Appearance.reduceMotion.read(from: defaults)
@@ -638,7 +646,17 @@ final class AppState: ObservableObject {
 
     func refreshEnergyState() {
         let selection = resolveCompactModule()
-        if compactPresentationModule != selection { compactPresentationModule = selection }
+        if selection != compactPresentationModule {
+            if currentState == .compact, isHovering || islandPressActive,
+               !hoverActivationAwaitsMovement, !cancelledIslandPress {
+                if presentationHoldModule == nil, canKeepCompactTarget {
+                    refreshVisibility()
+                    return
+                }
+                cancelIslandTarget()
+            }
+            compactPresentationModule = selection
+        }
         refreshVisibility()
     }
 
@@ -671,7 +689,8 @@ final class AppState: ObservableObject {
             if navigation.hud?.module == .builtIn(event.module) { scheduleAutoDismiss(after: presentationPreferences[event].duration) }
             return
         }
-        if currentState == .fullExpanded || presentationHoldModule != nil || isShelfDragActive || isControlInteractionActive || !presentationHandoffs.isEmpty || isHovering {
+        if currentState == .fullExpanded || presentationHoldModule != nil || isShelfDragActive
+            || isControlInteractionActive || !presentationHandoffs.isEmpty || isHovering || islandPressActive {
             if event.remembersWhileBusy, !pendingIslandEvents.contains(event) { pendingIslandEvents.append(event) }
             return
         }
@@ -738,7 +757,7 @@ final class AppState: ObservableObject {
     }
 
     func presentAgentAttentionIfAvailable() {
-        guard agentEnabled, !isControlInteractionActive, !isHovering,
+        guard agentEnabled, !islandPressActive, !isControlInteractionActive, !isHovering,
               presentationHoldModule == nil, presentationHandoffs.isEmpty, !isShelfDragActive,
               currentState != .fullExpanded else { return }
         presentFullExpandedModule(.agent)
@@ -764,7 +783,8 @@ final class AppState: ObservableObject {
     }
 
     var canHandleIslandSurfaceGesture: Bool {
-        !isControlInteractionActive && !isCompactControlInteractionActive && handoffSurfaceEvent == nil
+        !isControlInteractionActive && !isCompactControlInteractionActive && !cancelledIslandPress
+            && !isShelfDragActive && handoffSurfaceEvent == nil
     }
 
     func dismiss() {
@@ -814,8 +834,13 @@ final class AppState: ObservableObject {
     }
 
     func handleHoverChange(_ hovering: Bool) {
-        if hovering != isHovering { isHovering = hovering }
-        if !hovering { hoverActivationAwaitsMovement = false }
+        if hovering != isHovering {
+            isHovering = hovering
+            if !hovering {
+                hoverActivationAwaitsMovement = false
+                if !islandPressActive && currentState == .compact { refreshEnergyState() }
+            }
+        }
         reconcileIslandInteraction()
     }
 
@@ -824,9 +849,31 @@ final class AppState: ObservableObject {
         // native drag loop omitted mouse-up or SwiftUI never sent target-exit.
         // Import completion remains independent and never releases these holds.
         if leftButtonDown == false, isShelfDragActive { cancelShelfDragPresentation() }
-        if moved { hoverActivationAwaitsMovement = false }
+        if moved && !islandPressActive { hoverActivationAwaitsMovement = false }
+        if leftButtonDown == true, hovering, currentState != .fullExpanded {
+            beginIslandPress()
+        } else if leftButtonDown == false, islandPressActive {
+            islandPressActive = false
+            cancelledIslandPress = false
+            hoverActivationAwaitsMovement = hovering
+            refreshEnergyState()
+        }
         if hovering, !isHovering, overNotch { performNotchEntryHapticIfNeeded() }
         handleHoverChange(hovering)
+    }
+
+    private func cancelIslandTarget() {
+        cancelHoverActivation()
+        hoverActivationAwaitsMovement = true
+        cancelledIslandPress = islandPressActive
+    }
+
+    func beginIslandPress() {
+        guard currentState != .fullExpanded, !islandPressActive else { return }
+        islandPressActive = true
+        hoverActivationAwaitsMovement = false
+        cancelHoverActivation()
+        cancelAutoDismiss()
     }
 
     func setIslandVisible(_ visible: Bool) {
@@ -834,7 +881,10 @@ final class AppState: ObservableObject {
         hasVisibleIsland = visible
         if !visible {
             if isHovering { isHovering = false }
+            islandPressActive = false
+            cancelledIslandPress = false
             hoverActivationAwaitsMovement = false
+            refreshEnergyState()
         }
         refreshVisibility()
         reconcileIslandInteraction()
@@ -843,7 +893,7 @@ final class AppState: ObservableObject {
     /// All input and protection-release paths converge here. Repeated samples
     /// preserve pending deadlines instead of continually postponing them.
     func reconcileIslandInteraction() {
-        guard hasVisibleIsland, !isShelfDragActive, !isControlInteractionActive,
+        guard hasVisibleIsland, !islandPressActive, !isShelfDragActive, !isControlInteractionActive,
               !isKeyboardCleaningActive, !isCompactControlInteractionActive else {
             cancelAutoDismiss()
             cancelFullExpandedDismiss()
@@ -882,7 +932,7 @@ final class AppState: ObservableObject {
         }
         // Passive events must not replace an open workspace or a held activity.
         if autoDismiss {
-            guard presentationHandoffs.isEmpty else { return }
+            guard !islandPressActive, presentationHandoffs.isEmpty else { return }
             guard currentState != .fullExpanded, presentationHoldModule == nil, !isShelfDragActive else { return }
             guard !isControlInteractionActive || navigation.hud?.module == module else { return }
             guard !isHovering || navigation.hud != nil else { return }
@@ -1061,21 +1111,13 @@ final class AppState: ObservableObject {
                   !self.isShelfDragActive, !self.isKeyboardCleaningActive,
                   !self.isCompactControlInteractionActive else { return }
 
+            guard self.currentState == startingState, !self.islandPressActive else { return }
             if self.shouldHoverExpandNotifications(from: startingState) {
                 self.presentNotificationsFullExpanded()
                 return
             }
 
-            if self.compactPresentationModule == .builtIn(.nowPlaying) {
-                self.presentNowPlaying()
-                return
-            }
-            if self.compactPresentationModule == .builtIn(.agent) {
-                self.presentFullExpandedModule(.agent)
-                return
-            }
-
-            self.open()
+            self.activateIslandEntry()
         }
 
         hoverActivationWorkItem = workItem
@@ -1086,7 +1128,7 @@ final class AppState: ObservableObject {
     }
 
     private func shouldHoverExpandNotifications(from startingState: IslandState) -> Bool {
-        guard startingState == .compact || startingState == .expanded,
+        guard startingState == .expanded,
               activeBuiltInModule == .notifications,
               hasFreshNotificationForHover else {
             return false
@@ -1246,7 +1288,7 @@ final class AppState: ObservableObject {
         let changed = moduleConfiguration.reloadExternalChanges(canChange: moduleEnablementWillChange)
         guard !changed.isEmpty || order != orderedModules || slots != moduleConfiguration.slots else { return }
         objectWillChange.send()
-        if changed.isEmpty { refreshVisibility() }
+        if changed.isEmpty { refreshEnergyState() }
         else { applyModuleChanges(changed) }
     }
 
@@ -1272,7 +1314,7 @@ final class AppState: ObservableObject {
     }
 
     var availableModules: [ActiveModule] {
-        orderedModules.filter { $0.definition.participatesInCycle && isModuleEnabled($0) }
+        enabledModulesInOrder.filter { $0.definition.participatesInCycle }
             .map(ActiveModule.builtIn)
     }
 
@@ -1282,7 +1324,9 @@ final class AppState: ObservableObject {
         return tabs
     }
 
-    /// Navigation order is independent of event interruption and presentation priority.
+    var enabledModulesInOrder: [ModuleType] { orderedModules.filter(isModuleEnabled) }
+
+    /// Navigation and simultaneous regular activities share the user's order.
     var orderedModules: [ModuleType] { moduleConfiguration.order }
 
     /// Apply an insertion offset measured before the moved module is removed.
@@ -1303,6 +1347,7 @@ final class AppState: ObservableObject {
         modules.insert(module, at: destination)
         objectWillChange.send()
         moduleConfiguration.setOrder(modules)
+        refreshEnergyState()
     }
 
     func moveModule(_ module: ModuleType, by offset: Int) {
@@ -1311,19 +1356,33 @@ final class AppState: ObservableObject {
         moveModule(module, to: modules[index + offset])
     }
 
+    private var canKeepCompactTarget: Bool {
+        guard case .builtIn(let module) = compactPresentationModule else { return true }
+        guard isModuleEnabled(module) else { return false }
+        switch module {
+        case .nowPlaying:
+            return compactMusicEnabled && activityFacts.hasMedia && (activityFacts.playing || activityFacts.retainedPlayback)
+        case .agent: return activityFacts.waitingSessionCount > 0 || activityFacts.runningSessionCount > 0
+        case .tools: return isKeepAwakeActive
+        default: return presentationPreferences.idleContent.module == module
+        }
+    }
+
     private func resolveCompactModule() -> ActiveModule? {
         return CompactModuleSelection.resolve(
             active: activeModule,
             explicitSelection: navigation.explicitSelection,
             presentationHold: presentationHoldModule,
-            hasVerifiedAgentAttention: agentEnabled && activityFacts.agentAttention,
+            hasVerifiedAgentAttention: agentEnabled && activityFacts.waitingSessionCount > 0,
             hasMedia: nowPlayingEnabled && activityFacts.hasMedia && (currentState != .compact || compactMusicEnabled),
             mediaIsPlaying: activityFacts.playing,
             batteryEnabled: batteryEnabled,
             isCompact: currentState == .compact,
             idleModule: presentationPreferences.idleContent.module.flatMap { isModuleEnabled($0) ? .builtIn($0) : nil },
-            hasVerifiedAgentActivity: agentEnabled && activityFacts.agentRunning,
-            isKeepingAwake: toolsEnabled && isKeepAwakeActive
+            hasVerifiedAgentActivity: agentEnabled && activityFacts.runningSessionCount > 0,
+            isKeepingAwake: toolsEnabled && isKeepAwakeActive,
+            order: orderedModules,
+            retainedPlayback: activityFacts.retainedPlayback
         )
     }
 

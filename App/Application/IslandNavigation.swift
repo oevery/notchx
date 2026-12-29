@@ -44,30 +44,68 @@ struct IslandNavigation: Equatable {
 }
 
 extension AppState {
+    private var agentActivitySummary: String? {
+        if activityFacts.waitingSessionCount > 0 {
+            return L10n.format("%d waiting", activityFacts.waitingSessionCount)
+        }
+        if activityFacts.runningSessionCount > 0 {
+            return L10n.format("%d running", activityFacts.runningSessionCount)
+        }
+        return nil
+    }
+
+    func activitySummary(for module: ModuleType) -> String? {
+        guard isModuleEnabled(module) else { return nil }
+        switch module {
+        case .agent: return agentActivitySummary
+        case .nowPlaying where activityFacts.playing: return L10n.text("Playing")
+        case .tools where isKeepAwakeActive: return ToolsManager.shared.awakeRemainingDescription
+        case .teleprompter where TeleprompterManager.shared.isPlaying: return L10n.text("Playing")
+        default: return nil
+        }
+    }
+
     func handleSurfaceTap() {
         guard canHandleIslandSurfaceGesture, currentState != .fullExpanded else { return }
-        let visible = currentState == .compact ? compactPresentationModule : activeModule
-        switch visible {
-        case .builtIn(.nowPlaying):
-            presentNowPlaying()
-        case .builtIn(.tools):
-            presentFullExpandedModule(.tools)
-        case .builtIn(.notifications):
-            let notifications = NotificationManager.shared
-            guard let notification = notifications.latestNotification else { open(); return }
-            if notification.tapAction != nil { notifications.activateNotification(notification) }
-            else { presentNotificationsFullExpanded() }
+        if currentState == .expanded, activeBuiltInModule == .notifications,
+           let notification = NotificationManager.shared.latestNotification, notification.tapAction != nil {
+            NotificationManager.shared.activateNotification(notification)
+            return
+        }
+        activateIslandEntry()
+    }
+
+    /// The surface and hover use the displayed activity. Only a visible
+    /// information control can opt into opening an idle module directly.
+    func activateIslandEntry(tapped module: ModuleType? = nil) {
+        guard currentState != .fullExpanded, !cancelledIslandPress, !isKeyboardCleaningActive else { return }
+        if let module {
+            guard currentState == .compact, compactPresentationModule == .builtIn(module),
+                  isModuleEnabled(module) else { return }
+        }
+        if currentState == .expanded {
+            fullyExpand()
+            return
+        }
+        switch compactPresentationModule {
+        case .builtIn(.agent):
+            AgentManager.shared.showSessionList()
+            presentFullExpandedModule(.agent)
+        case .builtIn(.nowPlaying): presentNowPlaying()
+        case .builtIn(.tools): presentFullExpandedModule(.tools)
         default:
-            open()
+            if let module { presentFullExpandedModule(module) }
+            else { open() }
         }
     }
 
     func handleHorizontalSwipe(forward: Bool) {
-        guard canHandleIslandSurfaceGesture, currentState != .compact else { return }
-        if currentState == .expanded, activeBuiltInModule == .nowPlaying {
+        guard canHandleIslandSurfaceGesture else { return }
+        switch currentState {
+        case .fullExpanded: cycleModule(forward: forward)
+        case .expanded where activeBuiltInModule == .nowPlaying:
             NowPlayingManager.shared.skipTrack(forward: forward)
-        } else {
-            cycleModule(forward: forward)
+        default: break
         }
     }
 }

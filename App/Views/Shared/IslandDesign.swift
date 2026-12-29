@@ -36,7 +36,7 @@ extension View {
     func basicControlSize(_ size: BasicControlSize) -> some View { controlSize(size.swiftUISize) }
 
     func islandInputChrome(insetsContent: Bool = true, focused: Bool = false) -> some View {
-        modifier(IslandInputChrome(insetsContent: insetsContent, focused: focused))
+        modifier(IslandInputChrome(insetsContent: insetsContent, focused: focused)).islandLocalGestures()
     }
 }
 
@@ -85,10 +85,12 @@ struct IslandMenuItem {
     let title: String
     var symbol: String? = nil
     var isEnabled = true
+    var isSelected = false
+    var activitySummary: (@MainActor () -> String?)? = nil
     let action: () -> Void
 
     func hasSamePresentation(as other: Self) -> Bool {
-        title == other.title && symbol == other.symbol && isEnabled == other.isEnabled
+        title == other.title && symbol == other.symbol && isEnabled == other.isEnabled && isSelected == other.isSelected
     }
 }
 
@@ -131,7 +133,20 @@ struct IslandMenuButton: NSViewRepresentable {
             coordinator.close()
         }
         button.isEnabled = isEnabled && contentActive && !items.isEmpty
-        guard let menu = button.menu, !coordinator.isTracking else { return }
+        if coordinator.isTracking {
+            // Keep the displayed order and action targets together while AppKit tracks.
+            coordinator.pendingUpdate = { [weak button, weak coordinator] in
+                guard let button, let coordinator else { return }
+                updatePresentation(button, coordinator: coordinator)
+            }
+            return
+        }
+        updatePresentation(button, coordinator: coordinator)
+    }
+
+    private func updatePresentation(_ button: NSPopUpButton, coordinator: Coordinator) {
+        coordinator.pendingUpdate = nil
+        guard let menu = button.menu else { return }
         let appearanceName = IslandNativeAppearance.name(increasedContrast: appearance.increasedContrast)
         if menu.appearance?.name != appearanceName {
             let nativeAppearance = NSAppearance(named: appearanceName)
@@ -161,6 +176,7 @@ struct IslandMenuButton: NSViewRepresentable {
                 item.image = Self.image(entry.symbol)
                 item.target = coordinator
                 item.isEnabled = entry.isEnabled
+                item.state = entry.isSelected ? .on : .off
                 menu.addItem(item)
             }
             button.invalidateIntrinsicContentSize()
@@ -180,6 +196,7 @@ struct IslandMenuButton: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
+        coordinator.pendingUpdate = nil
         if coordinator.isTracking { button.menu?.cancelTracking() }
         coordinator.close()
     }
@@ -193,6 +210,7 @@ struct IslandMenuButton: NSViewRepresentable {
         var hold: (() -> IslandInteractionToken)?
         var release: ((IslandInteractionToken) -> Void)?
         private(set) var isTracking = false
+        var pendingUpdate: (() -> Void)?
         private var items: [IslandMenuItem] = []
         private var title: String?
         private var symbol: String?
@@ -208,13 +226,31 @@ struct IslandMenuButton: NSViewRepresentable {
             return changed
         }
 
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            guard !isTracking else { return }
+            pendingUpdate?()
+            for item in menu.items where item.target === self && items.indices.contains(item.tag) {
+                let entry = items[item.tag]
+                guard let summary = entry.activitySummary else { continue }
+                item.title = entry.title + (summary().map { "    " + $0 } ?? "")
+            }
+        }
+
         func menuWillOpen(_ menu: NSMenu) {
             guard !isTracking else { return }
             isTracking = true
             token = hold?()
         }
 
-        func menuDidClose(_ menu: NSMenu) { close() }
+        func menuDidClose(_ menu: NSMenu) {
+            close()
+            // Finish dispatching the selected item before replacing its menu.
+            guard pendingUpdate != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isTracking else { return }
+                self.pendingUpdate?()
+            }
+        }
 
         func close() {
             isTracking = false
@@ -223,7 +259,7 @@ struct IslandMenuButton: NSViewRepresentable {
         }
 
         @objc func choose(_ sender: NSMenuItem) {
-            guard items.indices.contains(sender.tag), items[sender.tag].isEnabled else { return }
+            guard sender.menu != nil, items.indices.contains(sender.tag), items[sender.tag].isEnabled else { return }
             items[sender.tag].action()
         }
 
@@ -421,6 +457,7 @@ struct IslandButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         IslandButtonBody(configuration: configuration, kind: kind, selected: selected)
+            .islandLocalGestures()
     }
 }
 

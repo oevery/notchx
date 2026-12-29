@@ -172,6 +172,7 @@ struct TeleprompterReadingOptions: View {
                     Slider(value: $manager.scrollSpeed, in: 1...30, step: 0.5)
                         .accessibilityLabel(L10n.text("Scroll speed"))
                         .accessibilityIdentifier("teleprompter-scroll-speed-control")
+                        .islandLocalGestures()
                 }
             }
             if manager.hasScript, manager.listeningMode == .wordTracking, manager.pendingResumePosition == nil {

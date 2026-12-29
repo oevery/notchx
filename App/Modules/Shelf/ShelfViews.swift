@@ -578,6 +578,7 @@ private struct TrayItemTile: View {
                     in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { shelf.open(item) }
+        .islandLocalGestures()
         .onTapGesture { select(NSEvent.modifierFlags) }
         .onHover { hovering in
             isHovering = hovering

@@ -5,17 +5,32 @@ struct BatteryCompactView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.islandContentActive) private var contentActive
 
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: manager.batteryIconName)
-                .font(.system(size: 14))
-                .foregroundColor(batteryColor)
-                .symbolEffect(.pulse, isActive: manager.isLowBattery && contentActive && !appState.shouldReduceMotion)
+    var layout: IslandLayout? = nil
 
-            Text(verbatim: manager.levelText)
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundColor(.white)
+    var body: some View {
+        if let layout {
+            CompactSideSlots(centerGapWidth: layout.compactMinimalCenterGapWidth,
+                sideWidth: layout.compactSideSlotWidth, leading: AnyView(icon),
+                trailing: AnyView(value.lineLimit(1).minimumScaleFactor(0.8)))
+        } else {
+            HStack(spacing: 6) {
+                icon
+                value
+            }
         }
+    }
+
+    private var icon: some View {
+        Image(systemName: manager.batteryIconName)
+            .font(.system(size: 14))
+            .foregroundColor(batteryColor)
+            .symbolEffect(.pulse, isActive: manager.isLowBattery && contentActive && !appState.shouldReduceMotion)
+    }
+
+    private var value: some View {
+        Text(verbatim: manager.levelText)
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundColor(.white)
     }
 
     private var batteryColor: Color {

@@ -36,7 +36,7 @@ private struct ModuleSettingsContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingSupportingText("Turn each module on or off independently. Choose Details to configure it.")
-            SettingSupportingText("Drag rows to reorder navigation. This does not change notification priority or Home layout.")
+            SettingSupportingText("Drag to reorder modules. Earlier modules appear first in navigation and take priority when several activities are running.")
             SettingGroup {
                 ModuleManagementList(appState: appState, showDetails: showDetails)
             }

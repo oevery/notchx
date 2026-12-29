@@ -41,57 +41,79 @@ extension View {
         ))
     }
 
-    func onTrackpadSwipe(
-        perform action: @escaping (SwipeDirection) -> Void
-    ) -> some View {
-        overlay {
-            TrackpadSwipeOverlay(onSwipe: action)
-                .allowsHitTesting(false)
+    func islandLocalGestures(_ enabled: Bool = true) -> some View {
+        background(IslandLocalGestureArea(enabled: enabled))
+    }
+}
+
+/// Only active controls report their hit areas, in their own window's surface.
+private struct IslandLocalGestureArea: View {
+    @Environment(\.islandContentActive) private var active
+    @Environment(\.islandContentSelection) private var selection
+    let enabled: Bool
+
+    var body: some View {
+        if enabled, active, selection != nil {
+            GeometryReader { proxy in
+                Color.clear.preference(key: IslandGestureRegions.self,
+                                       value: [proxy.frame(in: .named(IslandGestureRegions.space))])
+            }
+            .allowsHitTesting(false)
         }
+    }
+}
+
+/// A window-local snapshot for input only. Updating control frames must
+/// not invalidate the SwiftUI layout that reported them.
+final class IslandGestureRegions: PreferenceKey {
+    var frames: [CGRect] = []
+
+    static let space = "island-gesture-surface"
+    static let defaultValue: [CGRect] = []
+
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+
+    func ownsSurface(at point: CGPoint) -> Bool {
+        !frames.contains { $0.contains(point) }
     }
 }
 
 // MARK: - Trackpad Two-Finger Swipe
 
-/// Transparent overlay that uses a local event monitor to capture two-finger
-/// horizontal trackpad scroll gestures without blocking clicks or taps.
 struct TrackpadSwipeOverlay: NSViewRepresentable {
+    let regions: IslandGestureRegions
+    let frames: [CGRect]
+    let selection: IslandContentSelection
+    let canNavigate: () -> Bool
     let onSwipe: (SwipeDirection) -> Void
 
-    func makeNSView(context: Context) -> TrackpadSwipeView {
-        let view = TrackpadSwipeView()
-        view.onSwipe = onSwipe
-        return view
-    }
+    func makeNSView(context: Context) -> TrackpadSwipeView { TrackpadSwipeView() }
 
-    func updateNSView(_ nsView: TrackpadSwipeView, context: Context) {
-        nsView.onSwipe = onSwipe
+    func updateNSView(_ view: TrackpadSwipeView, context: Context) {
+        regions.frames = frames
+        view.configure(self)
     }
 }
 
 final class TrackpadSwipeView: NSView {
-    var onSwipe: ((SwipeDirection) -> Void)?
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    private enum ScrollAxis {
-        case undecided
-        case horizontal
-        case vertical
+    private var input: TrackpadSwipeOverlay?
+    private var scroll = IslandScrollGesture()
+    private var generation = 0
+
+    func configure(_ next: TrackpadSwipeOverlay) {
+        if let input, next.selection != input.selection || !next.canNavigate() {
+            generation += 1
+            scroll.cancel()
+        }
+        input = next
     }
 
     private var monitor: Any?
-    private var accumulatedDeltaX: CGFloat = 0
-    private var accumulatedDeltaY: CGFloat = 0
-    private var totalAbsDeltaX: CGFloat = 0
-    private var totalAbsDeltaY: CGFloat = 0
-    private var lockedAxis: ScrollAxis = .undecided
-    private var hasFired = false
-    private let horizontalLockThreshold: CGFloat = 12
-    private let horizontalTriggerThreshold: CGFloat = 22
-    private let verticalLockThreshold: CGFloat = 16
-    private let horizontalDominanceRatio: CGFloat = 1.25
-    private let verticalDominanceRatio: CGFloat = 1.35
-    private let gestureTimeout: TimeInterval = 0.35
-    private var lastScrollEventTime: TimeInterval = 0
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -109,79 +131,75 @@ final class TrackpadSwipeView: NSView {
         guard let window, event.window == window,
               event.hasPreciseScrollingDeltas else { return }
 
-        let now = event.timestamp
-        if now - lastScrollEventTime > gestureTimeout {
-            resetGesture()
+        guard let input else { return }
+        if event.phase.contains(.cancelled) { generation += 1 }
+        let direction = scroll.consume(phase: event.phase, momentum: event.momentumPhase,
+                                       timestamp: event.timestamp, dx: event.scrollingDeltaX,
+                                       dy: event.scrollingDeltaY, canNavigate: input.canNavigate()) {
+            let point = convert(event.locationInWindow, from: nil)
+            return bounds.contains(point) && input.regions.ownsSurface(at: point)
         }
-        lastScrollEventTime = now
-
-        switch event.phase {
-        case .began:
-            resetGesture()
-
-        case .ended, .cancelled:
-            return
-
-        default:
-            break
+        guard let direction else { return }
+        let ticket = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, self.generation == ticket, input.canNavigate() else { return }
+            input.onSwipe(direction)
         }
-
-        // Momentum scrolls can arrive after the primary gesture has already
-        // switched tabs. Ignore them so one physical swipe moves exactly once.
-        guard event.momentumPhase == [] else { return }
-
-        let deltaX = event.scrollingDeltaX
-        let deltaY = event.scrollingDeltaY
-        guard deltaX != 0 || deltaY != 0 else { return }
-
-        accumulatedDeltaX += deltaX
-        accumulatedDeltaY += deltaY
-        totalAbsDeltaX += abs(deltaX)
-        totalAbsDeltaY += abs(deltaY)
-
-        updateLockedAxis()
-        guard !hasFired, lockedAxis != .vertical else { return }
-
-        if lockedAxis == .horizontal,
-           abs(accumulatedDeltaX) >= horizontalTriggerThreshold {
-            hasFired = true
-            let direction: SwipeDirection = accumulatedDeltaX < 0 ? .left : .right
-            DispatchQueue.main.async { [weak self] in
-                self?.onSwipe?(direction)
-            }
-        }
-    }
-
-    private func updateLockedAxis() {
-        guard lockedAxis == .undecided else { return }
-
-        if totalAbsDeltaX >= horizontalLockThreshold,
-           totalAbsDeltaX > totalAbsDeltaY * horizontalDominanceRatio {
-            lockedAxis = .horizontal
-            return
-        }
-
-        if totalAbsDeltaY >= verticalLockThreshold,
-           totalAbsDeltaY > totalAbsDeltaX * verticalDominanceRatio {
-            lockedAxis = .vertical
-        }
-    }
-
-    private func resetGesture() {
-        accumulatedDeltaX = 0
-        accumulatedDeltaY = 0
-        totalAbsDeltaX = 0
-        totalAbsDeltaY = 0
-        lockedAxis = .undecided
-        hasFired = false
     }
 
     private func removeMonitor() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        generation += 1
+        scroll = IslandScrollGesture()
     }
 
     deinit {
         removeMonitor()
+    }
+}
+
+/// A phased scroll keeps its owner through pauses and scroll boundaries.
+/// Only devices without phases need a timeout to identify a new gesture.
+struct IslandScrollGesture {
+    private var lastTime: TimeInterval?
+    private var ownsScroll = false
+    private var horizontal = false
+    private var displacement: CGFloat = 0
+    private var travelX: CGFloat = 0
+    private var travelY: CGFloat = 0
+
+    mutating func cancel() { ownsScroll = false }
+
+    mutating func consume(phase: NSEvent.Phase, momentum: NSEvent.Phase, timestamp: TimeInterval,
+                          dx: CGFloat, dy: CGFloat, canNavigate: Bool,
+                          startsOnSurface: () -> Bool) -> SwipeDirection? {
+        guard momentum.isEmpty else { return nil }
+        if phase.contains(.cancelled) || phase.contains(.ended) {
+            cancel()
+            return nil
+        }
+        let startsWithoutPhase = phase.isEmpty && (lastTime.map { timestamp - $0 > 0.35 } ?? true)
+        if phase.contains(.began) || startsWithoutPhase {
+            self = IslandScrollGesture()
+            ownsScroll = canNavigate && startsOnSurface()
+        }
+        lastTime = timestamp
+        if !canNavigate { cancel() }
+        guard ownsScroll else { return nil }
+
+        displacement += dx
+        travelX += abs(dx)
+        travelY += abs(dy)
+        if !horizontal {
+            if travelY >= 16, travelY > travelX * 1.35 {
+                cancel()
+                return nil
+            }
+            horizontal = travelX >= 12 && travelX > travelY * 1.25
+        }
+        guard horizontal, abs(displacement) >= 22 else { return nil }
+        cancel()
+        return displacement < 0 ? .left : .right
     }
 }

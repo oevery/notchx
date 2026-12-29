@@ -56,8 +56,8 @@ enum FullExpandedLayout {
     static let iconTabWidth = Constants.islandControlHeight + 4
     static let shoulderHorizontalPadding: CGFloat = 40
     static let shoulderTopInset: CGFloat = 2
-    // Reserve four actions, their gaps and the clearance around the controls.
-    static let shoulderControlsWidth = 4 * Constants.islandControlHeight + 3 * toolbarGap + 16
+    // Both sides must fit even when a reminder arrives.
+    static let shoulderControlsWidth = 3 * iconTabWidth + 2 * toolbarGap
     static func shoulderWidth(contentWidth: CGFloat, notchGap: CGFloat) -> CGFloat {
         max(0, (contentWidth - notchGap) / 2 - shoulderHorizontalPadding)
     }
