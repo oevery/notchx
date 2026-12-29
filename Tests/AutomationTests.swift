@@ -1,6 +1,7 @@
 import Combine
 import Darwin
 import JavaScriptCore
+import SwiftUI
 import XCTest
 @testable import NotchX
 
@@ -170,13 +171,21 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(policy.accept(snapshot([first.id]), rules: rules, baseline: false), .apply(first))
     }
 
+    // Captures the version 1 fields before lock actions were introduced.
+    private let legacyRules = Data("""
+        {"version":1,"enabled":true,"rules":[{
+            "id":"3558ECE6-C8F2-42D7-B5A6-32ECE5A8EE21","name":"Office","enabled":true,
+            "matchAny":false,"wifi":"Wi-Fi","outputUID":"speaker","outputName":"Speaker",
+            "selectOutput":false,"volume":20,"restoreOnExit":false
+        }]}
+        """.utf8)
+
     func testExistingRulesStayVolumeOnlyAndLockRulesCanSaveWithoutAnOutput() throws {
-        let volume = networkRule()
-        let old = try JSONEncoder().encode(volume)
-        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("idleLockMinutes"))
-        let existing = try JSONDecoder().decode(AutomationRule.self, from: old)
-        XCTAssertTrue(existing.adjustsVolume)
-        XCTAssertFalse(existing.locksScreen)
+        let saved = try JSONDecoder().decode(AutomationPreferences.self, from: legacyRules)
+        let volume = try XCTUnwrap(saved.activeRules.first)
+        XCTAssertTrue(volume.adjustsVolume)
+        XCTAssertFalse(volume.locksScreen)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(volume), as: UTF8.self).contains("idleLockMinutes"))
 
         var lock = AutomationRule(name: "Office", wifi: "Wi-Fi", idleLockMinutes: 5)
         var both = volume
@@ -401,6 +410,13 @@ final class AutomationTests: XCTestCase {
         try newer.write(to: file)
         XCTAssertThrowsError(try store.load())
         XCTAssertThrowsError(try store.save(settings))
+        let controller = AutomationController(audio: { TestOutput() }, network: { TestNetwork() })
+        defer { controller.stop() }
+        controller.start(store: store)
+        XCTAssertTrue(controller.readFailed)
+        XCTAssertFalse(controller.save(settings))
+        XCTAssertEqual(controller.serviceDemand, AutomationServiceDemand())
+        XCTAssertEqual(controller.session.status, .stopped)
         XCTAssertEqual(try Data(contentsOf: file), newer)
     }
 
@@ -553,6 +569,135 @@ final class AutomationTests: XCTestCase {
         try await NativeUI.waitFor("owned child exited") { kill(lastPID, 0) != 0 && errno == ESRCH }
     }
 
+    func testLegacyRuleAndTwoVolumePagesShareServicesWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["NOTCHX_AUTOMATION_INTEGRATION"] == "1" else {
+            throw XCTSkip("Use mise run test:automation for the embedded engine")
+        }
+        let domain = "app.notchx.tests.volume-pages.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(domain)
+        defer {
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try legacyRules.write(to: directory.appendingPathComponent("rules.json"))
+        let store = AutomationStore(directory: directory)
+        let audio = TestOutput()
+        let network = TestNetwork()
+        let controller = AutomationController(audio: { audio }, network: { network })
+        let state = AppState(preferenceStore: defaults, preferenceDomainName: domain, automation: controller)
+        for module in ModuleType.allCases { state.setModuleEnabled(module, enabled: false) }
+        var starts = [ObjectIdentifier]()
+        var stops = [ObjectIdentifier]()
+        let registry = NativeModuleRegistry(updateManager: { manager, enabled in
+            if enabled { starts.append(ObjectIdentifier(manager)) }
+            else { stops.append(ObjectIdentifier(manager)) }
+            return true
+        }, configureWiFi: { signal, automation in
+            XCTAssertFalse(signal)
+            XCTAssertTrue(automation)
+        })
+        controller.demandChanged = { [weak state] in
+            guard let state else { return }
+            registry.activateEnabledModules(in: state, demand: state.automation.serviceDemand)
+        }
+        state.moduleEnablementDidChange = controller.demandChanged
+        defer { controller.stop(); registry.shutdown() }
+        network.identity = .network("Wi-Fi")
+        controller.start(store: store)
+        let rule = try XCTUnwrap(controller.preferences.activeRules.first)
+        try await NativeUI.waitFor("legacy baseline") { controller.policy.volumeWinner == rule }
+        let pid = try XCTUnwrap(controller.session.processIdentifier)
+        XCTAssertNil(controller.policy.lockWinner)
+        XCTAssertTrue(audio.writes.isEmpty)
+        network.identity = .disconnected
+        try await NativeUI.waitFor("leave legacy scene") { controller.policy.volumeWinner == nil }
+        network.identity = .network("Wi-Fi")
+        try await NativeUI.waitFor("read back legacy volume") { controller.receipt?.result == .applied }
+        XCTAssertEqual(audio.writes, [0.2])
+
+        state.volumeHUDEnabled = true
+        XCTAssertEqual(registry.owners[.volumeHUD], [.module, .rule(rule.id)])
+        try await exerciseVolumePages(in: state)
+        state.volumeHUDEnabled = false
+        XCTAssertEqual(registry.owners[.volumeHUD], [.rule(rule.id)])
+        XCTAssertEqual(registry.owners[.connectivity], [.rule(rule.id)])
+        XCTAssertEqual(controller.policy.volumeWinner, rule)
+        network.identity = .disconnected
+        try await NativeUI.waitFor("rule still observes exits after closing HUD") { controller.policy.volumeWinner == nil }
+        XCTAssertEqual(controller.session.processIdentifier, pid)
+        XCTAssertEqual(network.observationCount, 1)
+        XCTAssertEqual(audio.observationCount, 1)
+        XCTAssertEqual(starts.count, 2)
+        XCTAssertEqual(Set(starts), [ObjectIdentifier(VolumeManager.self), ObjectIdentifier(WiFiManager.self)])
+        XCTAssertTrue(stops.isEmpty)
+
+        let disabled = AutomationPreferences(enabled: false, rules: [rule])
+        XCTAssertTrue(controller.save(disabled))
+        XCTAssertEqual(try store.load(), disabled)
+        XCTAssertEqual(stops.count, 2)
+        XCTAssertEqual(Set(stops), Set(starts))
+        XCTAssertTrue(registry.owners.isEmpty)
+        XCTAssertEqual(network.cancellationCount, 1)
+        XCTAssertEqual(audio.cancellationCount, 1)
+        XCTAssertEqual(controller.session.status, .stopped)
+        try await NativeUI.waitFor("last rule released its process") { kill(pid, 0) != 0 && errno == ESRCH }
+
+        // Exit while the re-enabled rule still owns both services.
+        audio.volume = 0.6
+        network.identity = .network("Wi-Fi")
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [rule])))
+        try await NativeUI.waitFor("fresh baseline with rule enabled") { controller.policy.volumeWinner == rule }
+        let activePID = try XCTUnwrap(controller.session.processIdentifier)
+        controller.stop()
+        registry.shutdown()
+        XCTAssertEqual(network.cancellationCount, 2)
+        XCTAssertEqual(audio.cancellationCount, 2)
+        XCTAssertEqual(starts.count, 4)
+        XCTAssertEqual(stops.count, 4)
+        XCTAssertTrue(registry.owners.isEmpty)
+        try await NativeUI.waitFor("shutdown released the active process") { kill(activePID, 0) != 0 && errno == ESRCH }
+        XCTAssertEqual(audio.writes, [0.2])
+    }
+
+    private func exerciseVolumePages(in state: AppState) async throws {
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        let media = MediaAppVolumeManager(scheduler: scheduler, hasAutomationAccess: { _ in false })
+        state.refreshScheduler = scheduler
+        defer { state.refreshScheduler = nil; media.stop(); scheduler.shutdown() }
+        state.presentEvent(.volume)
+        state.handleSurfaceTap()
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.volumeHUD)))
+        let first = IslandViewport(screen: IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1440, height: 900)))
+        let second = IslandViewport(screen: IslandScreenGeometry(frame: NSRect(x: 1440, y: 0, width: 1200, height: 800)))
+        let windows = [first, second].map { viewport in
+            let frame = viewport.windowFrame(for: viewport.layout(for: state))
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: VolumeTestPage(state: state, viewport: viewport, media: media))
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        for window in windows {
+            XCTAssertFalse(window.isVisible)
+            let host = try XCTUnwrap(window.contentView)
+            _ = try await NativeUI.waitForElement(in: host, id: "volume-mute")
+        }
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        first.setActive(false, in: state)
+        let removed = try XCTUnwrap(windows.first?.contentView)
+        try await NativeUI.waitFor("first page removed", in: removed) {
+            NativeUI.find(in: removed, id: "volume-mute") == nil
+        }
+        let remaining = try XCTUnwrap(windows.last?.contentView)
+        _ = try await NativeUI.waitForElement(in: remaining, id: "volume-mute")
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        state.dismiss()
+        try await NativeUI.waitFor("last page released its scan", in: remaining) { scheduler.jobCountForTesting == 0 }
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
+    }
+
     func testControllerWithEmbeddedEngineAndControlledSystemBoundariesWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["NOTCHX_AUTOMATION_INTEGRATION"] == "1" else {
             throw XCTSkip("Use mise run test:automation for the native controller integration")
@@ -690,13 +835,33 @@ final class AutomationTests: XCTestCase {
     }
 }
 
+private struct VolumeTestPage: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var viewport: IslandViewport
+    let media: MediaAppVolumeManager
+
+    var body: some View {
+        if viewport.isActive {
+            let layout = viewport.layout(for: state)
+            IslandContentScope(state: .fullExpanded, tab: .module(.builtIn(.volumeHUD))) {
+                SystemHUDExpandedView(media: media)
+            }
+            .environmentObject(state)
+            .environment(\.islandContentSelection, IslandContentSelection(
+                state: layout.currentState, module: layout.activeModule, tab: layout.tab))
+        }
+    }
+}
+
 @MainActor
 private final class TestOutput: AutomationAudio {
     let changes = PassthroughSubject<Void, Never>()
     var observationCount = 0
+    var cancellationCount = 0
     var outputChanges: AnyPublisher<Void, Never> {
         observationCount += 1
-        return changes.eraseToAnyPublisher()
+        return changes.handleEvents(receiveCancel: { [weak self] in self?.cancellationCount += 1 })
+            .eraseToAnyPublisher()
     }
     var uid = "speaker"
     var volume: Float = 0.6
@@ -728,9 +893,12 @@ private final class TestOutput: AutomationAudio {
 private final class TestNetwork: AutomationNetwork {
     @Published var identity: WiFiIdentity = .disconnected
     var observationCount = 0
+    var cancellationCount = 0
     var identityChanges: AnyPublisher<WiFiIdentity, Never> {
         observationCount += 1
-        return $identity.removeDuplicates().dropFirst().eraseToAnyPublisher()
+        return $identity.removeDuplicates().dropFirst()
+            .handleEvents(receiveCancel: { [weak self] in self?.cancellationCount += 1 })
+            .eraseToAnyPublisher()
     }
     func readIdentity() -> WiFiIdentity { identity }
     func updateWiFiInfo() {}

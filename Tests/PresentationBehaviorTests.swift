@@ -63,11 +63,11 @@ final class PresentationBehaviorTests: XCTestCase {
             XCTAssertEqual(external.shelfApproachFrame(for: detail, keepingPresentation: true)?.height, detail.currentSize.height)
             state.updateDisplayTargets([external.screen])
             XCTAssertFalse(state.hasNotchedTarget)
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             state.dismiss()
             state.handleSurfaceTap()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
         }
     }
 
@@ -506,7 +506,7 @@ final class PresentationBehaviorTests: XCTestCase {
             XCTAssertTrue(state.activityState.isVisible(.builtIn(.nowPlaying)))
             state.presentNowPlaying()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             state.dismiss()
             state.setActiveModule(.calendar, userInitiated: true)
             state.moveModule(.weather, to: .nowPlaying)

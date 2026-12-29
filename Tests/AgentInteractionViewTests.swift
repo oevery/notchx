@@ -40,8 +40,7 @@ final class AgentInteractionViewTests: XCTestCase {
             for height in [32, 37] as [CGFloat] {
                 let width = gap + 2 * layout.totalWidth
                 XCTAssertEqual(width - gap, 100, "Both 44pt slots add their separate 6pt curves exactly once")
-                let shape = PillShape(topLeadingRadius: layout.cornerInset, topTrailingRadius: layout.cornerInset,
-                    bottomLeadingRadius: 12, bottomTrailingRadius: 12, outwardTopCorners: true)
+                let shape = PillShape(topCornerRadius: layout.cornerInset, bottomCornerRadius: 12, outwardTopCorners: true)
                 let path = shape.path(in: CGRect(x: 0, y: 0, width: width, height: height))
                 for center in [layout.cornerInset + layout.contentWidth / 2, width - layout.cornerInset - layout.contentWidth / 2] {
                     let r = layout.canvasSize / 2
@@ -307,8 +306,8 @@ final class AgentInteractionViewTests: XCTestCase {
         let state = AppState(preferenceStore: defaults)
         let gap: CGFloat = 200, side = Constants.compactSideWidth
         let corner = Constants.compactSideCurve, height: CGFloat = 37
-        let shape = PillShape(topLeadingRadius: corner, topTrailingRadius: corner,
-            bottomLeadingRadius: Constants.compactNotchBottomCornerRadius, bottomTrailingRadius: Constants.compactNotchBottomCornerRadius, outwardTopCorners: true)
+        let shape = PillShape(topCornerRadius: corner, bottomCornerRadius: Constants.compactNotchBottomCornerRadius,
+                              outwardTopCorners: true)
         let view = NSHostingView(rootView: CompactSideSlots(centerGapWidth: gap,
             leading: AnyView(AgentCompactLeadingView()), trailing: AnyView(AgentCompactCountView()))
             .padding(.horizontal, corner).clipShape(shape).environmentObject(state))

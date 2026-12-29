@@ -312,7 +312,7 @@ final class SettingsRestoreTests: XCTestCase {
     func testWeatherAndShelfRestoreSynchronizeLiveValuesWithoutCrossScopeChanges() {
         withPreferences { defaults, domain in
             let state = AppState(preferenceStore: defaults)
-            state.temperatureUnit = .fahrenheit
+            state.weatherPreferences.temperatureUnit = .fahrenheit
             state.shelfAutoOpenOnDrop = false
             state.shelfExpandOnDragApproach = false
             XCTAssertFalse(AppState(preferenceStore: defaults).shelfExpandOnDragApproach)
@@ -322,8 +322,8 @@ final class SettingsRestoreTests: XCTestCase {
             let session = SettingsRestoreSession(defaults: defaults, domainName: domain, appState: state)
             session.requestModuleRestore(.weather)
             session.confirmModuleRestore()
-            XCTAssertEqual(state.temperatureUnit, .celsius)
-            XCTAssertEqual(defaults.string(forKey: SettingsDefaults.Weather.temperatureUnit.key), state.temperatureUnit.rawValue)
+            XCTAssertEqual(state.weatherPreferences.temperatureUnit, .celsius)
+            XCTAssertEqual(defaults.string(forKey: SettingsDefaults.Weather.temperatureUnit.key), state.weatherPreferences.temperatureUnit.rawValue)
             XCTAssertFalse(state.shelfAutoOpenOnDrop)
             XCTAssertFalse(state.shelfExpandOnDragApproach)
             XCTAssertTrue(state.reduceMotion)
@@ -342,7 +342,7 @@ final class SettingsRestoreTests: XCTestCase {
     func testInjectedStoreCannotSynchronizeSharedAppStateOrWriteStandardPreferences() {
         let standardDomain = Bundle.main.bundleIdentifier ?? "app.notchx"
         let standardBefore = UserDefaults.standard.persistentDomain(forName: standardDomain) ?? [:]
-        let sharedUnitBefore = AppState.shared.temperatureUnit
+        let sharedUnitBefore = AppState.shared.weatherPreferences.temperatureUnit
         withPreferences { defaults, domain in
             defaults.set(17.25, forKey: "module.notifications.maxRetainedItems")
             let state = AppState(preferenceStore: defaults)
@@ -352,11 +352,11 @@ final class SettingsRestoreTests: XCTestCase {
             }
             state.notificationMaxRetainedItems = 4
             XCTAssertEqual(defaults.double(forKey: "module.notifications.maxRetainedItems"), 4)
-            state.temperatureUnit = .fahrenheit
+            state.weatherPreferences.temperatureUnit = .fahrenheit
             let isolated = SettingsRestoreSession(defaults: defaults, domainName: domain, appState: state)
             isolated.requestModuleRestore(.weather)
             isolated.confirmModuleRestore()
-            XCTAssertEqual(state.temperatureUnit, .celsius)
+            XCTAssertEqual(state.weatherPreferences.temperatureUnit, .celsius)
 
             // A suite without a live state must stay storage-only.
             let storageOnly = SettingsRestoreSession(defaults: defaults, domainName: domain)
@@ -367,7 +367,7 @@ final class SettingsRestoreTests: XCTestCase {
             mismatched.requestModuleRestore(.weather)
             mismatched.confirmModuleRestore()
         }
-        XCTAssertEqual(AppState.shared.temperatureUnit, sharedUnitBefore)
+        XCTAssertEqual(AppState.shared.weatherPreferences.temperatureUnit, sharedUnitBefore)
         XCTAssertEqual(NSDictionary(dictionary: UserDefaults.standard.persistentDomain(forName: standardDomain) ?? [:]), NSDictionary(dictionary: standardBefore))
     }
 

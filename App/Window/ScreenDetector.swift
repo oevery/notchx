@@ -26,15 +26,6 @@ enum ScreenDetector {
         return NSRect(x: notchX, y: notchY, width: notchWidth, height: notchHeight)
     }
 
-    static func compactIslandMetrics(screen: NSScreen) -> CompactIslandMetrics? {
-        guard let notch = notchRect(screen: screen) else {
-            return nil
-        }
-
-        return compactIslandMetrics(notch: notch, requestedSize: CGSize(
-            width: notch.width, height: notch.height - Constants.compactNotchHeightInset))
-    }
-
     static func compactIslandMetrics(notch: NSRect, requestedSize: CGSize) -> CompactIslandMetrics {
         // The real camera area is the lower bound, even for a smaller saved size.
         let width = max(Constants.compactNotchMinimumWidth, notch.width,

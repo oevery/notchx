@@ -257,15 +257,6 @@ final class AppState: ObservableObject {
         set { setModuleEnabled(.weather, enabled: newValue) }
     }
     let weatherPreferences: WeatherPreferences
-    // Compatibility projections, not a second preference cache.
-    var temperatureUnit: TemperatureUnit {
-        get { weatherPreferences.temperatureUnit }
-        set { weatherPreferences.temperatureUnit = newValue }
-    }
-    var windSpeedUnit: WeatherWindUnit {
-        get { weatherPreferences.windUnit }
-        set { weatherPreferences.windUnit = newValue }
-    }
     var notificationsEnabled: Bool {
         get { moduleConfiguration[.notifications] }
         set { setModuleEnabled(.notifications, enabled: newValue) }
@@ -388,8 +379,8 @@ final class AppState: ObservableObject {
     private var autoDismissWorkItem: DispatchWorkItem?
     private var fullExpandedDismissWorkItem: DispatchWorkItem?
     private var hoverActivationWorkItem: DispatchWorkItem?
-    private var systemEmojiInteractionWorkItem: DispatchWorkItem?
-    private var systemEmojiInteractionExpiry: Date?
+    private var compactControlInteractionWorkItem: DispatchWorkItem?
+    private var compactControlInteractionExpiry: Date?
     private var presentationHoldModule: ActiveModule?
     private var autoDismissGeneration = UUID()
     private var fullExpandedDismissGeneration = UUID()
@@ -773,7 +764,7 @@ final class AppState: ObservableObject {
     }
 
     var canHandleIslandSurfaceGesture: Bool {
-        !isControlInteractionActive && !isSystemEmojiInteractionActive && handoffSurfaceEvent == nil
+        !isControlInteractionActive && !isCompactControlInteractionActive && handoffSurfaceEvent == nil
     }
 
     func dismiss() {
@@ -798,7 +789,7 @@ final class AppState: ObservableObject {
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
         cancelHoverActivation()
-        endSystemEmojiInteraction()
+        endCompactControlInteraction()
         withAnimation(motion.collapse) {
             navigation.collapse()
             shelfDefaultToShelf = false
@@ -851,7 +842,7 @@ final class AppState: ObservableObject {
     /// preserve pending deadlines instead of continually postponing them.
     func reconcileIslandInteraction() {
         guard pointerInputAvailable, !isShelfDragActive, !isControlInteractionActive,
-              !isKeyboardCleaningActive, !isSystemEmojiInteractionActive else {
+              !isKeyboardCleaningActive, !isCompactControlInteractionActive else {
             cancelAutoDismiss()
             cancelFullExpandedDismiss()
             cancelHoverActivation()
@@ -931,7 +922,7 @@ final class AppState: ObservableObject {
         guard !isControlInteractionActive else { return }
         guard !isHovering else { return }
         guard !isShelfDragActive else { return }
-        guard !isSystemEmojiInteractionActive else { return }
+        guard !isCompactControlInteractionActive else { return }
         guard !isPresentationHeld(activeModule) else { return }
         let delay = delayOverride ?? navigation.hud?.duration ?? expandedAutoDismissDelay
         guard delay > 0 else { return }
@@ -940,7 +931,7 @@ final class AppState: ObservableObject {
             guard let self, self.autoDismissGeneration == generation else { return }
             self.autoDismissWorkItem = nil
             guard self.currentState == .expanded, !self.isHovering, self.pointerInputAvailable,
-                  !self.suppressDismissScheduling, !self.isSystemEmojiInteractionActive,
+                  !self.suppressDismissScheduling, !self.isCompactControlInteractionActive,
                   !self.isPresentationHeld(self.activeModule) else { return }
             self.dismiss()
         }
@@ -963,7 +954,7 @@ final class AppState: ObservableObject {
         guard !isControlInteractionActive else { return }
         guard !isShelfDragActive else { return }
         guard !(currentState == .fullExpanded && lockFullExpandedInPlace) else { return }
-        guard !isSystemEmojiInteractionActive else { return }
+        guard !isCompactControlInteractionActive else { return }
         guard !isPresentationHeld(fullExpandedSelectedModule) else { return }
         let delay = expandedAutoDismissDelay
         guard delay > 0 else { return }
@@ -972,7 +963,7 @@ final class AppState: ObservableObject {
             guard let self, self.fullExpandedDismissGeneration == generation else { return }
             self.fullExpandedDismissWorkItem = nil
             guard self.currentState == .fullExpanded, !self.isHovering, self.pointerInputAvailable,
-                  !self.suppressDismissScheduling, !self.isSystemEmojiInteractionActive,
+                  !self.suppressDismissScheduling, !self.isCompactControlInteractionActive,
                   !self.isPresentationHeld(self.fullExpandedSelectedModule) else { return }
             self.dismiss()
         }
@@ -998,7 +989,7 @@ final class AppState: ObservableObject {
               !isHovering,
               !suppressDismissScheduling,
               !isShelfDragActive,
-              !isSystemEmojiInteractionActive else {
+              !isCompactControlInteractionActive else {
             return
         }
 
@@ -1011,40 +1002,36 @@ final class AppState: ObservableObject {
         hoverActivationWorkItem = nil
     }
 
-    var isSystemEmojiInteractionActive: Bool {
-        guard let expiry = systemEmojiInteractionExpiry else { return false }
+    private var isCompactControlInteractionActive: Bool {
+        guard let expiry = compactControlInteractionExpiry else { return false }
         return expiry > Date()
     }
 
-    func beginSystemEmojiInteraction(timeout: TimeInterval = 12) {
+    func beginCompactControlInteraction(timeout: TimeInterval = 1.2) {
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
         cancelHoverActivation()
 
         let expiry = Date().addingTimeInterval(timeout)
-        systemEmojiInteractionExpiry = expiry
-        systemEmojiInteractionWorkItem?.cancel()
+        compactControlInteractionExpiry = expiry
+        compactControlInteractionWorkItem?.cancel()
 
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.systemEmojiInteractionExpiry == expiry else { return }
-            self.systemEmojiInteractionExpiry = nil
-            self.systemEmojiInteractionWorkItem = nil
+            guard let self, self.compactControlInteractionExpiry == expiry else { return }
+            self.compactControlInteractionExpiry = nil
+            self.compactControlInteractionWorkItem = nil
 
             self.resumeDismissAfterInteraction()
         }
 
-        systemEmojiInteractionWorkItem = workItem
+        compactControlInteractionWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: workItem)
     }
 
-    func beginCompactControlInteraction(timeout: TimeInterval = 1.2) {
-        beginSystemEmojiInteraction(timeout: timeout)
-    }
-
-    func endSystemEmojiInteraction() {
-        systemEmojiInteractionWorkItem?.cancel()
-        systemEmojiInteractionWorkItem = nil
-        systemEmojiInteractionExpiry = nil
+    func endCompactControlInteraction() {
+        compactControlInteractionWorkItem?.cancel()
+        compactControlInteractionWorkItem = nil
+        compactControlInteractionExpiry = nil
     }
 
     private func collapseForHandoff() {
@@ -1058,7 +1045,7 @@ final class AppState: ObservableObject {
 
     private func scheduleHoverActivation() {
         guard pointerInputAvailable, !hoverActivationAwaitsMovement else { return }
-        guard !isSystemEmojiInteractionActive else { return }
+        guard !isCompactControlInteractionActive else { return }
 
         cancelHoverActivation()
 
@@ -1070,7 +1057,7 @@ final class AppState: ObservableObject {
             guard self.pointerInputAvailable, self.isHovering, self.currentState != .fullExpanded,
                   !self.hoverActivationAwaitsMovement, !self.isControlInteractionActive,
                   !self.isShelfDragActive, !self.isKeyboardCleaningActive,
-                  !self.isSystemEmojiInteractionActive else { return }
+                  !self.isCompactControlInteractionActive else { return }
 
             if self.shouldHoverExpandNotifications(from: startingState) {
                 self.presentNotificationsFullExpanded()
@@ -1107,7 +1094,7 @@ final class AppState: ObservableObject {
 
     private func shouldDirectlyOpenNotificationsOnHover(for module: ActiveModule) -> Bool {
         guard currentState != .fullExpanded,
-              isHover,
+              isHovering,
               case .builtIn(.notifications) = module,
               hasFreshNotificationForHover else {
             return false
@@ -1122,10 +1109,6 @@ final class AppState: ObservableObject {
         }
 
         return Date().timeIntervalSince(notification.timestamp) <= Constants.notificationHoverFullExpandWindow
-    }
-
-    private var isHover: Bool {
-        isHovering
     }
 
     private var fullExpandedSelectedModule: ActiveModule? {
@@ -1291,11 +1274,9 @@ final class AppState: ObservableObject {
             .map(ActiveModule.builtIn)
     }
 
-    var fullExpandedModules: [ActiveModule] { availableModules }
-
     var fullExpandedTabs: [FullExpandedTab] {
         var tabs: [FullExpandedTab] = [.home]
-        tabs.append(contentsOf: fullExpandedModules.map(FullExpandedTab.module))
+        tabs.append(contentsOf: availableModules.map(FullExpandedTab.module))
         return tabs
     }
 

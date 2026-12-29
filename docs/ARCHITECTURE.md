@@ -4,7 +4,7 @@
 
 ## 宿主与模块
 
-1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时依次释放自动化、呈现订阅、原生服务和公共调度器。
+1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时先撤销宿主监听和待处理的偏好更新，隐藏岛并释放菜单，再停止自动化、呈现订阅、原生服务和公共调度器。
 2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 持有开关、顺序和主页三槽。`ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入，外部偏好经 `reloadModulePreferences()` 合并。两条路径共用停用检查和启停操作。菜单另行比较可见性、语言、开关和顺序。
 3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 合并模块和 [AutomationServiceDemand](../App/Automation/AutomationRule.swift) 中的规则需求。注册表按使用者差异启停，分别判断 Wi-Fi 信号、规则监听、蓝牙授权和原生供电复用。
 4. [ModuleRefreshScheduler](../App/Utilities/ModuleRefreshScheduler.swift) 根据 `AppState.refreshEnergyState()` 给出的页面、活动和可见性调整刷新。区分调度回调耗时和后续异步请求耗时。排查停用后仍有工作时，先看剩余使用者，再检查模块持有的令牌。
@@ -42,9 +42,9 @@
 
 ## 模块会话与取消
 
-- [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 选择来源，按播放器确认命令、播放模式和进度。[MediaRemoteAdapter](../App/Modules/NowPlaying/MediaRemoteAdapter.swift) 定位适配器，同文件的 `MediaRemoteStream` 管子进程、管道和重连。字节分帧在 `MediaRemoteStream.swift`，快照合并在 `MediaRemoteProtocol.swift`。脚本补查与封面替换分别看 [NowPlayingScriptSource](../App/Modules/NowPlaying/NowPlayingScriptSource.swift) 和 [PlaybackArtworkLoader](../App/Modules/NowPlaying/PlaybackArtworkLoader.swift)。
+- [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 选择来源，按播放器确认命令、播放模式和进度。[MediaRemoteAdapter](../App/Modules/NowPlaying/MediaRemoteAdapter.swift) 从应用包的 `Contents/Resources/MediaRemoteAdapter/` 读取脚本与框架，同文件的 `MediaRemoteStream` 管子进程、管道和重连。字节分帧在 `MediaRemoteStream.swift`，快照合并在 `MediaRemoteProtocol.swift`。脚本补查与封面替换分别看 [NowPlayingScriptSource](../App/Modules/NowPlaying/NowPlayingScriptSource.swift) 和 [PlaybackArtworkLoader](../App/Modules/NowPlaying/PlaybackArtworkLoader.swift)。
 - [NotificationSources](../App/Modules/Notifications/NotificationSources.swift) 采集系统广播与 WhatsApp 事件，使用 `WhatsAppBannerReader` 读取横幅。[NotificationManager](../App/Modules/Notifications/NotificationManager.swift) 过滤、合并和清除列表，按来源 ID 取消补全并向宿主请求提示或交接。
-- [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 处理条目、撤销与串行删除。[ShelfDropSession](../App/Modules/Shelf/ShelfDropSession.swift) 持有导入进度和待提交文件，[ShelfExportSession](../App/Modules/Shelf/ShelfExportSession.swift) 准备导出副本并持有租约。[ShelfPresentation](../App/Modules/Shelf/ShelfPresentation.swift) 协调文件面板、共享与 Quick Look。路径所有权与历史回退见 [ShelfFileStorage](../App/Modules/Shelf/ShelfFileStorage.swift) 和 [NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift)。
+- [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 处理条目、撤销与串行删除。[ShelfDropSession](../App/Modules/Shelf/ShelfDropSession.swift) 持有导入进度和待提交文件，[ShelfExportSession](../App/Modules/Shelf/ShelfExportSession.swift) 准备导出副本并持有租约。[ShelfPresentation](../App/Modules/Shelf/ShelfPresentation.swift) 协调文件面板、共享与 Quick Look。历史条目的所有权由 `ShelfItem` 解码时判定，删除前经 [ShelfFileStorage](../App/Modules/Shelf/ShelfFileStorage.swift) 复核。暂存架直接解析原引用。[NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift) 是独立的旧目录迁移工具，当前模块均未调用。
 - 提词器文稿与阅读恢复由 [TeleprompterSessionStore](../App/Modules/Teleprompter/TeleprompterSessionStore.swift) 和 `TeleprompterManager` 配合。模块管理设备、识别和快捷键，`AppState.presentTeleprompter` 接收恢复、播放与释放请求。[原生模块契约](../.rsp/specs/modules.md)
 - 智能体的状态来源从 [AgentManager](../App/Modules/Agent/AgentManager.swift) 进入 [CodexLiveStatusSource](../App/Modules/Agent/CodexLiveStatusSource.swift)。[Agent 桥接程序](../Helpers/NotchXAgentBridge/main.swift)只服务于备用 Hooks。[原会话协议与确认](../.rsp/specs/agent.md)
 

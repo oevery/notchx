@@ -78,7 +78,7 @@ final class StagedEnhancementTests: XCTestCase {
     func testVolumeDetailsAreAvailableWithoutAddingVolumeToCycling() {
         withState { state, _, _ in
             XCTAssertTrue(state.canPresentFullExpandedModule(.builtIn(.volumeHUD)))
-            XCTAssertFalse(state.fullExpandedModules.contains(.builtIn(.volumeHUD)))
+            XCTAssertFalse(state.fullExpandedTabs.contains(.module(.builtIn(.volumeHUD))))
             state.selectFullExpandedTab(.module(.builtIn(.volumeHUD)))
             state.reconcileEnabledModules()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.volumeHUD)))

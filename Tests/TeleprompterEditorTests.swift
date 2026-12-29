@@ -27,7 +27,7 @@ final class TeleprompterEditorTests: XCTestCase {
             source.close()
             manager.setEnabled(false)
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             preferences.removePersistentDomain(forName: domain)
         }
         try await body(manager, state, controller, preferences, source)

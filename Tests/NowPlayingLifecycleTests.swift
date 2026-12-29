@@ -4,6 +4,15 @@ import XCTest
 @testable import NotchX
 
 final class NowPlayingLifecycleTests: XCTestCase {
+    func testAdapterLoadsBothComponentsFromTheRunningHost() throws {
+        let resources = try XCTUnwrap(Bundle.main.resourceURL)
+        let adapter = try XCTUnwrap(MediaRemoteAdapter.bundled())
+        XCTAssertEqual(adapter.arguments, [
+            resources.appendingPathComponent("MediaRemoteAdapter/mediaremote-adapter.pl").path,
+            resources.appendingPathComponent("MediaRemoteAdapter/MediaRemoteAdapter.framework").path
+        ])
+    }
+
     @MainActor
     func testOwnedStreamReconnectsOnceAfterEOFAndStopsWithItsOwner() async throws {
         let stream = MediaRemoteStream()

@@ -45,7 +45,7 @@ final class ToolsTests: XCTestCase {
             assertion.releaseSucceeds = true
             manager.setEnabled(false)
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             defaults.removePersistentDomain(forName: domain)
         }
         try body(manager, state, assertion, keyboard, { clock += $0 })
@@ -61,7 +61,7 @@ final class ToolsTests: XCTestCase {
         defer {
             manager.setEnabled(false)
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             defaults.removePersistentDomain(forName: domain)
         }
         try await body(manager, state, keyboard)

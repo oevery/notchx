@@ -20,7 +20,7 @@ final class IslandPointerInputTests: XCTestCase {
         state.expandedAutoDismissDelay = 0.04
         defer {
             state.setPointerInputAvailable(false)
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             preferences.removePersistentDomain(forName: domain)
         }
         try await body(state)

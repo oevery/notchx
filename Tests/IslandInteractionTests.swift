@@ -13,7 +13,7 @@ final class IslandInteractionTests: XCTestCase {
         defer {
             for session in state.presentationHandoffs.values { state.finishPresentationHandoff(session, outcome: .failed) }
             state.cancelAutoDismiss(); state.cancelFullExpandedDismiss(); state.cancelHoverActivation()
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             preferences.removePersistentDomain(forName: domain)
         }
         try await body(state, preferences)
@@ -111,7 +111,7 @@ final class IslandInteractionTests: XCTestCase {
 
     func testHandoffCollapsesWithoutBounceButAllowsHoverWhileWindowRemainsOpen() async throws {
         try await withState { state, _ in
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             state.hoverExpandDelay = 0
             state.isHovering = true
             let session = try XCTUnwrap(state.beginPresentationHandoff(.window))
@@ -127,7 +127,7 @@ final class IslandInteractionTests: XCTestCase {
             state.finishPresentationHandoff(session, outcome: .cancelled)
             XCTAssertTrue(state.canHandleIslandSurfaceGesture)
             XCTAssertEqual(state.currentState, .fullExpanded, "Closing an old window cannot collapse a new preview")
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             state.expandedAutoDismissDelay = 0.02
             state.handleHoverChange(false)
             try await NativeUI.waitFor("preview still collapses after leaving") { state.currentState == .compact }

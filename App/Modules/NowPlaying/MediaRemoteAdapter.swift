@@ -4,60 +4,21 @@ struct MediaRemoteAdapter {
     let executable: URL
     let arguments: [String]
 
-    init(executable: URL, arguments: [String]) {
-        self.executable = executable
-        self.arguments = arguments
-    }
-
-    private init(script: URL, framework: URL) {
-        self.init(executable: URL(fileURLWithPath: "/usr/bin/perl"), arguments: [script.path, framework.path])
-    }
-
     func run(_ command: [String]) async throws -> Data {
         try await AdapterProcessRunner.run(executable: executable, arguments: arguments + command)
     }
 
     static func bundled() -> MediaRemoteAdapter? {
-        let fm = FileManager.default
-
-        // Xcode copies the .pl script to Contents/Resources and the .framework to
-        // Contents/Frameworks — check those canonical bundle locations first.
-        if let resourceURL = Bundle.main.resourceURL,
-           let frameworksURL = Bundle.main.privateFrameworksURL {
-            let scriptURL = resourceURL.appendingPathComponent("mediaremote-adapter.pl")
-            let frameworkURL = frameworksURL.appendingPathComponent("MediaRemoteAdapter.framework")
-            if fm.fileExists(atPath: scriptURL.path),
-               fm.fileExists(atPath: frameworkURL.path) {
-                return MediaRemoteAdapter(script: scriptURL, framework: frameworkURL)
-            }
-        }
-
-        // Legacy layout: both files inside a MediaRemoteAdapter/ subfolder in Resources.
-        if let resourceURL = Bundle.main.resourceURL {
-            let dir = resourceURL.appendingPathComponent("MediaRemoteAdapter", isDirectory: true)
-            let scriptURL = dir.appendingPathComponent("mediaremote-adapter.pl")
-            let frameworkURL = dir.appendingPathComponent("MediaRemoteAdapter.framework")
-            if fm.fileExists(atPath: scriptURL.path),
-               fm.fileExists(atPath: frameworkURL.path) {
-                return MediaRemoteAdapter(script: scriptURL, framework: frameworkURL)
-            }
-        }
-
-        // Dev fallback: resolve relative to source file (only works on the build machine).
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let adapterDirectory = sourceRoot.appendingPathComponent("Resources/MediaRemoteAdapter", isDirectory: true)
-        let scriptURL = adapterDirectory.appendingPathComponent("mediaremote-adapter.pl")
-        let frameworkURL = adapterDirectory.appendingPathComponent("MediaRemoteAdapter.framework")
-
-        guard fm.fileExists(atPath: scriptURL.path),
-              fm.fileExists(atPath: frameworkURL.path) else {
-            return nil
-        }
-
-        return MediaRemoteAdapter(script: scriptURL, framework: frameworkURL)
+        guard let resources = Bundle.main.resourceURL else { return nil }
+        let directory = resources.appendingPathComponent("MediaRemoteAdapter", isDirectory: true)
+        let script = directory.appendingPathComponent("mediaremote-adapter.pl")
+        let framework = directory.appendingPathComponent("MediaRemoteAdapter.framework")
+        let binary = framework.appendingPathComponent("MediaRemoteAdapter")
+        let files = FileManager.default
+        guard files.isExecutableFile(atPath: script.path),
+              files.isExecutableFile(atPath: binary.path) else { return nil }
+        return MediaRemoteAdapter(executable: URL(fileURLWithPath: "/usr/bin/perl"),
+                                  arguments: [script.path, framework.path])
     }
 }
 

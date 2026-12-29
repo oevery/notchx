@@ -258,24 +258,83 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(state.order, [a])
     }
 
-    func testApprovalQueuesWhileEditingWithoutStealingTheSelectedSession() async throws {
+    func testMusicAndTeleprompterSchedulingAcrossQueuedAgentApprovals() async throws {
         let domain = "app.notchx.tests.agent-editing.\(UUID())"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { preferences.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: preferences)
-        state.agentEnabled = true
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        let bridge = ModulePresentationBridge(state: state, agent: { manager }, calendarAccessDidChange: {})
+        let state = AppState(preferenceStore: preferences, preferenceDomainName: domain)
+        for module in ModuleType.allCases {
+            state.setModuleEnabled(module, enabled: [.nowPlaying, .agent, .teleprompter].contains(module))
+        }
+        let viewport = IslandViewport(screen: IslandScreenGeometry(
+            frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            notch: NSRect(x: 630, y: 868, width: 180, height: 32)))
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        let source = AgentMessageFixtureSource()
+        let manager = AgentManager(sourceFactory: { source }, preferenceStore: preferences)
+        let music = NowPlayingManager.shared
+        let saved = (music.title, music.providerStatus, music.isPlaying, music.elapsedTime)
+        let bridge = ModulePresentationBridge(state: state, music: { music }, agent: { manager })
         defer {
             bridge.stop()
             manager.setEnabled(false)
-            state.endSystemEmojiInteraction()
+            state.endCompactControlInteraction()
             state.cancelFullExpandedDismiss()
+            state.refreshScheduler = nil
+            scheduler.shutdown()
+            (music.title, music.providerStatus, music.isPlaying, music.elapsedTime) = saved
         }
+        music.title = "Test track"
+        music.providerStatus = .playing("Fixture")
+        music.isPlaying = true
+        music.elapsedTime = 60
+        state.refreshScheduler = scheduler
+        bridge.reconcile()
         bridge.reconcile()
         manager.setEnabled(true)
-        publish(a, source: source); publish(b, source: source)
+        publish(a, source: source)
+        publish(b, source: source)
+        scheduler.register(id: "progress", name: "Progress", module: .builtIn(.nowPlaying),
+                           policy: .presentationOnly(1, tolerance: 0.2), action: {})
+        let musicFrame = viewport.windowFrame(for: viewport.layout(for: state))
+        XCTAssertEqual(musicFrame.size, CGSize(width: 280, height: 36))
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+
         state.presentFullExpandedModule(.agent)
+        viewport.measureAgentPanel(140)
+        let detail = viewport.windowFrame(for: viewport.layout(for: state))
+        XCTAssertEqual(detail.height, 239)
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
+        try await checkApprovalQueueWhileEditing(state: state, manager: manager, source: source)
+        XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), detail)
+        source.receive?(.interaction(AgentInteractionSnapshot()))
+        state.dismiss()
+        try await NativeUI.waitFor("music after approvals") { state.compactPresentationModule == .builtIn(.nowPlaying) }
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+
+        let shortcuts = ShortcutRegistrationProbe()
+        let prompter = TeleprompterManager(preferences: preferences, globalShortcuts: shortcuts, appState: state)
+        defer { prompter.setEnabled(false) }
+        prompter.globalShortcutsEnabled = true
+        prompter.setEnabled(true)
+        prompter.setScript("First paragraph\nSecond paragraph")
+        prompter.countdownSeconds = 0
+        prompter.play()
+        state.dismiss()
+        let held = viewport.layout(for: state)
+        XCTAssertEqual(held.compactModule, .builtIn(.teleprompter))
+        XCTAssertEqual(viewport.windowFrame(for: held).size, CGSize(width: 200, height: 36))
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
+        let pause = try XCTUnwrap(shortcuts.action)
+        pause(.pause)
+        XCTAssertFalse(prompter.isPlaying)
+        XCTAssertEqual(state.activityState.compactModule, .builtIn(.nowPlaying))
+        XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), musicFrame)
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+    }
+
+    private func checkApprovalQueueWhileEditing(state: AppState, manager: AgentManager,
+                                                source: AgentMessageFixtureSource) async throws {
         let input = state.beginControlInteraction(for: .agent)
         let firstPanel = UUID(), secondPanel = UUID()
         manager.setPanelVisible(true, owner: firstPanel)
@@ -293,7 +352,8 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(changes, 0)
         let second = approval(b, key: "second")
         source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(b, key: "first"), second])))
-        XCTAssertEqual(manager.panel.route, .detail(a)); XCTAssertNil(manager.attentionRequestID)
+        XCTAssertEqual(manager.panel.route, .detail(a))
+        XCTAssertNil(manager.attentionRequestID)
         XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
         manager.setPanelVisible(false, owner: secondPanel)
         manager.setPanelEditing(false, owner: secondPanel)
@@ -312,6 +372,7 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(manager.panel.route, .approval("second"))
         XCTAssertEqual(manager.attentionRequestID, "second")
         XCTAssertEqual(manager.draft(for: a).text, "draft 5")
+        manager.setPanelVisible(false, owner: firstPanel)
     }
 
     func testCatalogueHistoryIsNotDisplayedAndOnlyConfirmedIdleSessionsAreFolded() {

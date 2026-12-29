@@ -2,7 +2,7 @@ import XCTest
 @testable import NotchX
 
 @MainActor
-private final class ShortcutRegistrationProbe: TeleprompterShortcutControlling {
+final class ShortcutRegistrationProbe: TeleprompterShortcutControlling {
     var enabled = false
     var failRegistration = false
     var action: ((TeleprompterKeyboardAction) -> Void)?
@@ -286,7 +286,7 @@ final class TeleprompterSessionTests: XCTestCase {
                 manager.globalShortcutsEnabled = true
                 defer {
                     manager.setEnabled(false)
-                    appState.cancelAutoDismiss(); appState.cancelFullExpandedDismiss(); appState.endSystemEmojiInteraction()
+                    appState.cancelAutoDismiss(); appState.cancelFullExpandedDismiss(); appState.endCompactControlInteraction()
                 }
                 probe.action?(.playPause)
                 XCTAssertEqual(appState.currentState, .fullExpanded)

@@ -159,30 +159,14 @@ struct IslandContainerView: View {
     private struct SurfaceGeometry: Equatable {
         let state: IslandState
         let size: CGSize
-        let topLeading: CGFloat
-        let topTrailing: CGFloat
-        let bottomLeading: CGFloat
-        let bottomTrailing: CGFloat
-        let outward: Bool
-        let cutoutWidth: CGFloat
-        let cutoutDepth: CGFloat
-        let cutoutRadius: CGFloat
+        let shape: PillShape
+
         init(_ layout: IslandLayout) {
             state = layout.currentState
             size = layout.currentSize
-            topLeading = layout.currentTopLeadingCornerRadius
-            topTrailing = layout.currentTopTrailingCornerRadius
-            bottomLeading = layout.currentBottomLeadingCornerRadius
-            bottomTrailing = layout.currentBottomTrailingCornerRadius
-            outward = layout.usesOutwardTopCorners
-            cutoutWidth = layout.currentTopCutoutWidth
-            cutoutDepth = layout.currentTopCutoutDepth
-            cutoutRadius = layout.currentTopCutoutCornerRadius
-        }
-        var shape: PillShape {
-            PillShape(topLeadingRadius: topLeading, topTrailingRadius: topTrailing,
-                      bottomLeadingRadius: bottomLeading, bottomTrailingRadius: bottomTrailing, outwardTopCorners: outward,
-                      topCutoutWidth: cutoutWidth, topCutoutDepth: cutoutDepth, topCutoutCornerRadius: cutoutRadius)
+            shape = PillShape(topCornerRadius: layout.currentTopCornerRadius,
+                              bottomCornerRadius: layout.currentBottomCornerRadius,
+                              outwardTopCorners: true)
         }
     }
 

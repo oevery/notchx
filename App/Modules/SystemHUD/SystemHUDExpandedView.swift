@@ -7,9 +7,13 @@ struct SystemHUDExpandedView: View {
     @ObservedObject private var volumeManager = VolumeManager.shared
 
     @Environment(\.islandContentActive) private var contentActive
-    @ObservedObject private var media = MediaAppVolumeManager.shared
+    @ObservedObject private var media: MediaAppVolumeManager
     @State private var mediaOwner = UUID()
     @State private var overshootScale: CGFloat = 1.0
+
+    init(media: MediaAppVolumeManager? = nil) {
+        self.media = media ?? .shared
+    }
 
     var body: some View {
         Group {

@@ -42,7 +42,7 @@ struct IslandLayout {
 
     var compactSideSlotWidth: CGFloat { compactSideLayout.contentWidth }
     var compactSideCornerInset: CGFloat {
-        shouldUseMinimalCompactLayout && usesOutwardTopCorners ? compactSideLayout.cornerInset : 0
+        shouldUseMinimalCompactLayout ? compactSideLayout.cornerInset : 0
     }
 
     // MARK: - Size Helpers
@@ -60,11 +60,12 @@ struct IslandLayout {
         // On non-notch Macs the outward arch insets walls by the top
         // corner radius — widen the surface so the inner wall-to-wall
         // width matches the content frame.
-        let archWidthBoost: CGFloat = state == .compact && shouldUseMinimalCompactLayout
-            ? compactSideCornerInset * 2
-            : usesOutwardTopCorners && !screen.hasNotch
-            ? topCornerRadius(for: state) * 2
-            : 0
+        let archWidthBoost: CGFloat
+        if screen.hasNotch {
+            archWidthBoost = state == .compact ? compactSideCornerInset * 2 : 0
+        } else {
+            archWidthBoost = topCornerRadius(for: state) * 2
+        }
         switch state {
         case .compact:
             return CGSize(
@@ -103,7 +104,7 @@ struct IslandLayout {
             return Constants.expandedSize
         case .fullExpanded:
             let base = Constants.fullExpandedSize
-            let inlineToolbar = usesOutwardTopCorners && !screen.hasNotch
+            let inlineToolbar = !screen.hasNotch
             let available = screen.frame == .zero ? nil
                 : screen.frame.maxY - screen.visibleFrame.minY
                     - contentTopInset(for: state) - Constants.expandedShadowBottomPadding - 12
@@ -143,37 +144,11 @@ struct IslandLayout {
         }
     }
 
-    var currentCornerRadius: CGFloat {
-        switch currentState {
-        case .compact: return currentBottomCornerRadius
-        case .expanded: return Constants.expandedCornerRadius
-        case .fullExpanded: return Constants.fullExpandedBottomCornerRadius
-        }
-    }
-
-    var currentTopLeadingCornerRadius: CGFloat {
-        if shouldUseSquaredTopCorners {
-            return notchedExpandedShoulderRadius
-        }
-        return currentTopCornerRadius
-    }
-
-    var currentTopTrailingCornerRadius: CGFloat {
-        if shouldUseSquaredTopCorners {
-            return notchedExpandedShoulderRadius
-        }
-        return currentTopCornerRadius
-    }
-
-    var currentBottomLeadingCornerRadius: CGFloat {
-        currentBottomCornerRadius
-    }
-
-    var currentBottomTrailingCornerRadius: CGFloat {
-        currentBottomCornerRadius
-    }
-
     var currentTopCornerRadius: CGFloat {
+        if currentState != .compact, let notch = screen.notch {
+            let shoulder = (notch.height + Constants.expandedNotchHeightBoost) / 2
+            return min(currentBottomCornerRadius, max(Constants.compactNotchBottomCornerRadius, shoulder))
+        }
         switch currentState {
         case .compact:
             if shouldUseMinimalCompactLayout { return compactSideCornerInset }
@@ -196,24 +171,8 @@ struct IslandLayout {
         }
     }
 
-    var currentTopCutoutWidth: CGFloat {
-        0
-    }
-
-    var currentTopCutoutDepth: CGFloat {
-        0
-    }
-
-    var currentTopCutoutCornerRadius: CGFloat {
-        0
-    }
-
     var currentContentTopInset: CGFloat {
         contentTopInset(for: currentState)
-    }
-
-    var currentContentFrameHeight: CGFloat {
-        currentContentSize.height
     }
 
     var contentHorizontalPadding: CGFloat {
@@ -250,17 +209,11 @@ struct IslandLayout {
     }
 
     var expandedContentScale: CGFloat {
-        guard currentState == .expanded, shouldUseSquaredTopCorners else {
-            return 1
-        }
-        return 0.95
+        currentState == .expanded && screen.hasNotch ? 0.95 : 1
     }
 
     var expandedContentTopOffset: CGFloat {
-        guard currentState == .expanded, shouldUseSquaredTopCorners else {
-            return 0
-        }
-        return 4
+        currentState == .expanded && screen.hasNotch ? 4 : 0
     }
 
     private var compactBaseSize: CGSize {
@@ -281,18 +234,8 @@ struct IslandLayout {
             requestedSize: CGSize(width: compactIslandWidth, height: compactIslandHeight))
     }
 
-    var usesOutwardTopCorners: Bool {
-        true
-    }
-
-    private var shouldUseSquaredTopCorners: Bool {
-        shouldUseSquaredTopCorners(for: currentState)
-    }
-
     private func contentTopInset(for state: IslandState) -> CGFloat {
-        guard shouldUseSquaredTopCorners(for: state), let notch = screen.notch else {
-            return 0
-        }
+        guard state != .compact, let notch = screen.notch else { return 0 }
         return notch.height + Constants.expandedNotchHeightBoost
     }
 
@@ -308,18 +251,5 @@ struct IslandLayout {
         case .fullExpanded:
             return Constants.fullExpandedCornerRadius
         }
-    }
-
-    private func shouldUseSquaredTopCorners(for state: IslandState) -> Bool {
-        state != .compact && screen.hasNotch
-    }
-
-    private var notchedExpandedShoulderRadius: CGFloat {
-        guard let notch = screen.notch else {
-            return currentTopCornerRadius
-        }
-
-        let targetRadius = (notch.height + Constants.expandedNotchHeightBoost) / 2
-        return min(currentBottomCornerRadius, max(Constants.compactNotchBottomCornerRadius, targetRadius))
     }
 }

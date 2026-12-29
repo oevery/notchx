@@ -117,8 +117,7 @@ final class CompactSlotLayoutTests: XCTestCase {
 
     func testDecorativeCurvesAreOutsideCompactInteractionShape() {
         let rect = CGRect(x: 0, y: 0, width: 279, height: 32)
-        let surface = PillShape(topLeadingRadius: 6, topTrailingRadius: 6,
-            bottomLeadingRadius: 12, bottomTrailingRadius: 12, outwardTopCorners: true)
+        let surface = PillShape(topCornerRadius: 6, bottomCornerRadius: 12, outwardTopCorners: true)
         let hit = IslandInteractionShape(surface: surface, horizontalInset: 6).path(in: rect)
         for x in [1, 3, 5, 274, 276, 278] as [CGFloat] {
             XCTAssertFalse(hit.contains(CGPoint(x: x, y: 1)))

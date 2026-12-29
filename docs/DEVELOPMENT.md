@@ -56,8 +56,9 @@ Core、引擎集成、DesktopUI 和[人工验收](ACCEPTANCE.md)分别记录结�
 | 受影响的行为 | 相关测试 |
 | --- | --- |
 | 服务共享、独立启停、拒绝停用与重试 | NativeModuleRegistryTests、ModuleOwnershipTests、ToolsTests |
-| 活动选择、呈现与调度 | PresentationBehaviorTests、ModuleRefreshSchedulerTests、IslandMotionTests |
-| 规则优先级、音量覆盖、锁屏计时与引擎恢复 | AutomationTests |
+| 活动选择、呈现与调度 | PresentationBehaviorTests、ModuleRefreshSchedulerTests、IslandMotionTests、AgentExperienceTests |
+| 旧偏好、主页、文件引用与阅读恢复 | PreferenceCompatibilityTests、SettingsRestoreTests |
+| 规则优先级、双窗口音量详情、锁屏计时与引擎恢复 | AutomationTests |
 | 暂存架导入、所有权、删除和导出 | ShelfTransferTests、ShelfRemovalTests、ShelfExportLifecycleTests |
 | 智能体来源切换、旧订阅拒绝与可信导航 | AgentHostLifecycleTests、CodexLiveStatusSourceTests |
 | 日历日期切换、撤权和提醒去重 | CalendarConcurrencyTests、ModuleReliabilityTests |

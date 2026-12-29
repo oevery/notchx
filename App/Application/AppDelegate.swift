@@ -49,8 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !isUnitTestHost else { return }
         didBootstrapApp = false
-        connectivityPermissions.removeAll()
-        lockPause = nil
+        stopObserving()
+        islandWindowController?.hideIsland()
+        islandWindowController = nil
+        removeStatusItem()
         BluetoothManager.shared.requestBatteries = nil
         AppState.shared.automation.stop()
         modulePresentationBridge?.stop()
@@ -77,16 +79,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppState.shared.setAppActive(false)
     }
 
-    deinit {
+    private func stopObserving() {
+        connectivityPermissions.removeAll()
+        lockPause = nil
+        pendingPreferences?.cancel()
+        pendingPreferences = nil
         if let quitHotkeyMonitor {
             NSEvent.removeMonitor(quitHotkeyMonitor)
+            self.quitHotkeyMonitor = nil
         }
         if let menuBarDefaultsObserver {
             NotificationCenter.default.removeObserver(menuBarDefaultsObserver)
+            self.menuBarDefaultsObserver = nil
         }
         if let powerStateObserver {
             NotificationCenter.default.removeObserver(powerStateObserver)
+            self.powerStateObserver = nil
         }
+    }
+
+    isolated deinit {
+        stopObserving()
     }
 
     private func bootstrapApp() {
@@ -292,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func schedulePreferenceUpdate() {
         guard pendingPreferences == nil else { return }
         pendingPreferences = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             pendingPreferences = nil
             let state = AppState.shared
             state.reloadModulePreferences()
@@ -315,9 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { _ in
-            Task { @MainActor in
-                AppState.shared.refreshEnergyState()
-            }
+            MainActor.assumeIsolated { AppState.shared.refreshEnergyState() }
         }
     }
 
