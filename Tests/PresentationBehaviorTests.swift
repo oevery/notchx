@@ -6,6 +6,14 @@ import AppKit
 
 @MainActor
 final class PresentationBehaviorTests: XCTestCase {
+    func testFullscreenMatchesOnlyTheCoveredDisplay() {
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let windows = [display.offsetBy(dx: 0.5, dy: -0.5)]
+        XCTAssertTrue(IslandWindowController.isFullscreenWindowPresent(on: display, windows: windows))
+        XCTAssertFalse(IslandWindowController.isFullscreenWindowPresent(on: display.offsetBy(dx: -1440, dy: 0), windows: windows))
+        XCTAssertFalse(IslandWindowController.isFullscreenWindowPresent(on: display.offsetBy(dx: 0, dy: 900), windows: windows))
+    }
+
     func testDisplayMeasurementsChangeOnlyTheReportingIsland() {
         withPlayingMedia { state, _, _ in
             let notch = NSRect(x: 620, y: 868, width: 180, height: 32)

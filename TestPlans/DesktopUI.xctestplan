@@ -130,6 +130,7 @@
         "ShelfLayoutTests/testGridKeyboardRangeRemovalAndUndoPreserveItemsAndScrollToFocus()",
         "ShelfLayoutTests/testHostUsesShelfHeightOnlyForEnabledShelfAndCapsToScreenBudget()",
         "ShelfLayoutTests/testHundredItemsScrollVerticallyToLastRowWithoutMovingAirDropOrToolbar()",
+        "ShelfLayoutTests/testKeyboardSelectionAndRemovalStayInTheReceivingWindow()",
         "ShelfLayoutTests/testRemovingLastItemKeepsBothDropPanesAndUndoAvailable()",
         "ShelfLayoutTests/testResizeUpdatesKeyboardRowsAndRetainsSelection()",
         "ShelfLayoutTests/testSearchRetainsMatchingSelectionAndFeedbackDoesNotShrinkViewport()",

@@ -32,6 +32,7 @@ final class IslandViewport: ObservableObject {
     @Published private(set) var screen: IslandScreenGeometry
     @Published private(set) var agentPanelContentHeight: CGFloat = 220
     @Published private(set) var isActive = true
+    private var activationID = UUID()
     private var hoverFrame: NSRect?
     private(set) var settledSize: CGSize?
     // A different window may finish before SwiftUI receives this window's new target.
@@ -51,10 +52,21 @@ final class IslandViewport: ObservableObject {
         guard active != isActive else { return }
         isActive = active
         if !active {
+            activationID = UUID()
             hoverFrame = nil
             renderedSize = nil
             state.endShelfDragPresentation(owner: owner)
             state.removeSurfaceMotion(owner: owner)
+        }
+    }
+
+    func handleShelfDrop(_ providers: [NSItemProvider], into shelf: ShelfStore, in state: AppState) -> Bool {
+        guard isActive, state.shelfEnabled else { return false }
+        let revision = state.presentationRevision
+        let activation = activationID
+        return shelf.handleDrop(providers: providers) { [weak self] added in
+            guard added > 0, self?.activationID == activation, state.presentationRevision == revision else { return }
+            state.presentShelfAfterDrop()
         }
     }
 

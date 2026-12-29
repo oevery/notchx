@@ -102,12 +102,7 @@ struct IslandContainerView: View {
                 }
         )
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isShelfDropTargeted) { providers in
-            guard viewport.isActive, appState.shelfEnabled else { return false }
-            let revision = appState.presentationRevision
-            return (shelf ?? .shared).handleDrop(providers: providers) { _ in
-                guard viewport.isActive, appState.presentationRevision == revision else { return }
-                appState.presentShelfAfterDrop()
-            }
+            viewport.handleShelfDrop(providers, into: shelf ?? .shared, in: appState)
         }
     }
 

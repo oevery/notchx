@@ -21,9 +21,9 @@ final class ShelfLayoutTests: XCTestCase {
                       textValue: "sample-\(index)", addedAt: Date(timeIntervalSince1970: Double(10_000 - index)))
         }
         store.add(items)
-        let host = NSHostingView(rootView: ShelfAnimationObservedContent(shelf: store, observation: animationObservation)
-            .environmentObject(state).environment(\.colorScheme, .dark).notchXLocalized())
         let window = IslandPanel()
+        let host = NSHostingView(rootView: ShelfAnimationObservedContent(shelf: store, observation: animationObservation)
+            .environmentObject(window.viewport).environmentObject(state).environment(\.colorScheme, .dark).notchXLocalized())
         window.isReleasedWhenClosed = false
         window.setFrame(NSRect(x: 100, y: 100, width: width, height: height), display: false)
         window.contentView = host
@@ -135,6 +135,20 @@ final class ShelfLayoutTests: XCTestCase {
             XCTAssertEqual(remove.accessibilityPerformPress?(), true)
             try await NativeUI.waitFor("filtered removal affects only the match", in: host) { store.visibleItems.count == 20 }
             XCTAssertEqual(store.pendingRemoval?.itemIDs, [items[12].id])
+        }
+    }
+
+    func testKeyboardSelectionAndRemovalStayInTheReceivingWindow() async throws {
+        try await withShelf(count: 2) { first, _, firstHost, firstWindow, _ in
+            try await withShelf(count: 2) { second, _, secondHost, secondWindow, _ in
+                try postKey(0, modifiers: .command, to: firstWindow)
+                _ = try await NativeUI.waitForElement(in: firstHost, id: "shelf-remove-selected")
+                try postKey(0, modifiers: .command, to: secondWindow)
+                _ = try await NativeUI.waitForElement(in: secondHost, id: "shelf-remove-selected")
+                try postKey(51, to: secondWindow)
+                try await NativeUI.waitFor("only the receiving shelf handles Delete") { second.pendingRemoval != nil }
+                XCTAssertNil(first.pendingRemoval)
+            }
         }
     }
 

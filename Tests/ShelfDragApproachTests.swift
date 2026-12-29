@@ -159,6 +159,33 @@ final class ShelfDragApproachTests: XCTestCase {
         }
     }
 
+    func testDropImportsWithoutReopeningAfterNavigationOrViewportExit() async throws {
+        enum Destination { case original, otherPage, reactivated }
+        for destination in [Destination.original, .otherPage, .reactivated] {
+            try await withMonitor { state, _, _, _, store in
+                let viewport = IslandViewport()
+                let gate = DeferredImport(requested: expectation(description: "provider requested"))
+                XCTAssertTrue(viewport.handleShelfDrop([gate.provider], into: store, in: state))
+                await fulfillment(of: [gate.requested], timeout: 3)
+                switch destination {
+                case .original: break
+                case .otherPage: state.presentFullExpandedModule(.calendar)
+                case .reactivated:
+                    viewport.setActive(false, in: state)
+                    viewport.setActive(true, in: state)
+                }
+                gate.deliver()
+                try await NativeUI.waitFor("import completes") { !store.isImporting }
+                XCTAssertEqual(store.visibleItems.map(\.textValue), ["deferred import"])
+                switch destination {
+                case .original: XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
+                case .otherPage: XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.calendar)))
+                case .reactivated: XCTAssertEqual(state.currentState, .compact)
+                }
+            }
+        }
+    }
+
     func testOldImportCompletionKeepsNewDragHeldUntilBothTargetsLeave() async throws {
         for autoOpen in [false, true] {
             try await withMonitor { state, monitor, pasteboard, pointer, store in

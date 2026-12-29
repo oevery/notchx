@@ -460,12 +460,13 @@ final class IslandWindowController {
     private func updateFullscreenVisibility() {
         guard isShowing else { return }
         let shouldConsider = appState.hideOnFullscreen && !appState.isKeyboardCleaningActive
+        let windowBounds = shouldConsider ? Self.normalWindowBounds() : []
 
         for (id, panel) in panels {
-            guard let screen = ScreenDetector.screen(withIDString: id) else { continue }
+            guard let display = CGDirectDisplayID(id) else { continue }
 
             let wasHidden = hiddenForFullscreen.contains(id)
-            let fullscreen = shouldConsider && Self.isFullscreenWindowPresent(on: screen)
+            let fullscreen = shouldConsider && Self.isFullscreenWindowPresent(on: CGDisplayBounds(display), windows: windowBounds)
 
             if fullscreen && !wasHidden {
                 hiddenForFullscreen.insert(id)
@@ -484,40 +485,27 @@ final class IslandWindowController {
         updatePointerMonitoring()
     }
 
-    /// Returns true when any on-screen window from another process exactly
-    /// covers the given screen's frame — the classic signature of a native
-    /// macOS fullscreen app.
-    private static func isFullscreenWindowPresent(on screen: NSScreen) -> Bool {
+    private static func normalWindowBounds() -> [CGRect] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return false
+            return []
         }
 
         let ourPID = Int(ProcessInfo.processInfo.processIdentifier)
-        let screenFrame = screen.frame
-
-        for window in info {
-            // Skip windows owned by NotchX itself.
-            if let pid = window[kCGWindowOwnerPID as String] as? Int, pid == ourPID {
-                continue
-            }
-            // Only consider windows in the normal content layer. The menu
-            // bar, Dock, and status items live on non-zero layers.
-            if let layer = window[kCGWindowLayer as String] as? Int, layer != 0 {
-                continue
-            }
-            guard let boundsDict = window[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else {
-                continue
-            }
-            // CGWindow bounds use pixel sizes; compare width/height with a
-            // small tolerance to guard against rounding on Retina screens.
-            if abs(rect.width - screenFrame.width) < 1.5
-                && abs(rect.height - screenFrame.height) < 1.5 {
-                return true
-            }
+        return info.compactMap { window in
+            guard window[kCGWindowOwnerPID as String] as? Int != ourPID,
+                  window[kCGWindowLayer as String] as? Int == 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
         }
-        return false
+    }
+
+    // Both rectangles use the global Core Graphics origin at the main display's top left.
+    static func isFullscreenWindowPresent(on display: CGRect, windows: [CGRect]) -> Bool {
+        windows.contains { window in
+            abs(window.minX - display.minX) < 1.5 && abs(window.minY - display.minY) < 1.5
+                && abs(window.width - display.width) < 1.5 && abs(window.height - display.height) < 1.5
+        }
     }
 
     private func stopObserving() {

@@ -97,6 +97,7 @@ struct ShelfExpandedView: View {
 }
 
 struct ShelfFullExpandedView: View {
+    @EnvironmentObject private var viewport: IslandViewport
     @ObservedObject private var shelf: ShelfStore
     @EnvironmentObject private var appState: AppState
     @State private var searchText = ""
@@ -168,7 +169,8 @@ struct ShelfFullExpandedView: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard contentActive, event.window is IslandPanel else { return event }
+            guard contentActive, viewport.isActive,
+                  (event.window as? IslandPanel)?.viewport === viewport else { return event }
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if modifiers == .command, event.keyCode == 3 { searchFocused = true; return nil }
             guard !(event.window?.firstResponder is NSTextView) else { return event }
@@ -262,6 +264,7 @@ private struct AirDropDropPane: View {
 }
 
 private struct TrayDropPane: View {
+    @EnvironmentObject private var viewport: IslandViewport
     let items: [ShelfItem]
     let totalCount: Int
     let isFiltering: Bool
@@ -397,9 +400,7 @@ private struct TrayDropPane: View {
             Text(L10n.format("Remove %d items, including %d pinned items? You can undo for 10 seconds. Original files are kept.", clearCandidates.count, clearCandidates.filter(\.isPinned).count))
         }
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isTargeted) { providers in
-            shelf.handleDrop(providers: providers) { _ in
-                appState.presentShelfAfterDrop()
-            }
+            viewport.handleShelfDrop(providers, into: shelf, in: appState)
         }
     }
 
