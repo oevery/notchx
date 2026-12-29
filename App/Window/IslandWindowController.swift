@@ -33,6 +33,7 @@ struct IslandWindowPreferences: Equatable {
     let hideOnFullscreen: Bool
     let shelfDrag: Bool
     let compactSize: CGSize
+    let hideSideSlots: Bool
 
     @MainActor init(_ state: AppState) {
         display = state.displayIdentifier
@@ -40,7 +41,8 @@ struct IslandWindowPreferences: Equatable {
         screenRecordings = state.showInScreenRecordings
         hideOnFullscreen = state.hideOnFullscreen
         shelfDrag = state.shelfEnabled && state.shelfExpandOnDragApproach
-        compactSize = state.layout.windowSize(for: .compact)
+        compactSize = CGSize(width: state.compactIslandWidth, height: state.compactIslandHeight)
+        hideSideSlots = state.hideSideSlots
     }
 }
 
@@ -56,7 +58,6 @@ final class IslandWindowController {
     private var activeSpaceObserver: Any?
     private var fullscreenPollTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
-    private var settledWindowSize: CGSize?
     private var isShowing = false
     private var shelfDragMonitor: ShelfDragApproachMonitor?
     private let pointerSource: () -> IslandPointerSnapshot
@@ -66,8 +67,6 @@ final class IslandWindowController {
     private var globalPointerMonitor: Any?
     private var pointerTimer: Timer?
     private var pendingPointerSample: DispatchWorkItem?
-    private var settledHoverFrames: [String: NSRect] = [:]
-    private var motionHoverFrames: [String: NSRect] = [:]
 
     convenience init() {
         self.init(appState: .shared)
@@ -83,20 +82,18 @@ final class IslandWindowController {
     }
 
     /// The actual AppKit windows, also used to verify viewport behavior.
-    var windows: [NSWindow] { Array(panels.values) }
+    var windows: [IslandPanel] { Array(panels.values) }
 
     func showIsland() {
         guard !isShowing else { return }
         isShowing = true
         setupDidChangeStateHook()
-        syncPanels(display: true)
-        settledWindowSize = appState.windowSize
+        syncPanels()
 
         observeScreenChanges()
         observeSettingsChanges()
         observeCompactLayoutChanges()
         observeFullscreenChanges()
-        updateFullscreenVisibility()
     }
 
     func hideIsland() {
@@ -104,81 +101,61 @@ final class IslandWindowController {
         shelfDragMonitor?.stop()
         appState.cancelShelfDragPresentation()
         for panel in panels.values {
+            panel.viewport.setActive(false, in: appState)
             panel.orderOut(nil)
         }
         stopPointerMonitoring()
         stopObserving()
         appState.suppressDismissScheduling = false
-        motionHoverFrames.removeAll()
+        appState.didChangeState = nil
+        appState.surfaceMotionBegan = nil
+        appState.surfaceMotionSettled = nil
     }
 
     // MARK: - Panel lifecycle
 
-    /// Reconciles the set of panels with the set of target screens.
-    /// Creates new panels for screens that don't have one yet and tears
-    /// down panels for screens that are no longer in the target set.
-    private func syncPanels(display: Bool) {
+    private func syncPanels() {
         guard isShowing else { return }
-
         let targets = targetScreens()
         let targetIDs = Set(targets.compactMap { ScreenDetector.displayIDString(for: $0) })
 
-        // Remove panels for screens that are no longer targeted (or disconnected).
         for (id, panel) in panels where !targetIDs.contains(id) {
-            panel.orderOut(nil)
             panels.removeValue(forKey: id)
             hiddenForFullscreen.remove(id)
-            settledHoverFrames.removeValue(forKey: id)
-            motionHoverFrames.removeValue(forKey: id)
+            panel.viewport.setActive(false, in: appState)
+            panel.orderOut(nil)
+            panel.contentView = nil
         }
 
-        // Pick the screen that drives the shared SwiftUI presentation context.
-        // Preference order: user-picked single display → primary screen if targeted
-        // → first notched target → first target.
-        let primary = preferredPresentationScreen(from: targets)
-        if let primary {
-            appState.updatePresentationContext(screen: primary)
-        }
-
-        // Create or update a panel for each target screen.
         for screen in targets {
             guard let id = ScreenDetector.displayIDString(for: screen) else { continue }
-            let panel = panels[id] ?? makePanel()
-            if panels[id] == nil {
-                panels[id] = panel
-            }
-            let target = needsReservedViewport ? maxWindowSize : appState.windowSize
-            applyFrame(size: needsReservedViewport ? reservedSize(current: panel.frame.size, target: target) : target, to: panel, screen: screen, display: display)
+            let geometry = IslandScreenGeometry(screen: screen)
+            let panel = panels[id] ?? makePanel(geometry: geometry)
+            panels[id] = panel
+            panel.viewport.updateScreen(geometry)
             panel.setVisibleInScreenRecordings(appState.showInScreenRecordings)
             panel.setVisibleOnAllSpaces(appState.showOnAllSpaces)
-            if !hiddenForFullscreen.contains(id) {
-                panel.orderFrontRegardless()
-            }
-            if !needsReservedViewport { settledHoverFrames[id] = logicalHoverFrame(for: panel) }
+            applyFrame(to: panel, reserving: needsReservedViewport || panel.viewport.hasPendingLayout(for: appState))
+            if !hiddenForFullscreen.contains(id) { panel.orderFrontRegardless() }
         }
-        updateShelfDragMonitoring()
-        updatePointerMonitoring()
+        appState.updateDisplayTargets(panels.values.map { $0.viewport.screen })
+        updateFullscreenVisibility()
     }
 
     // MARK: - Central pointer input
 
-    private func logicalHoverFrame(for panel: IslandPanel) -> NSRect {
-        let size = appState.windowSize
-        return NSRect(x: panel.frame.midX - size.width / 2, y: panel.frame.maxY - size.height,
-                      width: size.width, height: size.height)
+    private var inputPanels: [IslandPanel] {
+        guard isShowing else { return [] }
+        return panels.values.filter { $0.viewport.isActive && $0.isVisible && panelIsOnActiveSpace($0) }
     }
 
     func pointerRegions() -> [IslandPointerRegion] {
-        guard isShowing else { return [] }
-        return panels.compactMap { id, panel in
-            guard panel.isVisible, panelIsOnActiveSpace(panel), !hiddenForFullscreen.contains(id),
-                  let screen = ScreenDetector.screen(withIDString: id) else { return nil }
-            return IslandPointerRegion(frame: motionHoverFrames[id] ?? logicalHoverFrame(for: panel), screenFrame: screen.frame)
-        }
+        inputPanels.compactMap { $0.viewport.pointerRegion }
     }
 
     private func updatePointerMonitoring() {
         guard !pointerRegions().isEmpty else { stopPointerMonitoring(); return }
+        updateShelfDragMonitoring()
         appState.pointerSamplingRequested = { [weak self] in self?.requestPointerSample() }
         appState.pointerMovementResetRequested = { [weak self] in
             guard let self else { return }
@@ -228,9 +205,10 @@ final class IslandWindowController {
         lastPointerSample = sample
         appState.setPointerInputAvailable(true)
         shelfDragMonitor?.poll(snapshot: sample)
-        let hovering = IslandPointerRegion.isHovering(at: sample.location, regions: regions, keepingHover: appState.isHovering)
-        appState.handlePointerSample(hovering: hovering, moved: moved, leftButtonDown: sample.leftButtonDown)
-        let interval = sample.pressedButtons != 0 || appState.isSurfaceMotionActive ? 0.05 : (hovering ? 0.25 : 0.5)
+        let hit = IslandPointerRegion.hit(at: sample.location, regions: regions, keepingHover: appState.isHovering)
+        appState.handlePointerSample(hovering: hit != nil, moved: moved, leftButtonDown: sample.leftButtonDown,
+                                     overNotch: hit?.hasNotch == true)
+        let interval = sample.pressedButtons != 0 || appState.isSurfaceMotionActive ? 0.05 : (hit != nil ? 0.25 : 0.5)
         if pointerTimer?.timeInterval != interval {
             pointerTimer?.invalidate()
             let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -273,35 +251,17 @@ final class IslandWindowController {
     }
 
     func shelfDragApproachFrames(keepingPresentation: Bool) -> [NSRect] {
-        guard isShowing else { return [] }
-        let layout = appState.layout
-        let compact = layout.windowSize(for: .compact)
-        return panels.compactMap { id, panel in
-            guard panel.isVisible, panelIsOnActiveSpace(panel), !hiddenForFullscreen.contains(id),
-                  let screen = ScreenDetector.screen(withIDString: id) else { return nil }
-            // A narrow band below the compact island; no screen-wide hot zone.
-            var region = NSRect(x: panel.frame.midX - compact.width / 2 - 40,
-                                y: panel.frame.maxY - compact.height - 80,
-                                width: compact.width + 80, height: compact.height + 80)
-            if keepingPresentation {
-                let size = layout.currentSize
-                region = region.union(NSRect(x: panel.frame.midX - size.width / 2,
-                                             y: panel.frame.maxY - size.height, width: size.width, height: size.height))
-            }
-            return region.intersection(screen.frame)
+        inputPanels.compactMap { panel in
+            let layout = panel.viewport.layout(for: appState)
+            return panel.viewport.shelfApproachFrame(for: layout, keepingPresentation: keepingPresentation)
         }
     }
 
-    private func makePanel() -> IslandPanel {
-        let panel = IslandPanel()
-
-        // Keep a stable hosting capacity while the window clips the surface:
-        // compact window → only the notch area is visible/clickable,
-        // expanded window → the full surface is revealed.
-        // grow it for larger modules, but never shrink it during a reversal.
-        let maxSize = maxWindowSize
+    private func makePanel(geometry: IslandScreenGeometry) -> IslandPanel {
+        let panel = IslandPanel(geometry: geometry)
+        let maxSize = panel.viewport.layout(for: appState).hostingSize
         let hostingView = FirstMouseHostingView(
-            rootView: IslandContainerView(shelf: shelf)
+            rootView: IslandContainerView(viewport: panel.viewport, shelf: shelf)
                 .environmentObject(appState)
                 .notchXLocalized()
         )
@@ -338,84 +298,27 @@ final class IslandWindowController {
         return fallback.map { [$0] } ?? []
     }
 
-    private func preferredPresentationScreen(from targets: [NSScreen]) -> NSScreen? {
-        if targets.count == 1 { return targets.first }
-        // Prefer a notched screen when one is in the target set. The notched
-        // shape is the more constrained of the two — rendering as "notched"
-        // on a non-notched display shows a pill at the top, which is tolerable;
-        // rendering as "non-notched" on a notched display leaves the pill
-        // floating away from the camera housing, which is visually broken.
-        if let notched = targets.first(where: { ScreenDetector.hasNotch(screen: $0) }) {
-            return notched
-        }
-        if let main = ScreenDetector.primaryScreen,
-           targets.contains(where: { $0 == main }) {
-            return main
-        }
-        return targets.first
-    }
-
     // MARK: - Positioning
 
-    private var maxWindowSize: CGSize {
-        let layout = appState.layout
-        let full = layout.windowSize(for: .fullExpanded)
-        let expanded = layout.windowSize(for: .expanded)
-        return CGSize(
-            width: max(full.width, expanded.width),
-            height: max(full.height, expanded.height)
-        )
-    }
-
-    private func applyFrame(size: CGSize, to panel: IslandPanel, screen: NSScreen, display: Bool = true) {
-        if let container = panel.contentView, let hosting = container.subviews.first {
-            let maximum = maxWindowSize
+    private func applyFrame(to panel: IslandPanel, reserving: Bool = false) {
+        let layout = panel.viewport.layout(for: appState)
+        if let hosting = panel.contentView?.subviews.first {
+            let maximum = layout.hostingSize
             let capacity = CGSize(width: max(hosting.frame.width, maximum.width),
                                   height: max(hosting.frame.height, maximum.height))
             if hosting.frame.size != capacity { hosting.setFrameSize(capacity) }
         }
-        let screenFrame = screen.frame
-        let hasNotch = ScreenDetector.hasNotch(screen: screen)
-        let notchRect = ScreenDetector.notchRect(screen: screen)
-
-        let anchorX: CGFloat
-        let anchorY: CGFloat
-        if hasNotch, let notch = notchRect {
-            anchorX = notch.midX
-            anchorY = notch.maxY - Constants.expandedTopInset
-        } else {
-            anchorX = screenFrame.midX
-            anchorY = screenFrame.maxY - Constants.expandedTopInset
-        }
-
-        let x = anchorX - size.width / 2
-        let y = anchorY - size.height
-        let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-        if panel.frame != frame {
-            panel.setFrame(frame, display: display)
-        }
+        let frame = panel.viewport.windowFrame(for: layout, reserving: reserving ? panel.frame.size : nil)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
         // Growing the hosting capacity also needs repositioning when the
         // native viewport itself has not changed. Keep both top edges aligned.
         panel.contentView?.needsLayout = true
         panel.contentView?.layoutSubtreeIfNeeded()
     }
 
-    /// Apply the given size to every active panel, each sized against its own screen.
-    private func applyFrameToAll(size: CGSize, display: Bool = true) {
-        for (id, panel) in panels {
-            guard let screen = ScreenDetector.screen(withIDString: id) else { continue }
-            applyFrame(size: needsReservedViewport ? reservedSize(current: panel.frame.size, target: size) : size, to: panel, screen: screen, display: display)
-        }
-    }
-
     private var needsReservedViewport: Bool { appState.isSurfaceMotionActive || appState.suppressDismissScheduling }
 
-    // MARK: - Window resize via didSet hook
-    //
-    // Fires from AppState.didSet — AFTER currentState has changed,
-    // still INSIDE the withAnimation() block. No GeometryReader exists,
-    // so the resize is invisible to SwiftUI. The surface stays centered
-    // on the notch because both the window and surface are notch-centered.
+    // MARK: - Surface motion
 
     private func setupDidChangeStateHook() {
         // Reserve the viewport synchronously, before SwiftUI starts drawing an
@@ -427,32 +330,29 @@ final class IslandWindowController {
 
     private func prepareSurfaceMotion() {
         guard isShowing else { return }
+        let moving = panels.values.filter { panel in
+            let viewport = panel.viewport
+            guard viewport.isActive else { return false }
+            return viewport.settledSize != viewport.layout(for: appState).windowSize
+        }
+        // A reversal can return to the settled frame before SwiftUI draws an
+        // intermediate state. In that case there will be no completion callback.
+        guard !moving.isEmpty || appState.isSurfaceMotionActive else {
+            if appState.suppressDismissScheduling { finishSurfaceMotion() }
+            return
+        }
         appState.suppressDismissScheduling = true
         appState.cancelAutoDismiss()
         appState.cancelFullExpandedDismiss()
-        // A new target can be smaller when a disclosure closes. Keep the actual
-        // old viewport until the shell settles, not only the hosting capacity.
-        for (id, panel) in panels {
-            guard let screen = ScreenDetector.screen(withIDString: id) else { continue }
-            let target = logicalHoverFrame(for: panel)
-            motionHoverFrames[id] = (motionHoverFrames[id] ?? settledHoverFrames[id] ?? target).union(target)
-            applyFrame(size: reservedSize(current: panel.frame.size, target: maxWindowSize), to: panel, screen: screen)
-        }
-    }
-
-    private func reservedSize(current: CGSize, target: CGSize) -> CGSize {
-        CGSize(width: max(current.width, target.width), height: max(current.height, target.height))
+        for panel in moving { applyFrame(to: panel, reserving: true) }
     }
 
     private func finishSurfaceMotion() {
-        guard isShowing, !appState.isSurfaceMotionActive else { return }
+        guard isShowing, !appState.isSurfaceMotionActive,
+              !panels.values.contains(where: { $0.viewport.hasPendingLayout(for: appState) }) else { return }
         appState.suppressDismissScheduling = false
-        let size = appState.windowSize
-        applyFrameToAll(size: size)
-        settledWindowSize = size
-        motionHoverFrames.removeAll()
-        for (id, panel) in panels { settledHoverFrames[id] = logicalHoverFrame(for: panel) }
-        for panel in panels.values {
+        for panel in panels.values where panel.viewport.isActive {
+            applyFrame(to: panel)
             panel.contentView?.subviews.forEach { $0.updateTrackingAreas() }
         }
         requestPointerSample()
@@ -476,7 +376,6 @@ final class IslandWindowController {
 
     private func updateCompactFrameIfNeeded() {
         guard appState.currentState == .compact else { return }
-        guard appState.isSurfaceMotionActive || settledWindowSize != appState.windowSize else { return }
         // Media notifications can arrive during collapse. Only the surface's
         // completion callback is allowed to shrink this viewport.
         prepareSurfaceMotion()
@@ -492,13 +391,7 @@ final class IslandWindowController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // Screen topology may have changed (display added/removed) —
-                // reconcile the panel set, then re-apply sizes.
-                self.syncPanels(display: true)
-                let size = self.appState.currentState == .compact && !self.appState.isSurfaceMotionActive
-                    ? self.appState.windowSize : self.maxWindowSize
-                self.applyFrameToAll(size: size)
-                self.requestPointerSample()
+                self.syncPanels()
             }
         }
     }
@@ -513,9 +406,7 @@ final class IslandWindowController {
                 guard previous != next else { return }
                 defer { previous = next }
                 if previous.display != next.display {
-                    syncPanels(display: true)
-                    updateCompactFrameIfNeeded()
-                    updateFullscreenVisibility()
+                    syncPanels()
                     return
                 }
                 if previous.allSpaces != next.allSpaces {
@@ -525,7 +416,9 @@ final class IslandWindowController {
                     for panel in panels.values { panel.setVisibleInScreenRecordings(next.screenRecordings) }
                 }
                 if previous.shelfDrag != next.shelfDrag { updateShelfDragMonitoring() }
-                if previous.compactSize != next.compactSize { updateCompactFrameIfNeeded() }
+                if previous.compactSize != next.compactSize || previous.hideSideSlots != next.hideSideSlots {
+                    updateCompactFrameIfNeeded()
+                }
                 if previous.hideOnFullscreen != next.hideOnFullscreen { updateFullscreenVisibility() }
             }
             .store(in: &cancellables)
@@ -581,7 +474,13 @@ final class IslandWindowController {
                 hiddenForFullscreen.remove(id)
                 panel.orderFrontRegardless()
             }
+            let active = !fullscreen && panel.isVisible && panelIsOnActiveSpace(panel)
+            if active != panel.viewport.isActive {
+                panel.viewport.setActive(active, in: appState)
+                if active { applyFrame(to: panel, reserving: needsReservedViewport) }
+            }
         }
+        if appState.suppressDismissScheduling { finishSurfaceMotion() }
         updatePointerMonitoring()
     }
 

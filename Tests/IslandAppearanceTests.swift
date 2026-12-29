@@ -55,7 +55,7 @@ final class IslandAppearanceTests: XCTestCase {
         let domain = "app.notchx.tests.island-appearance.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: domain)!
         let state = AppState(preferenceStore: preferences)
-        let host = NSHostingView(rootView: IslandContainerView().environmentObject(state))
+        let host = NSHostingView(rootView: IslandContainerView(viewport: IslandViewport()).environmentObject(state))
         let window = makeWindow(content: host, size: NSSize(width: 600, height: 180))
         let other = makeWindow(content: NSView(), size: NSSize(width: 120, height: 90))
         let oldAppearance = NSApp.appearance?.name

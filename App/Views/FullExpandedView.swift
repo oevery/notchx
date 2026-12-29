@@ -32,33 +32,14 @@ struct FullExpandedView: View {
     private func currentTabContent(for tab: FullExpandedTab) -> some View {
         switch tab {
         case .home:
-            HomeScreenView()
+            HomeScreenView(panels: appState.homePanels, weatherPreferences: appState.weatherPreferences)
         case .module(let module):
-            if appState.canPresentFullExpandedModule(module) {
-                ModuleContent(module: module, full: true, shelf: shelf)
-            } else {
-                HomeScreenView()
-            }
-        }
-    }
-
-    /// The tab actually being rendered — falls back to `.home` when the
-    /// selected tab points to a module that can't currently be presented
-    /// (e.g. a disabled Notifications module). This keeps the Home view's
-    /// padding stable when the fallback to `HomeScreenView()` kicks in.
-    private var effectiveSelectedTab: FullExpandedTab {
-        switch selectedTab {
-        case .home:
-            return .home
-        case .module(let module):
-            return appState.canPresentFullExpandedModule(module)
-                ? .module(module)
-                : .home
+            ModuleContent(module: module, full: true, shelf: shelf)
         }
     }
 
     private var contentHorizontalPadding: CGFloat {
-        switch effectiveSelectedTab {
+        switch selectedTab {
         case .home:
             return 0
         case .module(.builtIn(.nowPlaying)):
@@ -69,7 +50,7 @@ struct FullExpandedView: View {
     }
 
     private var contentBottomPadding: CGFloat {
-        switch effectiveSelectedTab {
+        switch selectedTab {
         case .home:
             return 0
         default:

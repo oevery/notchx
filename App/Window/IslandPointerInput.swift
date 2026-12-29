@@ -15,6 +15,7 @@ struct IslandPointerSnapshot {
 struct IslandPointerRegion {
     let frame: NSRect
     let screenFrame: NSRect
+    var hasNotch = false
 
     func contains(_ point: NSPoint, keepingHover: Bool) -> Bool {
         let tolerance: CGFloat = keepingHover ? 8 : 4
@@ -24,7 +25,7 @@ struct IslandPointerRegion {
             && point.y >= region.minY && point.y <= region.maxY
     }
 
-    static func isHovering(at point: NSPoint, regions: [Self], keepingHover: Bool) -> Bool {
-        regions.contains { $0.contains(point, keepingHover: keepingHover) }
+    static func hit(at point: NSPoint, regions: [Self], keepingHover: Bool) -> Self? {
+        regions.first { $0.contains(point, keepingHover: keepingHover) }
     }
 }

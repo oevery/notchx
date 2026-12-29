@@ -39,7 +39,7 @@ struct GeneralSettingsView: View {
                 )
                 SettingRowDivider()
                 SettingToggleRow(title: "Show on all Spaces", isOn: $appState.showOnAllSpaces)
-                if appState.presentationHasNotch {
+                if appState.hasNotchedTarget {
                     SettingRowDivider()
                     SettingToggleRow(title: "Hide side slots", isOn: $appState.hideSideSlots)
                 }

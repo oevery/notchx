@@ -37,7 +37,7 @@ struct CompactView: View {
         HStack(spacing: 8) {
             switch module {
             case .builtIn(.nowPlaying):
-                NowPlayingCompactView()
+                NowPlayingCompactView(wide: layout.usesWideCompactLayout)
             case .builtIn(.volumeHUD):
                 SystemHUDCompactView()
             case .builtIn(.battery):

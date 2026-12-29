@@ -153,14 +153,16 @@ final class AgentExperienceTests: XCTestCase {
         let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
         manager.setEnabled(true); defer { manager.setEnabled(false) }
         publish(a, source: source); publish(b, source: source, status: .waitingInput)
-        manager.selectSession(a); manager.setPanelEditing(true)
+        let editor = UUID()
+        manager.selectSession(a)
+        manager.setPanelEditing(true, owner: editor)
         let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "question-1", text: "Pick one", asynchronous: true))
         source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a, b], contexts: [b: context])))
         XCTAssertEqual(manager.panel.route, .detail(a)); XCTAssertNil(manager.attentionRequestID)
-        manager.setPanelEditing(false)
+        manager.setPanelEditing(false, owner: editor)
         XCTAssertEqual(manager.panel.route, .detail(b)); XCTAssertTrue(manager.attentionRequestID?.hasPrefix("input-") == true)
         let request = manager.attentionRequestID
-        manager.setPanelEditing(false)
+        manager.setPanelEditing(false, owner: editor)
         XCTAssertEqual(manager.attentionRequestID, request)
     }
 
@@ -229,11 +231,11 @@ final class AgentExperienceTests: XCTestCase {
         var state = AgentPanelState(), interaction = AgentInteractionSnapshot()
         XCTAssertNil(state.reconcile(groups: [group(a), group(b)], interaction: interaction))
         XCTAssertEqual(state.order, [a,b])
-        state.isListInteracting = true
+        state.listInteractionOwners.insert(UUID())
         interaction.approvals = [approval(b, key: "b")]
         XCTAssertNil(state.reconcile(groups: [group(b, status: .waitingApproval), group(a, date: 20)], interaction: interaction))
         XCTAssertEqual(state.order, [a,b]); XCTAssertEqual(state.route, .sessions)
-        state.isListInteracting = false
+        state.listInteractionOwners.removeAll()
         XCTAssertEqual(state.reconcile(groups: [group(b, status: .waitingApproval), group(a)], interaction: interaction), "b")
         XCTAssertEqual(state.order, [b,a])
         state.route = .approval("b")
@@ -275,7 +277,11 @@ final class AgentExperienceTests: XCTestCase {
         publish(a, source: source); publish(b, source: source)
         state.presentFullExpandedModule(.agent)
         let input = state.beginControlInteraction(for: .agent)
-        manager.selectSession(a); manager.setPanelEditing(true)
+        let firstPanel = UUID(), secondPanel = UUID()
+        manager.setPanelVisible(true, owner: firstPanel)
+        manager.setPanelVisible(true, owner: secondPanel)
+        manager.selectSession(a)
+        manager.setPanelEditing(true, owner: input.id)
         try await Task.sleep(for: .milliseconds(25))
         var changes = 0
         let observation = state.objectWillChange.sink { changes += 1 }
@@ -289,7 +295,11 @@ final class AgentExperienceTests: XCTestCase {
         source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(b, key: "first"), second])))
         XCTAssertEqual(manager.panel.route, .detail(a)); XCTAssertNil(manager.attentionRequestID)
         XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
-        manager.setPanelEditing(false)
+        manager.setPanelVisible(false, owner: secondPanel)
+        manager.setPanelEditing(false, owner: secondPanel)
+        XCTAssertEqual(manager.panel.route, .detail(a))
+        XCTAssertTrue(manager.panel.isEditing)
+        manager.setPanelEditing(false, owner: input.id)
         state.endControlInteraction(input)
         try await NativeUI.waitFor("first approval") { manager.attentionRequestID == "first" }
         XCTAssertEqual(manager.panel.route, .approval("first"))

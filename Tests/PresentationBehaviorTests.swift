@@ -6,6 +6,116 @@ import AppKit
 
 @MainActor
 final class PresentationBehaviorTests: XCTestCase {
+    func testDisplayMeasurementsChangeOnlyTheReportingIsland() {
+        withPlayingMedia { state, _, _ in
+            let notch = NSRect(x: 620, y: 868, width: 180, height: 32)
+            let builtIn = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: 0, y: 0, width: 1440, height: 900), notch: notch))
+            let external = IslandViewport(screen: IslandScreenGeometry(
+                frame: NSRect(x: 1440, y: -184, width: 1200, height: 474),
+                visibleFrame: NSRect(x: 1440, y: -150, width: 1200, height: 416)))
+            state.updateDisplayTargets([external.screen, builtIn.screen])
+            XCTAssertTrue(state.hasNotchedTarget)
+
+            let compact = builtIn.layout(for: state)
+            let wide = external.layout(for: state)
+            XCTAssertEqual(compact.compactModule, .builtIn(.nowPlaying))
+            XCTAssertEqual(compact.compactModule, wide.compactModule)
+            XCTAssertTrue(compact.shouldUseMinimalCompactLayout)
+            XCTAssertEqual(compact.compactMinimalCenterGapWidth, notch.width)
+            XCTAssertTrue(wide.usesWideCompactLayout)
+            XCTAssertEqual(wide.currentContentSize, Constants.nonNotchCompactSize)
+            let builtInFrame = builtIn.windowFrame(for: compact)
+            let externalFrame = external.windowFrame(for: wide)
+            XCTAssertEqual(builtInFrame.midX, notch.midX)
+            XCTAssertEqual(builtInFrame.maxY, notch.maxY)
+            XCTAssertEqual(externalFrame.midX, external.screen.frame.midX)
+            XCTAssertEqual(externalFrame.maxY, external.screen.frame.maxY)
+            XCTAssertEqual(builtIn.pointerRegion?.frame, builtInFrame)
+            XCTAssertEqual(external.pointerRegion?.frame, externalFrame)
+            let regions = [builtIn.pointerRegion, external.pointerRegion].compactMap { $0 }
+            XCTAssertEqual(IslandPointerRegion.hit(at: externalFrame.origin, regions: regions, keepingHover: false)?.hasNotch, false)
+            XCTAssertEqual(IslandPointerRegion.hit(at: notch.origin, regions: regions, keepingHover: false)?.hasNotch, true)
+            XCTAssertEqual(external.shelfApproachFrame(for: wide, keepingPresentation: false)?.width, externalFrame.width + 80)
+            state.hideSideSlots = true
+            XCTAssertFalse(builtIn.layout(for: state).shouldUseMinimalCompactLayout)
+            XCTAssertEqual(external.layout(for: state).windowSize, wide.windowSize)
+
+            state.open()
+            XCTAssertEqual(builtIn.layout(for: state).tab, .home)
+            XCTAssertTrue(builtIn.layout(for: state).hasFullExpandedShoulderBarSpace)
+            XCTAssertEqual(builtIn.layout(for: state).currentContentTopInset, notch.height + Constants.expandedNotchHeightBoost)
+            XCTAssertFalse(external.layout(for: state).hasFullExpandedShoulderBarSpace)
+            XCTAssertEqual(external.layout(for: state).currentContentTopInset, 0)
+
+            state.agentEnabled = true
+            state.presentFullExpandedModule(.agent)
+            builtIn.measureAgentPanel(140)
+            let before = builtIn.layout(for: state).windowSize
+            external.measureAgentPanel(360)
+            XCTAssertEqual(external.layout(for: state).windowSize.height, 428)
+            XCTAssertEqual(builtIn.layout(for: state).windowSize, before)
+            XCTAssertEqual(builtIn.layout(for: state).tab, external.layout(for: state).tab)
+            let detail = external.layout(for: state)
+            let frame = external.windowFrame(for: detail)
+            XCTAssertEqual(frame.minY, external.screen.visibleFrame.minY + 12)
+            XCTAssertEqual(external.pointerRegion?.frame, frame)
+            XCTAssertEqual(external.shelfApproachFrame(for: detail, keepingPresentation: true)?.height, detail.currentSize.height)
+            state.updateDisplayTargets([external.screen])
+            XCTAssertFalse(state.hasNotchedTarget)
+            state.endSystemEmojiInteraction()
+            state.dismiss()
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+            state.endSystemEmojiInteraction()
+        }
+    }
+
+    func testRemovedDisplayReleasesOnlyItsOwnMotionAndDrag() {
+        withState { state, _, _ in
+            let a = IslandViewport(screen: IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1200, height: 800)))
+            let b = IslandViewport(screen: IslandScreenGeometry(frame: NSRect(x: -1100, y: 0, width: 1100, height: 600)))
+            let compact = a.windowFrame(for: a.layout(for: state))
+            a.renderedSize = a.layout(for: state).currentSize
+            b.renderedSize = b.layout(for: state).currentSize
+            state.open()
+            a.renderedSize = a.layout(for: state).currentSize
+            let opening = state.beginSurfaceMotion(owner: a.owner)
+            XCTAssertTrue(b.hasPendingLayout(for: state))
+            b.renderedSize = b.layout(for: state).currentSize
+            let removed = state.beginSurfaceMotion(owner: b.owner)
+            let reserved = a.windowFrame(for: a.layout(for: state), reserving: compact.size)
+            _ = b.windowFrame(for: b.layout(for: state))
+            state.dismiss()
+            a.renderedSize = a.layout(for: state).currentSize
+            let closing = state.beginSurfaceMotion(owner: a.owner)
+            let reversing = a.windowFrame(for: a.layout(for: state), reserving: reserved.size)
+            XCTAssertEqual(reversing, reserved)
+            XCTAssertEqual(a.pointerRegion?.frame, reserved)
+            XCTAssertTrue(b.hasPendingLayout(for: state))
+            b.setActive(false, in: state)
+            XCTAssertFalse(b.hasPendingLayout(for: state))
+            XCTAssertFalse(a.hasPendingLayout(for: state))
+            XCTAssertNil(b.pointerRegion)
+            XCTAssertNil(b.shelfApproachFrame(for: b.layout(for: state), keepingPresentation: true))
+            state.finishSurfaceMotion(owner: b.owner, token: removed)
+            state.finishSurfaceMotion(owner: a.owner, token: opening)
+            XCTAssertTrue(state.isSurfaceMotionActive)
+            state.finishSurfaceMotion(owner: a.owner, token: closing)
+            XCTAssertFalse(state.isSurfaceMotionActive)
+            XCTAssertEqual(a.windowFrame(for: a.layout(for: state)), compact)
+            XCTAssertEqual(a.pointerRegion?.frame, compact)
+
+            b.setActive(true, in: state)
+            state.beginShelfDragPresentation(owner: a.owner)
+            state.beginShelfDragPresentation(owner: b.owner)
+            b.setActive(false, in: state)
+            XCTAssertTrue(state.isShelfDragActive)
+            state.endShelfDragPresentation(owner: a.owner)
+            XCTAssertFalse(state.isShelfDragActive)
+        }
+    }
+
     func testCollapseKeepsWindowMotionAliveUntilEveryCurrentOwnerCompletes() {
         let state = AppState(preferenceStore: UserDefaults(suiteName: "app.notchx.tests.motion." + UUID().uuidString)!)
         state.currentState = .fullExpanded
@@ -67,12 +177,13 @@ final class PresentationBehaviorTests: XCTestCase {
             bridge.stop()
             (media.title, media.isPlaying, media.providerStatus, media.elapsedTime) = previous
         }
+        let viewport = IslandViewport()
         media.title = "First"
         media.isPlaying = true
         media.providerStatus = .playing("Fixture")
         media.elapsedTime = 60
         bridge.reconcile()
-        XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+        XCTAssertEqual(viewport.layout(for: state).compactModule, .builtIn(.nowPlaying))
         var changes = 0
         let observation = state.objectWillChange.sink { changes += 1 }
         defer { observation.cancel() }
@@ -86,9 +197,9 @@ final class PresentationBehaviorTests: XCTestCase {
         try await NativeUI.waitFor("artwork identity refresh") { state.playbackArtworkTrackID != firstTrack }
         XCTAssertEqual(state.playbackArtworkTrackID, media.presentationTrackID)
         XCTAssertEqual(changes, 1)
-        XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+        XCTAssertEqual(viewport.layout(for: state).compactModule, .builtIn(.nowPlaying))
         media.providerStatus = .unavailable("Fixture")
-        try await NativeUI.waitFor("player withdrawn") { state.layout.compactModule == .builtIn(.battery) }
+        try await NativeUI.waitFor("player withdrawn") { viewport.layout(for: state).compactModule == .builtIn(.battery) }
     }
 
     func testCompactMusicPreferenceDoesNotDisableManualPlaybackOrStealOpenPages() {
@@ -373,6 +484,8 @@ final class PresentationBehaviorTests: XCTestCase {
             state.currentState = .fullExpanded
             let interaction = state.beginControlInteraction()
             XCTAssertFalse(state.canHandleIslandSurfaceGesture)
+            state.handleHorizontalSwipe(forward: true)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .home)
             state.dismiss()
             XCTAssertEqual(state.currentState, .fullExpanded)
             state.endControlInteraction(interaction)
@@ -387,6 +500,14 @@ final class PresentationBehaviorTests: XCTestCase {
             state.setHomePanel(.weather, for: .leading)
             state.setHomePanel(.nowPlaying, for: .trailing)
             state.compactMusicEnabled = false
+            state.hideSideSlots = true
+            state.handleSurfaceTap()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .home)
+            XCTAssertTrue(state.activityState.isVisible(.builtIn(.nowPlaying)))
+            state.presentNowPlaying()
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.nowPlaying)))
+            state.endSystemEmojiInteraction()
+            state.dismiss()
             state.setActiveModule(.calendar, userInitiated: true)
             state.moveModule(.weather, to: .nowPlaying)
             let reordered = state.orderedModules
@@ -408,6 +529,7 @@ final class PresentationBehaviorTests: XCTestCase {
             XCTAssertEqual(state.orderedModules, reordered)
             XCTAssertEqual(state.homePanels, [.weather, .calendar, .nowPlaying])
             XCTAssertTrue(state.compactMusicEnabled)
+            XCTAssertTrue(state.hideSideSlots)
             XCTAssertFalse(state.agentEnabled)
             XCTAssertEqual(state.compactPresentationModule, .builtIn(.calendar))
             session.restoreGroup(.moduleOrder)

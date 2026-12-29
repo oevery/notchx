@@ -54,18 +54,6 @@ struct PendingIslandEventsMenu: View {
     }
 }
 
-struct VolumeSettingsDetail: View {
-    var body: some View {
-        IslandEventSettings(module: .volumeHUD)
-    }
-}
-
-struct BatterySettingsDetail: View {
-    var body: some View {
-        IslandEventSettings(module: .battery)
-    }
-}
-
 struct ConnectivitySettingsDetail: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var manager = BluetoothManager.shared

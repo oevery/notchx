@@ -119,9 +119,9 @@ final class IslandPointerInputTests: XCTestCase {
         let b = IslandPointerRegion(frame: NSRect(x: -800, y: 760, width: 200, height: 40),
                                     screenFrame: NSRect(x: -1000, y: 0, width: 1000, height: 800))
         let point = NSPoint(x: -700, y: 800)
-        XCTAssertTrue(IslandPointerRegion.isHovering(at: point, regions: [a, b], keepingHover: false))
-        XCTAssertFalse(IslandPointerRegion.isHovering(at: point, regions: [a], keepingHover: true))
-        XCTAssertFalse(IslandPointerRegion.isHovering(at: point, regions: [], keepingHover: true))
+        XCTAssertEqual(IslandPointerRegion.hit(at: point, regions: [a, b], keepingHover: false)?.frame, b.frame)
+        XCTAssertNil(IslandPointerRegion.hit(at: point, regions: [a], keepingHover: true))
+        XCTAssertNil(IslandPointerRegion.hit(at: point, regions: [], keepingHover: true))
     }
 
     func testControllerSamplesRecoverMissingEnterAndExitWithoutSwiftUICallbacks() async throws {

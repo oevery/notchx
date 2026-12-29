@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class ShelfWindowTests: XCTestCase {
     private func withWindow(startOnShelf: Bool = false,
-                            _ body: (AppState, ShelfStore, IslandWindowController, NSWindow, [ShelfItem]) async throws -> Void) async throws {
+                            _ body: (AppState, ShelfStore, IslandWindowController, IslandPanel, [ShelfItem]) async throws -> Void) async throws {
         let domain = "app.notchx.tests.shelf-window.\(UUID())"
         let preferences = UserDefaults(suiteName: domain)!
         let state = AppState(preferenceStore: preferences)
@@ -48,7 +48,7 @@ final class ShelfWindowTests: XCTestCase {
                     try await settle(state, window)
                     let content = try XCTUnwrap(window.contentView)
                     let hosting = try XCTUnwrap(content.subviews.first)
-                    XCTAssertGreaterThanOrEqual(hosting.frame.height, state.currentSize.height, "hosting capacity: \(tab)")
+                    XCTAssertGreaterThanOrEqual(hosting.frame.height, window.viewport.layout(for: state).currentSize.height, "hosting capacity: \(tab)")
                     XCTAssertEqual(hosting.frame.maxY, content.bounds.maxY, accuracy: 0.5, "top anchor: \(tab)")
                     try assertVisible("island-module-navigation", in: window)
                     if tab == .module(.builtIn(.shelf)) {
@@ -117,7 +117,7 @@ final class ShelfWindowTests: XCTestCase {
                 state.dismiss()
                 try await settle(state, window)
                 XCTAssertEqual(state.currentState, .compact)
-                XCTAssertEqual(window.frame.size, state.windowSize(for: .compact))
+                XCTAssertEqual(window.frame.size, window.viewport.layout(for: state).windowSize(for: .compact))
                 XCTAssertEqual(hosting.frame.size, capacity, "Collapse must not shrink the backing canvas during a reversal")
                 XCTAssertEqual(hosting.frame.maxY, content.bounds.maxY, accuracy: 0.5)
                 state.presentFullExpandedModule(.shelf)
@@ -128,13 +128,13 @@ final class ShelfWindowTests: XCTestCase {
         }
     }
 
-    private func settle(_ state: AppState, _ window: NSWindow) async throws {
+    private func settle(_ state: AppState, _ window: IslandPanel) async throws {
         do {
             try await NativeUI.waitFor("full window presentation settles", in: window.contentView) {
-                !state.isSurfaceMotionActive && !state.suppressDismissScheduling && window.frame.size == state.windowSize
+                !state.isSurfaceMotionActive && !state.suppressDismissScheduling && window.frame.size == window.viewport.layout(for: state).windowSize
             }
         } catch {
-            print("Window settle diagnostics: state=\(state.currentState), tab=\(state.fullExpandedSelectedTab), motion=\(state.isSurfaceMotionActive), suppressed=\(state.suppressDismissScheduling), actual=\(window.frame.size), target=\(state.windowSize)")
+            print("Window settle diagnostics: state=\(state.currentState), tab=\(state.fullExpandedSelectedTab), motion=\(state.isSurfaceMotionActive), suppressed=\(state.suppressDismissScheduling), actual=\(window.frame.size), target=\(window.viewport.layout(for: state).windowSize)")
             throw error
         }
     }
@@ -148,7 +148,7 @@ final class ShelfWindowTests: XCTestCase {
             let approach = NSPoint(x: frame.midX, y: frame.minY - 40)
             XCTAssertTrue(region.contains(approach))
             XCTAssertFalse(frame.contains(approach), "Expand before content reaches the compact surface")
-            XCTAssertLessThan(region.width, state.size(for: .fullExpanded).width)
+            XCTAssertLessThan(region.width, window.viewport.layout(for: state).size(for: .fullExpanded).width)
             XCTAssertEqual(window.frame, frame)
             XCTAssertEqual(controller.windows.map(\.windowNumber), windows)
             let owner = UUID()

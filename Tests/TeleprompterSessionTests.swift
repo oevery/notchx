@@ -18,6 +18,7 @@ final class TeleprompterSessionTests: XCTestCase {
     func testShortcutPauseRestoresCompactMusicAndItsProgressTimer() throws {
         try withPreferences { preferences in
             let state = AppState(preferenceStore: preferences)
+            let viewport = IslandViewport()
             state.teleprompterEnabled = true
             let music = NowPlayingManager.shared
             let oldMedia = (music.title, music.providerStatus, music.isPlaying)
@@ -48,12 +49,12 @@ final class TeleprompterSessionTests: XCTestCase {
             manager.play()
             state.dismiss()
             XCTAssertTrue(manager.isPlaying)
-            XCTAssertEqual(state.layout.compactModule, .builtIn(.teleprompter))
+            XCTAssertEqual(viewport.layout(for: state).compactModule, .builtIn(.teleprompter))
             XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
             let action = try XCTUnwrap(shortcuts.action)
             action(.pause)
             XCTAssertFalse(manager.isPlaying)
-            XCTAssertEqual(state.layout.compactModule, .builtIn(.nowPlaying))
+            XCTAssertEqual(viewport.layout(for: state).compactModule, .builtIn(.nowPlaying))
             XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
         }
     }

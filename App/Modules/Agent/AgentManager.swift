@@ -20,6 +20,7 @@ final class AgentManager: ObservableObject {
     @Published private(set) var interaction = AgentInteractionSnapshot()
     @Published private(set) var selectedSessionID: AgentSessionID?
     @Published private(set) var panel = AgentPanelState()
+    private var visiblePanels: Set<UUID> = []
     @Published private(set) var attentionRequestID: String?
     @Published private(set) var messageDrafts: [AgentSessionID: AgentMessageDraft] = [:]
     private var messageTasks: [AgentSessionID: Task<Void, Never>] = [:]
@@ -191,15 +192,40 @@ final class AgentManager: ObservableObject {
         guard interaction.approvals.contains(where: { $0.id == id }) else { return }
         panel.route = .approval(id)
     }
-    func setPanelEditing(_ editing: Bool) {
-        panel.isEditing = editing
-        if !editing { reconcilePanel() }
+    func setPanelVisible(_ visible: Bool, owner: UUID) {
+        if visible {
+            visiblePanels.insert(owner)
+        } else if visiblePanels.remove(owner) != nil {
+            if visiblePanels.isEmpty { leavePanel() }
+            else { setListInteracting(false, owner: owner) }
+        }
     }
-    func setListInteracting(_ interacting: Bool) {
-        panel.isListInteracting = interacting
-        if !interacting { reconcilePanel() }
+
+    func setPanelEditing(_ editing: Bool, owner: UUID) {
+        if editing {
+            panel.editingOwner = owner
+        } else if panel.editingOwner == owner {
+            panel.editingOwner = nil
+            reconcilePanel()
+        }
     }
-    func leavePanel() { panel.isEditing = false; panel.isListInteracting = false; panel.prefersSessionList = false; panel.route = .sessions; reconcilePanel() }
+
+    func setListInteracting(_ interacting: Bool, owner: UUID) {
+        guard panel.listInteractionOwners.contains(owner) != interacting else { return }
+        if interacting { panel.listInteractionOwners.insert(owner) }
+        else {
+            panel.listInteractionOwners.remove(owner)
+            reconcilePanel()
+        }
+    }
+
+    func leavePanel() {
+        panel.editingOwner = nil
+        panel.listInteractionOwners.removeAll()
+        panel.prefersSessionList = false
+        panel.route = .sessions
+        reconcilePanel()
+    }
 
     func refreshConnection() { (source as? AgentInteractiveSource)?.refreshConnection() }
 

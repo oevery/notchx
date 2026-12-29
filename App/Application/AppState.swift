@@ -216,10 +216,7 @@ final class AppState: ObservableObject {
     /// Set by IslandWindowController during overshoot animations to prevent
     /// hover-triggered dismiss from firing while the window frame is resizing.
     var suppressDismissScheduling: Bool = false
-    @Published private(set) var presentationScreenFrame: NSRect = .zero
-    @Published private(set) var presentationVisibleFrame: NSRect = .zero
-    @Published private(set) var presentationHasNotch: Bool = false
-    @Published private(set) var presentationNotchRect: NSRect? = nil
+    @Published private(set) var hasNotchedTarget = false
     let moduleConfiguration: ModuleConfiguration
     let automation: AutomationController
     var nowPlayingEnabled: Bool {
@@ -756,17 +753,6 @@ final class AppState: ObservableObject {
         presentFullExpandedModule(.agent)
     }
 
-    @Published private(set) var agentPanelContentHeight: CGFloat = 220
-
-    func updateAgentPanelContentHeight(_ height: CGFloat) {
-        guard height.isFinite, height > 0 else { return }
-        let next = max(100, ceil(height))
-        guard abs(next - agentPanelContentHeight) > 0.5 else { return }
-        // Content supplies its final natural height, never animated estimates.
-        // Only the host interpolates the resulting viewport, without bounce.
-        withAnimation(motion.resize) { agentPanelContentHeight = next }
-    }
-
     func presentFullExpandedModule(_ module: ModuleType) {
         guard !isKeyboardCleaningActive else { return }
         guard isModuleEnabled(module) else { return }
@@ -837,19 +823,18 @@ final class AppState: ObservableObject {
     }
 
     func handleHoverChange(_ hovering: Bool) {
-        let wasHovering = isHovering
-        if hovering != wasHovering { isHovering = hovering }
+        if hovering != isHovering { isHovering = hovering }
         if !hovering { hoverActivationAwaitsMovement = false }
-        if hovering && !wasHovering { performNotchEntryHapticIfNeeded() }
         reconcileIslandInteraction()
     }
 
-    func handlePointerSample(hovering: Bool, moved: Bool, leftButtonDown: Bool? = nil) {
+    func handlePointerSample(hovering: Bool, moved: Bool, leftButtonDown: Bool? = nil, overNotch: Bool = false) {
         // A proven physical release ends all targets of that drag, even if a
         // native drag loop omitted mouse-up or SwiftUI never sent target-exit.
         // Import completion remains independent and never releases these holds.
         if leftButtonDown == false, isShelfDragActive { cancelShelfDragPresentation() }
         if moved { hoverActivationAwaitsMovement = false }
+        if hovering, !isHovering, overNotch { performNotchEntryHapticIfNeeded() }
         handleHoverChange(hovering)
     }
 
@@ -1066,19 +1051,9 @@ final class AppState: ObservableObject {
         if currentState != .fullExpanded || !lockFullExpandedInPlace { collapseIsland() }
     }
 
-    func updatePresentationContext(screen: NSScreen?) {
-        guard let screen else {
-            presentationScreenFrame = .zero
-            presentationVisibleFrame = .zero
-            presentationHasNotch = false
-            presentationNotchRect = nil
-            return
-        }
-
-        presentationScreenFrame = screen.frame
-        presentationVisibleFrame = screen.visibleFrame
-        presentationHasNotch = ScreenDetector.hasNotch(screen: screen)
-        presentationNotchRect = ScreenDetector.notchRect(screen: screen)
+    func updateDisplayTargets(_ screens: [IslandScreenGeometry]) {
+        let hasNotch = screens.contains(where: \.hasNotch)
+        if hasNotchedTarget != hasNotch { hasNotchedTarget = hasNotch }
     }
 
     private func scheduleHoverActivation() {
@@ -1370,8 +1345,7 @@ final class AppState: ObservableObject {
     }
 
     private func performNotchEntryHapticIfNeeded() {
-        guard presentationHasNotch,
-              currentState == .compact,
+        guard currentState == .compact,
               Date().timeIntervalSince(lastNotchEntryHapticDate) > 0.6 else {
             return
         }

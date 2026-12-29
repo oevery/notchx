@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct NowPlayingCompactView: View {
+    let wide: Bool
     @EnvironmentObject var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var manager = NowPlayingManager.shared
@@ -12,7 +13,7 @@ struct NowPlayingCompactView: View {
                 .buttonStyle(.plain)
                 .help(L10n.text("Open playback page"))
 
-            if appState.usesWideCompactLayout && !manager.title.isEmpty {
+            if wide && !manager.title.isEmpty {
                 Button(action: appState.presentNowPlaying) {
                     Text(manager.title)
                         .contentTransition(.opacity)
@@ -31,7 +32,7 @@ struct NowPlayingCompactView: View {
     }
 
     private var compactArtSize: CGFloat {
-        appState.usesWideCompactLayout ? 22 : 24
+        wide ? 22 : 24
     }
 
     private var albumHint: some View {

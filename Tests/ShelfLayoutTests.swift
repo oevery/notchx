@@ -220,24 +220,25 @@ final class ShelfLayoutTests: XCTestCase {
         defer { preferences.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: preferences)
         defer { state.cancelAutoDismiss(); state.cancelFullExpandedDismiss() }
-        let normal = state.contentSize(for: .fullExpanded)
+        let viewport = IslandViewport()
+        let normal = viewport.layout(for: state).contentSize(for: .fullExpanded)
         state.presentFullExpandedModule(.shelf)
-        XCTAssertGreaterThan(state.contentSize(for: .fullExpanded).height, normal.height + 150)
-        XCTAssertEqual(state.contentSize(for: .compact), Constants.nonNotchCompactSize)
-        XCTAssertEqual(state.contentSize(for: .expanded), Constants.expandedSize)
+        XCTAssertGreaterThan(viewport.layout(for: state).contentSize(for: .fullExpanded).height, normal.height + 150)
+        XCTAssertEqual(viewport.layout(for: state).contentSize(for: .compact), Constants.nonNotchCompactSize)
+        XCTAssertEqual(viewport.layout(for: state).contentSize(for: .expanded), Constants.expandedSize)
         state.selectFullExpandedTab(.home)
-        XCTAssertEqual(state.contentSize(for: .fullExpanded), normal)
+        XCTAssertEqual(viewport.layout(for: state).contentSize(for: .fullExpanded), normal)
         state.selectFullExpandedTab(.module(.builtIn(.shelf)))
         state.shelfEnabled = false
-        XCTAssertEqual(state.contentSize(for: .fullExpanded), normal)
+        XCTAssertEqual(viewport.layout(for: state).contentSize(for: .fullExpanded), normal)
         for inline in [false, true] {
             XCTAssertLessThanOrEqual(FullExpandedLayout.shelfContentHeight(inlineToolbar: inline, availableHeight: 240), 240)
             XCTAssertGreaterThan(FullExpandedLayout.shelfContentHeight(inlineToolbar: inline, availableHeight: 900), 300)
         }
         state.shelfEnabled = true
-        state.updatePresentationContext(screen: NSScreen.main)
         if let screen = NSScreen.main {
-            XCTAssertLessThanOrEqual(state.windowSize(for: .fullExpanded).height, screen.frame.maxY - screen.visibleFrame.minY)
+            viewport.updateScreen(IslandScreenGeometry(screen: screen))
+            XCTAssertLessThanOrEqual(viewport.layout(for: state).windowSize(for: .fullExpanded).height, screen.frame.maxY - screen.visibleFrame.minY)
         }
     }
 

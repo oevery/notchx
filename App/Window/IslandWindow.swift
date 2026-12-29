@@ -1,6 +1,7 @@
 import AppKit
 
 final class IslandPanel: NSPanel {
+    let viewport: IslandViewport
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     private static let showInScreenRecordingsDefaultsKey = "general.showInScreenRecordings"
@@ -31,17 +32,10 @@ final class IslandPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    init() {
-        let initialCompactSize = ScreenDetector.primaryScreen
-            .flatMap(ScreenDetector.compactIslandMetrics(screen:))?
-            .size ?? Constants.compactSize
-
+    init(geometry: IslandScreenGeometry = IslandScreenGeometry()) {
+        viewport = IslandViewport(screen: geometry)
         super.init(
-            contentRect: NSRect(
-                x: 0, y: 0,
-                width: initialCompactSize.width,
-                height: initialCompactSize.height
-            ),
+            contentRect: NSRect(origin: .zero, size: Constants.compactSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false

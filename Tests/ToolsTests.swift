@@ -369,7 +369,6 @@ final class ToolsTests: XCTestCase {
             state.presentationPreferences.idleContent = .battery
             state.agentEnabled = false
             state.nowPlayingEnabled = false
-            state.updatePresentationContext(screen: nil)
             state.keepAwakeDuration = .custom
             state.keepAwakeCustomMinutes = 37
             state.presentFullExpandedModule(.tools)
@@ -507,7 +506,7 @@ final class ToolsTests: XCTestCase {
             UserDefaults.standard.set(language, forKey: L10n.preferenceKey)
             try await withToolsAsync { manager, state, keyboard in
                 state.presentFullExpandedModule(.tools)
-                let contentWidth = Constants.fullExpandedSize.width - 2 * state.contentHorizontalPadding - 16
+                let contentWidth = Constants.fullExpandedSize.width - 2 * IslandViewport().layout(for: state).contentHorizontalPadding - 16
                 for variant in ["tools", "custom", "forever", "permission", "locked"] {
                     manager.endCleaning()
                     manager.stopKeepingAwake()

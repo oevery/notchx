@@ -38,11 +38,11 @@ final class IslandMotionTests: XCTestCase {
             defaults.removePersistentDomain(forName: domain)
         }
         await waitUntil { !state.isSurfaceMotionActive && !state.suppressDismissScheduling }
-        state.updateAgentPanelContentHeight(400)
-        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == state.windowSize }
+        window.viewport.measureAgentPanel(400)
+        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize }
         let expanded = window.frame.size
         let gate = UUID(), held = state.beginSurfaceMotion(owner: gate)
-        state.updateAgentPanelContentHeight(150)
+        window.viewport.measureAgentPanel(150)
         await NativeUI.drainMainQueue()
         for _ in 0..<8 {
             window.contentView?.layoutSubtreeIfNeeded()
@@ -50,11 +50,11 @@ final class IslandMotionTests: XCTestCase {
             XCTAssertTrue(state.isSurfaceMotionActive)
             try await Task.sleep(for: .milliseconds(10))
         }
-        state.updateAgentPanelContentHeight(250)
+        window.viewport.measureAgentPanel(250)
         await NativeUI.drainMainQueue()
         XCTAssertGreaterThanOrEqual(window.frame.height, expanded.height)
         state.finishSurfaceMotion(owner: gate, token: held)
-        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == state.windowSize }
+        await waitUntil { !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize }
         XCTAssertLessThan(window.frame.height, expanded.height)
         XCTAssertFalse(state.suppressDismissScheduling)
     }
@@ -172,14 +172,14 @@ final class IslandMotionTests: XCTestCase {
         state.presentNowPlaying()
         await waitUntil { !state.isSurfaceMotionActive && !state.suppressDismissScheduling }
         XCTAssertEqual(state.currentState, .fullExpanded)
-        XCTAssertGreaterThan(window.frame.height, state.windowSize(for: .compact).height)
+        XCTAssertGreaterThan(window.frame.height, window.viewport.layout(for: state).windowSize(for: .compact).height)
 
         state.dismiss()
         await waitUntil {
-            !state.isSurfaceMotionActive && window.frame.size == state.windowSize
+            !state.isSurfaceMotionActive && window.frame.size == window.viewport.layout(for: state).windowSize
         }
         XCTAssertEqual(state.currentState, .compact)
-        XCTAssertEqual(window.frame.size, state.windowSize(for: .compact))
+        XCTAssertEqual(window.frame.size, window.viewport.layout(for: state).windowSize(for: .compact))
         XCTAssertFalse(state.suppressDismissScheduling)
 
         // A subsequent expansion must schedule a real dismissal, rather than
@@ -189,10 +189,10 @@ final class IslandMotionTests: XCTestCase {
         state.presentNowPlaying()
         await waitUntil {
             state.currentState == .compact && !state.isSurfaceMotionActive &&
-                window.frame.size == state.windowSize(for: .compact)
+                window.frame.size == window.viewport.layout(for: state).windowSize(for: .compact)
         }
         XCTAssertEqual(state.currentState, .compact)
-        XCTAssertEqual(window.frame.size, state.windowSize(for: .compact))
+        XCTAssertEqual(window.frame.size, window.viewport.layout(for: state).windowSize(for: .compact))
         XCTAssertFalse(state.suppressDismissScheduling)
     }
 

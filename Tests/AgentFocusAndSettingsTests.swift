@@ -25,11 +25,13 @@ private final class AgentFocusFixtureSource: AgentInteractiveSource {
 @MainActor
 private struct AgentFocusFixture: View {
     @ObservedObject var state: AppState
+    @StateObject private var viewport = IslandViewport()
     let manager: AgentManager
     let outsideAction: () -> Void
     var body: some View {
         VStack {
             AgentFullExpandedView(manager: manager)
+                .environmentObject(viewport)
                 .environment(\.islandContentActive, state.currentState == .fullExpanded)
                 .frame(height: 320)
             Button("Elsewhere", action: outsideAction).accessibilityIdentifier("focus-outside-button")

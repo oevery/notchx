@@ -86,6 +86,8 @@ struct AgentExpandedView: View {
 
 struct AgentFullExpandedView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var viewport: IslandViewport
+    @State private var panelID = UUID()
     @Environment(\.islandContentActive) private var contentActive
     @Environment(\.islandMotion) private var motion
     @ObservedObject private var manager: AgentManager
@@ -153,10 +155,11 @@ struct AgentFullExpandedView: View {
         }
         .onChange(of: focusedRow) { _, _ in updateListInteraction() }
         .onPreferenceChange(AgentPanelContentHeightKey.self) { measurements in
-            if contentActive { appState.updateAgentPanelContentHeight(measurements.total) }
+            if contentActive { viewport.measureAgentPanel(measurements.total) }
         }
-        .onDisappear { manager.leavePanel() }
-        .onChange(of: contentActive) { _, active in if !active { manager.leavePanel() } }
+        .onAppear { manager.setPanelVisible(contentActive, owner: panelID) }
+        .onDisappear { manager.setPanelVisible(false, owner: panelID) }
+        .onChange(of: contentActive) { _, active in manager.setPanelVisible(active, owner: panelID) }
         // Natural content is laid out at its destination size. Interpolating
         // each measured row would feed intermediate heights back into the host.
         .modifier(IslandNaturalLayout())
@@ -211,7 +214,7 @@ struct AgentFullExpandedView: View {
             }
         }
         .onHover { hoveringList = $0; updateListInteraction() }
-        .onDisappear { hoveringList = false; focusedRow = nil; manager.setListInteracting(false) }
+        .onDisappear { hoveringList = false; focusedRow = nil; manager.setListInteracting(false, owner: panelID) }
     }
     private func sessionRows(_ groups: [AgentSessionGroup]) -> some View {
             ForEach(groups) { group in
@@ -236,7 +239,9 @@ struct AgentFullExpandedView: View {
                 .accessibilityIdentifier("agent-select-" + group.id.sessionID)
             }
     }
-    private func updateListInteraction() { manager.setListInteracting(hoveringList || focusedRow != nil) }
+    private func updateListInteraction() {
+        manager.setListInteracting(contentActive && (hoveringList || focusedRow != nil), owner: panelID)
+    }
 
     private func detail(_ group: AgentSessionGroup) -> some View {
         let context = manager.interaction.contexts[group.id]
@@ -402,8 +407,10 @@ struct AgentMessageComposer: View {
         }
         .onChange(of: isFocused) { _, focused in
             if focused && contentActive {
-                manager.setPanelEditing(true)
-                if interactionToken == nil { interactionToken = appState.beginControlInteraction(for: .agent) }
+                guard interactionToken == nil else { return }
+                let token = appState.beginControlInteraction(for: .agent)
+                interactionToken = token
+                manager.setPanelEditing(true, owner: token.id)
             } else { releaseEditing() }
         }
         .onChange(of: contentActive) { _, active in if !active { releaseEditing() } }
@@ -414,8 +421,10 @@ struct AgentMessageComposer: View {
     private func submit(_ mode: AgentMessageMode) { manager.sendMessage(to: sessionID, mode: mode) }
     private func releaseEditing() {
         isFocused = false
-        if let token = interactionToken { interactionToken = nil; appState.endControlInteraction(token) }
-        if manager.panel.isEditing { manager.setPanelEditing(false) }
+        guard let token = interactionToken else { return }
+        interactionToken = nil
+        appState.endControlInteraction(token)
+        manager.setPanelEditing(false, owner: token.id)
     }
 }
 

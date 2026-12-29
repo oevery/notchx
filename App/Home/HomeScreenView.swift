@@ -1,58 +1,31 @@
 import SwiftUI
 
 struct HomeScreenView: View {
-    @EnvironmentObject private var appState: AppState
+    let panels: [HomePanel]
+    let weatherPreferences: WeatherPreferences
 
     var body: some View {
-        let panels = visiblePanels
-
         Group {
-            switch panels.count {
-            case 0:
+            if panels.isEmpty {
                 IslandEmptyState(
                     icon: "square.grid.2x2",
                     title: Text("No home modules enabled"),
                     subtitle: Text("Enable modules in Settings to show them here."),
                     fillsAvailableSpace: true
                 )
-            case 3:
-                threePanelLayout
-            default:
-                evenLayout(panels: panels)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(panels.enumerated()), id: \.element.id) { index, panel in
+                        let width = preferredWidth(for: panel)
+                        panelView(for: panel)
+                            .frame(width: width, alignment: .topLeading)
+                            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .topLeading)
+                        if index < panels.count - 1 { homeDivider }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var visiblePanels: [HomePanel] {
-        appState.homePanels
-    }
-
-    private var threePanelLayout: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ForEach(Array(visiblePanels.enumerated()), id: \.element.id) { index, panel in
-                panelView(for: panel)
-                    .frame(width: preferredWidth(for: panel), alignment: .topLeading)
-                    .frame(maxWidth: panel == .calendar ? .infinity : nil, alignment: .topLeading)
-
-                if index < visiblePanels.count - 1 {
-                    homeDivider
-                }
-            }
-        }
-    }
-
-    private func evenLayout(panels: [HomePanel]) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            ForEach(Array(panels.enumerated()), id: \.element.id) { index, panel in
-                panelView(for: panel)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                if index < panels.count - 1 {
-                    homeDivider
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -65,7 +38,7 @@ struct HomeScreenView: View {
         case .calendar:
             HomeCalendarPanel()
         case .weather:
-            HomeWeatherPanel(preferences: appState.weatherPreferences)
+            HomeWeatherPanel(preferences: weatherPreferences)
         }
     }
 
@@ -79,9 +52,9 @@ struct HomeScreenView: View {
     private func preferredWidth(for panel: HomePanel) -> CGFloat? {
         switch panel {
         case .nowPlaying:
-            return visiblePanels.count == 3 ? 228 : nil
+            return panels.count == 3 ? 228 : nil
         case .weather:
-            return visiblePanels.count == 3 ? 150 : nil
+            return panels.count == 3 ? 150 : nil
         case .calendar, .none:
             return nil
         }

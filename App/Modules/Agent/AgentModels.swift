@@ -294,8 +294,10 @@ struct AgentPanelState: Equatable {
     var route = AgentPanelRoute.sessions
     var prefersSessionList = false
     var order: [AgentSessionID] = []
-    var isEditing = false
-    var isListInteracting = false
+    var editingOwner: UUID?
+    var listInteractionOwners: Set<UUID> = []
+    var isEditing: Bool { editingOwner != nil }
+    var isListInteracting: Bool { !listInteractionOwners.isEmpty }
     private var seenApprovals: [String] = []
     private var pendingAttention: [String] = []
     private var shownInputs: [String] = []

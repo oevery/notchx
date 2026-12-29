@@ -6,24 +6,30 @@ struct IslandContainerView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Namespace private var artworkNamespace
-    @State private var motionOwner = UUID()
+    @ObservedObject private var viewport: IslandViewport
     @State private var renderedSurface: SurfaceGeometry?
     @State private var isShelfDropTargeted = false
     @State private var shelfDragEndWorkItem: DispatchWorkItem?
 
-    init(shelf: ShelfStore? = nil) { self.shelf = shelf }
+    init(viewport: IslandViewport, shelf: ShelfStore? = nil) {
+        self.viewport = viewport
+        self.shelf = shelf
+    }
 
     var body: some View {
-        let layout = appState.layout
+        let layout = viewport.layout(for: appState)
         let targetSurface = SurfaceGeometry(layout)
         ZStack(alignment: .top) {
-            islandSurface(layout: layout, surface: renderedSurface ?? targetSurface)
+            if viewport.isActive {
+                islandSurface(layout: layout, surface: renderedSurface ?? targetSurface)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The island surface is locally dark; native popovers set their own appearance.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
         .basicControlSize(.regular)
+        .environmentObject(viewport)
         .notchXLocalized()
         .environment(\.playbackArtworkNamespace, artworkNamespace)
         .environment(\.playbackArtworkTrackID, appState.playbackArtworkTrackID)
@@ -33,26 +39,30 @@ struct IslandContainerView: View {
             state: layout.currentState, module: layout.currentState == .compact ? layout.compactModule : layout.activeModule,
             tab: layout.tab))
         .onAppear {
+            viewport.renderedSize = targetSurface.size
             renderedSurface = targetSurface
             Task { @MainActor in appState.settleInitialSurface() }
         }
-        .onChange(of: targetSurface) { _, target in transitionSurface(to: target) }
+        .onChange(of: targetSurface) { _, target in
+            if viewport.isActive { transitionSurface(to: target) }
+        }
+        .onChange(of: viewport.isActive) { _, active in
+            viewport.renderedSize = active ? targetSurface.size : nil
+            renderedSurface = active ? targetSurface : nil
+            if !active { resetDropTarget() }
+        }
         .onDisappear {
+            viewport.renderedSize = nil
             renderedSurface = nil
-            shelfDragEndWorkItem?.cancel()
-            shelfDragEndWorkItem = nil
-            appState.endShelfDragPresentation(owner: motionOwner)
-            appState.removeSurfaceMotion(owner: motionOwner)
+            resetDropTarget()
+            appState.endShelfDragPresentation(owner: viewport.owner)
+            appState.removeSurfaceMotion(owner: viewport.owner)
         }
         .onChange(of: isShelfDropTargeted) { _, isTargeted in
             handleShelfDropTargetChange(isTargeted)
         }
         .onChange(of: appState.isShelfDragActive) { _, active in
-            if !active {
-                shelfDragEndWorkItem?.cancel()
-                shelfDragEndWorkItem = nil
-                isShelfDropTargeted = false
-            }
+            if !active { resetDropTarget() }
         }
     }
 
@@ -80,13 +90,10 @@ struct IslandContainerView: View {
         .modifier(IslandSurfaceSwipeModifier(
             enabled: appState.islandSurfaceSwipeEnabled,
             suppressGesture: !appState.canHandleIslandSurfaceGesture,
-            isCompact: appState.currentState == .compact,
-            onTrackpad: { handleHorizontalSwipe($0) },
+            onTrackpad: { appState.handleHorizontalSwipe(forward: $0 == .left) },
             onDragEnded: { handleSwipe(value: $0) }
         ))
-        .onTapGesture {
-            handleSurfaceTap()
-        }
+        .onTapGesture(perform: appState.handleSurfaceTap)
         .gesture(
             LongPressGesture(minimumDuration: 0.5)
                 .onEnded { _ in
@@ -95,8 +102,10 @@ struct IslandContainerView: View {
                 }
         )
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isShelfDropTargeted) { providers in
-            guard appState.shelfEnabled else { return false }
+            guard viewport.isActive, appState.shelfEnabled else { return false }
+            let revision = appState.presentationRevision
             return (shelf ?? .shared).handleDrop(providers: providers) { _ in
+                guard viewport.isActive, appState.presentationRevision == revision else { return }
                 appState.presentShelfAfterDrop()
             }
         }
@@ -178,6 +187,7 @@ struct IslandContainerView: View {
     }
 
     private func transitionSurface(to target: SurfaceGeometry) {
+        viewport.renderedSize = target.size
         guard let previous = renderedSurface else {
             renderedSurface = target
             Task { @MainActor in appState.settleInitialSurface() }
@@ -186,11 +196,11 @@ struct IslandContainerView: View {
         guard previous != target else { return }
         let animation = previous.state == target.state ? appState.motion.resize
             : target.state == .compact ? appState.motion.collapse : appState.motion.surface
-        let token = appState.beginSurfaceMotion(owner: motionOwner)
+        let token = appState.beginSurfaceMotion(owner: viewport.owner)
         withAnimation(animation, completionCriteria: .removed) {
             renderedSurface = target
         } completion: {
-            Task { @MainActor in appState.finishSurfaceMotion(owner: motionOwner, token: token) }
+            Task { @MainActor in appState.finishSurfaceMotion(owner: viewport.owner, token: token) }
         }
     }
 
@@ -290,84 +300,35 @@ struct IslandContainerView: View {
         guard velocity > 35 || abs(horizontal) > 14 || abs(vertical) > 18 else { return }
 
         if abs(horizontal) > abs(vertical) {
-            if appState.currentState != .compact {
-                handleHorizontalSwipe(horizontal > 0 ? .right : .left)
-            }
+            appState.handleHorizontalSwipe(forward: horizontal < 0)
+        } else if vertical < 0 {
+            appState.open()
         } else {
-            if vertical < 0 {
-                if appState.currentState != .fullExpanded {
-                    appState.open()
-                }
-            } else {
-                appState.dismiss()
-            }
+            appState.dismiss()
         }
-    }
-
-    private func handleHorizontalSwipe(_ direction: SwipeDirection) {
-        guard appState.canHandleIslandSurfaceGesture else { return }
-        if appState.currentState == .expanded && appState.activeBuiltInModule == .nowPlaying {
-            NowPlayingManager.shared.skipTrack(forward: direction == .left)
-        } else {
-            appState.cycleModule(forward: direction == .left)
-        }
-    }
-
-    private func handleSurfaceTap() {
-        guard appState.canHandleIslandSurfaceGesture else { return }
-        if handleNotificationTapIfNeeded() {
-            return
-        }
-
-        switch appState.currentState {
-        case .compact, .expanded:
-            if appState.compactPresentationModule == .builtIn(.nowPlaying) {
-                appState.presentNowPlaying()
-            } else if appState.compactPresentationModule == .builtIn(.tools) {
-                appState.presentFullExpandedModule(.tools)
-            } else {
-                appState.open()
-            }
-        case .fullExpanded:
-            break
-        }
-    }
-
-    private func handleNotificationTapIfNeeded() -> Bool {
-        guard appState.activeBuiltInModule == .notifications,
-              let notification = NotificationManager.shared.latestNotification else {
-            return false
-        }
-
-        if notification.tapAction != nil {
-            NotificationManager.shared.activateNotification(notification)
-            return true
-        }
-
-        if appState.currentState != .fullExpanded {
-            appState.setActiveModule(.notifications, userInitiated: true)
-            appState.fullyExpand()
-            return true
-        }
-
-        return false
     }
 
     // MARK: - Shelf Drop
 
+    private func resetDropTarget() {
+        shelfDragEndWorkItem?.cancel()
+        shelfDragEndWorkItem = nil
+        isShelfDropTargeted = false
+    }
+
     private func handleShelfDropTargetChange(_ isTargeted: Bool) {
-        guard appState.shelfEnabled else { return }
+        guard viewport.isActive, appState.shelfEnabled else { return }
 
         if isTargeted {
             shelfDragEndWorkItem?.cancel()
             shelfDragEndWorkItem = nil
-            appState.beginShelfDragPresentation(owner: motionOwner)
+            appState.beginShelfDragPresentation(owner: viewport.owner)
             return
         }
 
         let workItem = DispatchWorkItem {
             guard !isShelfDropTargeted else { return }
-            appState.endShelfDragPresentation(owner: motionOwner)
+            appState.endShelfDragPresentation(owner: viewport.owner)
             shelfDragEndWorkItem = nil
         }
         shelfDragEndWorkItem?.cancel()
@@ -380,7 +341,6 @@ struct IslandContainerView: View {
 private struct IslandSurfaceSwipeModifier: ViewModifier {
     let enabled: Bool
     let suppressGesture: Bool
-    let isCompact: Bool
     let onTrackpad: (SwipeDirection) -> Void
     let onDragEnded: (DragGesture.Value) -> Void
 
@@ -388,10 +348,7 @@ private struct IslandSurfaceSwipeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             content
-                .onTrackpadSwipe { direction in
-                    guard !isCompact else { return }
-                    onTrackpad(direction)
-                }
+                .onTrackpadSwipe(perform: onTrackpad)
                 .gesture(
                     DragGesture(minimumDistance: 8)
                         .onEnded { value in

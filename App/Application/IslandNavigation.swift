@@ -42,3 +42,32 @@ struct IslandNavigation: Equatable {
         if case .module(.builtIn(let module)) = tab, !enabled.contains(module) { tab = .home }
     }
 }
+
+extension AppState {
+    func handleSurfaceTap() {
+        guard canHandleIslandSurfaceGesture, currentState != .fullExpanded else { return }
+        let visible = currentState == .compact ? compactPresentationModule : activeModule
+        switch visible {
+        case .builtIn(.nowPlaying):
+            presentNowPlaying()
+        case .builtIn(.tools):
+            presentFullExpandedModule(.tools)
+        case .builtIn(.notifications):
+            let notifications = NotificationManager.shared
+            guard let notification = notifications.latestNotification else { open(); return }
+            if notification.tapAction != nil { notifications.activateNotification(notification) }
+            else { presentNotificationsFullExpanded() }
+        default:
+            open()
+        }
+    }
+
+    func handleHorizontalSwipe(forward: Bool) {
+        guard canHandleIslandSurfaceGesture, currentState != .compact else { return }
+        if currentState == .expanded, activeBuiltInModule == .nowPlaying {
+            NowPlayingManager.shared.skipTrack(forward: forward)
+        } else {
+            cycleModule(forward: forward)
+        }
+    }
+}

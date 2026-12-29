@@ -19,13 +19,14 @@ private final class AgentViewFixtureSource: AgentInteractiveSource {
 @MainActor
 private struct AgentMeasuredViewport: View {
     @ObservedObject var state: AppState
+    @ObservedObject var viewport: IslandViewport
     let manager: AgentManager
     let maximumHeight: CGFloat
     var body: some View {
-        AgentFullExpandedView(manager: manager).environmentObject(state).notchXLocalized()
+        AgentFullExpandedView(manager: manager).environmentObject(viewport).environmentObject(state).notchXLocalized()
             .padding(.horizontal, 8).padding(.bottom, FullExpandedLayout.moduleBottomPadding)
             .padding(.horizontal, 32).padding(.top, FullExpandedLayout.shoulderTopPadding).padding(.bottom, FullExpandedLayout.bottomPadding)
-            .frame(width: 658, height: FullExpandedLayout.agentContentHeight(measuredHeight: state.agentPanelContentHeight,
+            .frame(width: 658, height: FullExpandedLayout.agentContentHeight(measuredHeight: viewport.agentPanelContentHeight,
                 inlineToolbar: false, availableHeight: maximumHeight))
             .frame(maxHeight: .infinity, alignment: .top)
     }
@@ -96,7 +97,8 @@ final class AgentInteractionViewTests: XCTestCase {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let view = NSHostingView(rootView: AgentMeasuredViewport(state: state, manager: manager, maximumHeight: 420))
+        let viewport = IslandViewport()
+        let view = NSHostingView(rootView: AgentMeasuredViewport(state: state, viewport: viewport, manager: manager, maximumHeight: 420))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 658, height: 600), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.contentView = nil; window.close() }
@@ -107,7 +109,7 @@ final class AgentInteractionViewTests: XCTestCase {
         XCTAssertLessThan(header.width, 220, "Trailing blank space must not be part of the toggle")
         XCTAssertLessThanOrEqual(header.maxY, liveFrame.minY + 1)
         XCTAssertNil(NativeUI.find(in: view, id: rowID))
-        let collapsedHeight = state.agentPanelContentHeight
+        let collapsedHeight = viewport.agentPanelContentHeight
         window.orderFront(nil)
         try NativeUI.click(at: NSPoint(x: window.frame.maxX - 50, y: header.midY), in: window)
         await NativeUI.drainMainQueue()
@@ -120,11 +122,11 @@ final class AgentInteractionViewTests: XCTestCase {
         for _ in 0..<3 {
             XCTAssertEqual(toggle.accessibilityPerformPress?(), true)
             _ = try await NativeUI.waitForElement(in: view, id: rowID)
-            try await NativeUI.waitFor("idle rows increase natural height", in: view) { state.agentPanelContentHeight > collapsedHeight + 30 }
+            try await NativeUI.waitFor("idle rows increase natural height", in: view) { viewport.agentPanelContentHeight > collapsedHeight + 30 }
             XCTAssertEqual(try NativeUI.frame(in: view, id: "agent-toggle-idle").maxY, header.maxY, accuracy: 1)
             XCTAssertEqual(toggle.accessibilityPerformPress?(), true)
             try await NativeUI.waitFor("idle rows collapse without leaving estimated height", in: view) {
-                abs(state.agentPanelContentHeight - collapsedHeight) < 1 && NativeUI.find(in: view, id: rowID) == nil
+                abs(viewport.agentPanelContentHeight - collapsedHeight) < 1 && NativeUI.find(in: view, id: rowID) == nil
             }
             XCTAssertEqual(try NativeUI.frame(in: view, id: "agent-toggle-idle").maxY, header.maxY, accuracy: 1)
         }
@@ -167,7 +169,8 @@ final class AgentInteractionViewTests: XCTestCase {
         }
         state.holdPresentation(for: .builtIn(.agent))
         state.open()
-        let view = NSHostingView(rootView: IslandContainerView().environmentObject(state))
+        let viewport = IslandViewport()
+        let view = NSHostingView(rootView: IslandContainerView(viewport: viewport).environmentObject(state))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 650), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.contentView = nil; window.close() }
@@ -189,7 +192,7 @@ final class AgentInteractionViewTests: XCTestCase {
         // the actual control must already occupy the compact top band.
         let provider = try await NativeUI.waitForElement(in: view, id: "agent-compact-provider")
         let control = try XCTUnwrap(provider.accessibilityFrame?())
-        XCTAssertGreaterThanOrEqual(control.minY, window.frame.maxY - state.size(for: .compact).height - 1)
+        XCTAssertGreaterThanOrEqual(control.minY, window.frame.maxY - viewport.layout(for: state).size(for: .compact).height - 1)
         XCTAssertLessThanOrEqual(control.maxY, window.frame.maxY + 1)
         XCTAssertLessThanOrEqual(control.height, Constants.compactSlotContentSize + 1)
         XCTAssertEqual(window.contentView?.bounds.height, 650, "The backing canvas deliberately remains expanded")
@@ -217,7 +220,8 @@ final class AgentInteractionViewTests: XCTestCase {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let view = NSHostingView(rootView: AgentMeasuredViewport(state: state, manager: manager, maximumHeight: 310))
+        let viewport = IslandViewport()
+        let view = NSHostingView(rootView: AgentMeasuredViewport(state: state, viewport: viewport, manager: manager, maximumHeight: 310))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 658, height: 600), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.close() }
@@ -226,11 +230,11 @@ final class AgentInteractionViewTests: XCTestCase {
         try await NativeUI.waitFor("short detail fits measured viewport", in: view) {
             scroll.documentView.map { $0.bounds.height <= scroll.contentView.bounds.height + 1 } == true
         }
-        let shortHeight = state.agentPanelContentHeight
+        let shortHeight = viewport.agentPanelContentHeight
         let toggle = try await NativeUI.waitForElement(in: view, id: "agent-toggle-plan-" + id.sessionID)
         XCTAssertEqual(toggle.accessibilityPerformPress?(), true)
         try await NativeUI.waitFor("plan grows until screen cap", in: view) {
-            state.agentPanelContentHeight > shortHeight + 200 && scroll.documentView.map { $0.bounds.height > scroll.contentView.bounds.height + 100 } == true
+            viewport.agentPanelContentHeight > shortHeight + 200 && scroll.documentView.map { $0.bounds.height > scroll.contentView.bounds.height + 100 } == true
         }
         let before = try XCTUnwrap(open.accessibilityFrame?())
         XCTAssertTrue(window.frame.contains(before))
@@ -242,14 +246,14 @@ final class AgentInteractionViewTests: XCTestCase {
         XCTAssertEqual(try NativeUI.frame(in: view, id: "agent-open-" + id.sessionID), before, "Footer stays fixed while the plan scrolls")
         XCTAssertEqual(try NativeUI.frame(in: view, id: "agent-time-" + id.sessionID), time)
         XCTAssertEqual(toggle.accessibilityPerformPress?(), true)
-        try await NativeUI.waitFor("collapsed plan restores natural height", in: view) { abs(state.agentPanelContentHeight - shortHeight) < 1 }
+        try await NativeUI.waitFor("collapsed plan restores natural height", in: view) { abs(viewport.agentPanelContentHeight - shortHeight) < 1 }
         let children = try await NativeUI.waitForElement(in: view, id: "agent-toggle-children-" + id.sessionID)
         XCTAssertEqual(children.accessibilityPerformPress?(), true)
-        try await NativeUI.waitFor("subagents grow the body", in: view) { state.agentPanelContentHeight > shortHeight + 40 }
+        try await NativeUI.waitFor("subagents grow the body", in: view) { viewport.agentPanelContentHeight > shortHeight + 40 }
         XCTAssertTrue(window.frame.contains(try NativeUI.frame(in: view, id: "agent-open-" + id.sessionID)))
         XCTAssertTrue(window.frame.contains(try NativeUI.frame(in: view, id: "agent-time-" + id.sessionID)))
         XCTAssertEqual(children.accessibilityPerformPress?(), true)
-        try await NativeUI.waitFor("collapsed children restore natural height", in: view) { abs(state.agentPanelContentHeight - shortHeight) < 1 }
+        try await NativeUI.waitFor("collapsed children restore natural height", in: view) { abs(viewport.agentPanelContentHeight - shortHeight) < 1 }
         XCTAssertEqual(FullExpandedLayout.agentContentHeight(measuredHeight: 200, inlineToolbar: false, availableHeight: nil), 222)
         XCTAssertEqual(FullExpandedLayout.agentContentHeight(measuredHeight: 200, inlineToolbar: true, availableHeight: nil), 280)
         XCTAssertEqual(FullExpandedLayout.agentContentHeight(measuredHeight: 900, inlineToolbar: false, availableHeight: 310), 310)
@@ -277,7 +281,7 @@ final class AgentInteractionViewTests: XCTestCase {
         let domain = "app.notchx.tests.agent-brief." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
-        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(AppState(preferenceStore: defaults)).notchXLocalized())
+        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(IslandViewport()).environmentObject(AppState(preferenceStore: defaults)).notchXLocalized())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 642, height: 304), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.close() }
@@ -371,7 +375,7 @@ final class AgentInteractionViewTests: XCTestCase {
         for language in ["en", "zh-Hans"] {
             manager.showApproval(request.id)
             UserDefaults.standard.setVolatileDomain(originalArguments.merging([L10n.preferenceKey: language]) { _, value in value }, forName: UserDefaults.argumentDomain)
-            let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(state).notchXLocalized())
+            let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(IslandViewport()).environmentObject(state).notchXLocalized())
             let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 380, height: 700),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -407,7 +411,8 @@ final class AgentInteractionViewTests: XCTestCase {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(state).notchXLocalized())
+        let viewport = IslandViewport()
+        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(viewport).environmentObject(state).notchXLocalized())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 642, height: 304), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.close() }
@@ -422,10 +427,10 @@ final class AgentInteractionViewTests: XCTestCase {
         let inputFrame = try NativeUI.frame(in: view, id: "agent-message-input")
         XCTAssertGreaterThanOrEqual(inputFrame.minY, window.frame.minY - 2)
         XCTAssertLessThanOrEqual(inputFrame.maxX, window.frame.maxX + 2)
-        let detailHeight = state.agentPanelContentHeight
+        let detailHeight = viewport.agentPanelContentHeight
         manager.showSessionList()
         try await NativeUI.waitFor("session list uses its content height", in: view) {
-            state.agentPanelContentHeight < detailHeight
+            viewport.agentPanelContentHeight < detailHeight
         }
     }
 
@@ -437,7 +442,7 @@ final class AgentInteractionViewTests: XCTestCase {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(state).notchXLocalized())
+        let view = NSHostingView(rootView: AgentFullExpandedView(manager: manager).environmentObject(IslandViewport()).environmentObject(state).notchXLocalized())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 642, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = view
         defer { window.contentView = nil; window.close() }
