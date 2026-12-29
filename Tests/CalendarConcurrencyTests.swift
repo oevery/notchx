@@ -144,13 +144,25 @@ final class CalendarConcurrencyTests: XCTestCase {
     func testTimeZoneChangeReplacesRangesAndRetainsTheCatalog() async throws {
         let service = GatedCalendarService([calendar()])
         let notifications = NotificationCenter()
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
         let manager = CalendarManager(service: service, preferences: preferences(), authorization: { .fullAccess },
-                                      scheduler: ModuleRefreshScheduler(isolatedForTesting: true), notifications: notifications)
+                                      scheduler: ModuleRefreshScheduler(isolatedForTesting: true), notifications: notifications,
+                                      currentCalendar: { local })
         addTeardownBlock { @MainActor in manager.setEnabled(false); await service.completeAll() }
+        let month = local.dateComponents([.year, .month], from: manager.displayedMonthStart)
+        manager.selectDate(manager.displayedMonthStart)
         manager.setEnabled(true)
         try await eventually { await service.count == 2 }
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -8 * 3600))
         notifications.post(name: .NSSystemTimeZoneDidChange, object: nil)
         try await eventually { await service.count == 4 }
+        let first = try XCTUnwrap(local.date(from: month))
+        XCTAssertEqual(manager.displayedMonthStart, first)
+        XCTAssertEqual(manager.selectedDate, first)
+        let start = try XCTUnwrap(local.date(byAdding: .day, value: -14, to: first))
+        let coversMonth = await service.containsStart(start)
+        XCTAssertTrue(coversMonth)
         manager.refreshAccessStatus()
         await service.complete(0, [event("old day")])
         await service.complete(1, [event("old month")])

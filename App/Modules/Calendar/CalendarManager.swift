@@ -82,10 +82,15 @@ final class CalendarManager: ObservableObject {
     }
     @Published private(set) var authorizationStatus: EKAuthorizationStatus
     var hasAccess: Bool { authorizationStatus == .fullAccess }
-    @Published var displayedMonthStart: Date = startOfMonth(for: Date()) {
+    // Navigation selects a local month and day. Event timestamps remain absolute.
+    private let currentCalendar: () -> Calendar
+    var calendar: Calendar { currentCalendar() }
+    @Published private var displayedMonth: DateComponents {
         didSet { prefetchDatesWithEventsIfNeeded() }
     }
-    @Published var selectedDate: Date = Date()
+    @Published private var selectedDay: DateComponents
+    var displayedMonthStart: Date { calendar.date(from: displayedMonth) ?? Date() }
+    var selectedDate: Date { calendar.date(from: selectedDay) ?? Date() }
     @Published var selectedDateEvents: [CalendarEventSnapshot] = []
     @Published var upcomingWeekEvents: [(date: Date, events: [CalendarEventSnapshot])] = []
     @Published var calendarSourceGroups: [CalendarSourceGroup] = []
@@ -147,7 +152,13 @@ final class CalendarManager: ObservableObject {
 
     init(service: (any CalendarEventServing)? = nil, preferences: UserDefaults = .standard,
          authorization: @escaping () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) },
-         scheduler: ModuleRefreshScheduler? = nil, notifications: NotificationCenter = .default) {
+         scheduler: ModuleRefreshScheduler? = nil, notifications: NotificationCenter = .default,
+         currentCalendar: @escaping () -> Calendar = { .current }) {
+        self.currentCalendar = currentCalendar
+        let calendar = currentCalendar()
+        let now = Date()
+        displayedMonth = calendar.dateComponents([.year, .month], from: now)
+        selectedDay = calendar.dateComponents([.year, .month, .day], from: now)
         self.service = service ?? CalendarEventService()
         self.preferences = preferences
         self.authorization = authorization
@@ -278,7 +289,7 @@ final class CalendarManager: ObservableObject {
     func fetchTodayEvents() {
         guard hasAccess, isEnabled else { return }
 
-        let cal = Foundation.Calendar.current
+        let cal = calendar
         let startOfDay = cal.startOfDay(for: Date())
         let endOfDay = cal.date(byAdding: .day, value: 1, to: startOfDay)!
         fetch(.today, start: startOfDay, end: endOfDay) { [weak self] events in
@@ -448,7 +459,7 @@ final class CalendarManager: ObservableObject {
     }
 
     func resetDisplayedMonthToCurrent() {
-        displayedMonthStart = Self.startOfMonth(for: Date())
+        displayedMonth = calendar.dateComponents([.year, .month], from: Date())
     }
 
     var nextEventCountdown: String? {
@@ -487,13 +498,13 @@ final class CalendarManager: ObservableObject {
     }
 
     func selectDate(_ date: Date) {
-        selectedDate = date
+        selectedDay = calendar.dateComponents([.year, .month, .day], from: date)
         fetchEventsForSelectedDate()
     }
 
     func fetchEventsForSelectedDate() {
         guard hasAccess, isEnabled else { return }
-        let cal = Foundation.Calendar.current
+        let cal = calendar
         let startOfDay = cal.startOfDay(for: selectedDate)
         let endOfDay = cal.date(byAdding: .day, value: 1, to: startOfDay)!
         fetch(.selectedDate, start: startOfDay, end: endOfDay) { [weak self] events in
@@ -504,7 +515,7 @@ final class CalendarManager: ObservableObject {
 
     func fetchUpcomingWeekEvents() {
         guard hasAccess, isEnabled else { return }
-        let cal = Foundation.Calendar.current
+        let cal = calendar
         let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date()))!
         let weekEnd = cal.date(byAdding: .day, value: lookaheadDays, to: tomorrow)!
         fetch(.upcoming, start: tomorrow, end: weekEnd) { [weak self] allEvents in
@@ -522,13 +533,13 @@ final class CalendarManager: ObservableObject {
     }
 
     func hasEvents(on date: Date) -> Bool {
-        let startOfDay = Calendar.current.startOfDay(for: date)
+        let startOfDay = calendar.startOfDay(for: date)
         return datesWithEvents.contains(startOfDay)
     }
 
     func prefetchDatesWithEventsIfNeeded() {
         guard hasAccess, isEnabled else { return }
-        let cal = Calendar.current
+        let cal = calendar
         // Fetch a 9-week window centered on the displayed month to cover all calendar grid cells.
         let rangeStart = cal.date(byAdding: .day, value: -14, to: displayedMonthStart)!
         let rangeEnd = cal.date(byAdding: .day, value: 49, to: displayedMonthStart)!
@@ -610,16 +621,9 @@ final class CalendarManager: ObservableObject {
     }
 
     private func changeDisplayedMonth(by offset: Int) {
-        let calendar = Foundation.Calendar.current
         if let updated = calendar.date(byAdding: .month, value: offset, to: displayedMonthStart) {
-            displayedMonthStart = Self.startOfMonth(for: updated)
+            displayedMonth = calendar.dateComponents([.year, .month], from: updated)
         }
-    }
-
-    private static func startOfMonth(for date: Date) -> Date {
-        let calendar = Foundation.Calendar.current
-        let components = calendar.dateComponents([.year, .month], from: date)
-        return calendar.date(from: components) ?? date
     }
 
     deinit {

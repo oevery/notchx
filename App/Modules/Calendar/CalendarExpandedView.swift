@@ -5,14 +5,7 @@ struct CalendarExpandedView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.islandPresentationState) private var presentationState
 
-    private let calendar = Foundation.Calendar.current
-
-    private let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.timeStyle = .short
-        return f
-    }()
+    private var calendar: Calendar { manager.calendar }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -271,7 +264,7 @@ struct CalendarExpandedView: View {
                             .font(IslandTypography.metadata)
                             .foregroundStyle(IslandPalette.tertiary)
                     } else {
-                        Text(timeFormatter.string(from: event.startDate))
+                        Text(CalendarPresentation.formatted(event.startDate, template: "jmm"))
                             .font(IslandTypography.metadata)
                             .foregroundStyle(IslandPalette.tertiary)
                     }
@@ -312,7 +305,7 @@ struct CalendarExpandedView: View {
                         .font(IslandTypography.metadata)
                         .foregroundStyle(IslandPalette.tertiary)
                 } else {
-                    Text("\(timeFormatter.string(from: event.startDate)) – \(timeFormatter.string(from: event.endDate))")
+                    Text(CalendarPresentation.timeRange(start: event.startDate, end: event.endDate))
                         .font(IslandTypography.metadata)
                         .foregroundStyle(IslandPalette.tertiary)
                 }
