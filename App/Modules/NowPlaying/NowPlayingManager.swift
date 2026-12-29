@@ -259,7 +259,7 @@ final class NowPlayingManager: ObservableObject {
     private func invalidateCurrentSource() {
         cancelPendingPublication()
         cancelControls()
-        artwork.cancel()
+        artwork.invalidateSource()
         adapterDidDeliverUpdate = false
         mediaRemoteActive = false
         if !showLastKnownSnapshotIfUseful() { clearCurrentTrack() }
@@ -1134,29 +1134,19 @@ final class NowPlayingManager: ObservableObject {
         browserDetectionTask?.cancel()
         browserDetectionTestMessage = L10n.text("Checking browser media...")
         guard browserDetectionEnabled else {
-            providerStatus = .browserDisabled
             browserDetectionTestMessage = L10n.text("Enable browser media detection first.")
             return
         }
 
-        let signature = currentTrackSignature
         browserDetectionTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             let snapshot = await self.runOnAppleScriptQueue(NowPlayingScriptSource.browser.snapshot)
             guard self.isEnabled, !Task.isCancelled else { return }
-            guard self.currentTrackSignature == signature else {
-                self.browserDetectionTestMessage = ""
-                return
-            }
-
             guard let snapshot else {
-                self.providerStatus = .permissionNeeded("Browser media")
                 self.browserDetectionTestMessage = L10n.text("No browser media found. Check Automation permission and browser JavaScript from Apple Events.")
                 return
             }
 
-            self.applySnapshot(snapshot)
-            self.fetchArtworkIfNeeded(for: snapshot)
             self.browserDetectionTestMessage = snapshot.isPlaying
                 ? L10n.format("Detected media in %@.", snapshot.sourceName)
                 : L10n.format("Detected paused media in %@.", snapshot.sourceName)

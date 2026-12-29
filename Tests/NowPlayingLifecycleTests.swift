@@ -52,9 +52,18 @@ final class NowPlayingLifecycleTests: XCTestCase {
         pending?.resume(returning: bytes)
         artwork.receive(nil, clearMissing: true) { results.append($0) }
         artwork.receive(bytes.base64EncodedString(), clearMissing: true) { results.append($0) }
-        try await Task.sleep(for: .milliseconds(300))
+        artwork.invalidateSource()
         XCTAssertEqual(results.count, 2)
         XCTAssertTrue(results.allSatisfy { $0 != nil })
+
+        artwork.receive(nil, clearMissing: true) { results.append($0) }
+        artwork.invalidateSource()
+        XCTAssertEqual(results.count, 3)
+        XCTAssertNil(results.last ?? nil)
+        artwork.receive(bytes.base64EncodedString(), clearMissing: true) { results.append($0) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(results.count, 4)
+        XCTAssertNotNil(results.last ?? nil)
     }
 
     func testCancellationBeforeAndAfterEnqueueFinishesWithoutExecutingQueuedWork() async {

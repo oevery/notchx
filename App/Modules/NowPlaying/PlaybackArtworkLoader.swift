@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class PlaybackArtworkLoader {
     private var work: Task<Void, Never>?
+    private var pendingClear: (() -> Void)?
     private var decoder = PlaybackArtworkDecoder()
     private let download: (URL) async throws -> Data
 
@@ -17,6 +18,14 @@ final class PlaybackArtworkLoader {
     func cancel() {
         work?.cancel()
         work = nil
+        pendingClear = nil
+    }
+
+    func invalidateSource() {
+        // History may keep the current cover, but never the previous track's placeholder.
+        let clear = pendingClear
+        cancel()
+        clear?()
     }
 
     func reset() {
@@ -31,9 +40,11 @@ final class PlaybackArtworkLoader {
         } else if clearMissing {
             // A separate artwork event can follow immediately after a track change.
             cancel()
-            work = Task {
+            pendingClear = { display(nil) }
+            work = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                guard !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
+                self.pendingClear = nil
                 display(nil)
             }
         }

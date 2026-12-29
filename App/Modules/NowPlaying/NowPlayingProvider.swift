@@ -32,7 +32,6 @@ enum NowPlayingProviderStatus: Equatable {
     case paused(String)
     case stale(String)
     case browserDisabled
-    case permissionNeeded(String)
     case unavailable(String)
 
     var isLivePlayback: Bool {
@@ -66,8 +65,6 @@ enum NowPlayingProviderStatus: Equatable {
             return L10n.format("%@ last played", source)
         case .browserDisabled:
             return L10n.text("Browser detection is off")
-        case .permissionNeeded(let source):
-            return L10n.format("%@ needs permission", source)
         case .unavailable(let source):
             return L10n.format("%@ unavailable", source)
         }
@@ -87,8 +84,6 @@ enum NowPlayingProviderStatus: Equatable {
             return L10n.text("The last known track is kept here briefly.")
         case .browserDisabled:
             return L10n.text("Enable browser media detection for Chrome playback.")
-        case .permissionNeeded:
-            return L10n.text("Allow automation access and browser JavaScript from Apple Events.")
         case .unavailable:
             return L10n.text("Open the app and start playback, then try again.")
         }
