@@ -53,26 +53,27 @@ final class NativeModuleRegistry {
     private let updateManager: (any NativeModuleManaging.Type, Bool) -> Bool
     private let bluetoothAllowed: () -> Bool
     private let refreshCalendarAccess: () -> Void
+    private let configureWiFi: (Bool, Bool) -> Void
 
     init(updateManager: ((any NativeModuleManaging.Type, Bool) -> Bool)? = nil,
          bluetoothAllowed: (() -> Bool)? = nil,
-         refreshCalendarAccess: (() -> Void)? = nil) {
+         refreshCalendarAccess: (() -> Void)? = nil,
+         configureWiFi: ((Bool, Bool) -> Void)? = nil) {
         self.updateManager = updateManager ?? { $0.setNativeModuleEnabled($1) }
         self.bluetoothAllowed = bluetoothAllowed ?? { PermissionsManager.shared.check(.bluetooth) == true }
         self.refreshCalendarAccess = refreshCalendarAccess ?? { CalendarManager.shared.refreshAccessStatus() }
+        self.configureWiFi = configureWiFi ?? { WiFiManager.shared.configureDemand(module: $0, automation: $1) }
     }
 
     func activateEnabledModules(in state: AppState, refreshPermissions: Bool = false,
-                                rules: [AutomationRule] = []) {
+                                demand: AutomationServiceDemand = .init()) {
         state.reconcileEnabledModules()
         var requested: [ModuleType: Set<Owner>] = [:]
-        for module in Self.modules where state.isModuleEnabled(module) {
-            requested[module] = [.module]
-        }
-        for rule in rules where rule.enabled {
-            if rule.adjustsVolume { requested[.volumeHUD, default: []].insert(.rule(rule.id)) }
-            if rule.wifi != nil { requested[.connectivity, default: []].insert(.rule(rule.id)) }
-        }
+        for module in state.moduleConfiguration.enabled { requested[module] = [.module] }
+        for id in demand.volumeRules { requested[.volumeHUD, default: []].insert(.rule(id)) }
+        for id in demand.networkRules { requested[.connectivity, default: []].insert(.rule(id)) }
+        let hadSignal = owners[.connectivity]?.contains(.module)
+        let hadRules = owners[.connectivity]?.contains { $0 != .module }
         let wantsBluetooth = state.connectivityEnabled && bluetoothAllowed()
         if activatedBluetooth && !wantsBluetooth {
             _ = updateManager(BluetoothManager.self, false)
@@ -90,9 +91,14 @@ final class NativeModuleRegistry {
             }
             owners[module] = requested[module]
         }
+        let needsNetworkForRules = !demand.networkRules.isEmpty
+        if owners[.connectivity] != nil, hadSignal != state.connectivityEnabled || hadRules != needsNetworkForRules {
+            configureWiFi(state.connectivityEnabled, needsNetworkForRules)
+        }
         if wantsBluetooth && !activatedBluetooth {
             activatedBluetooth = updateManager(BluetoothManager.self, true)
         }
+        state.automation.useNativePower(demand.needsPower && owners[.battery] != nil)
         if state.calendarEnabled && refreshPermissions { refreshCalendarAccess() }
     }
 

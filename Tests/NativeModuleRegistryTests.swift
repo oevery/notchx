@@ -1,8 +1,28 @@
+import Combine
 import XCTest
 @testable import NotchX
 
 @MainActor
 final class NativeModuleRegistryTests: XCTestCase {
+    func testTwoVolumePagesShareOneScanUntilTheLastOwnerLeaves() {
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        let media = MediaAppVolumeManager(scheduler: scheduler, hasAutomationAccess: { _ in false })
+        let first = UUID(), second = UUID()
+        var counts = [Int]()
+        let observation = scheduler.$diagnostics.map(\.count).removeDuplicates().sink { counts.append($0) }
+        defer { observation.cancel(); media.stop(); scheduler.shutdown() }
+        media.setVisible(true, owner: first)
+        media.setVisible(true, owner: second)
+        media.setVisible(true, owner: second)
+        media.setVisible(false, owner: first)
+        media.setVisible(false, owner: first)
+        XCTAssertEqual(counts, [0, 1])
+        XCTAssertEqual(scheduler.diagnostics.first?.id, "volume.mediaApps")
+        media.setVisible(false, owner: second)
+        media.setVisible(false, owner: second)
+        XCTAssertEqual(counts, [0, 1, 0])
+    }
+
     func testEveryModuleDisablesIndependentlyAndFailedStopPreservesRetry() {
         let domain = "app.notchx.tests.registry.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: domain)!
@@ -36,7 +56,7 @@ final class NativeModuleRegistryTests: XCTestCase {
             if enabled { running.insert(manager) } else { running.remove(manager) }
             return true
         }, bluetoothAllowed: { permission },
-           refreshCalendarAccess: { refreshes += 1 })
+           refreshCalendarAccess: { refreshes += 1 }, configureWiFi: { _, _ in })
         for module in ModuleType.allCases { state.setModuleEnabled(module, enabled: true) }
         registry.activateEnabledModules(in: state)
         XCTAssertEqual(running, expectedRunning())

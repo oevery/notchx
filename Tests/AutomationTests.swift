@@ -44,32 +44,37 @@ final class AutomationTests: XCTestCase {
         let state = AppState(preferenceStore: store, preferenceDomainName: domain)
         for id in ModuleType.allCases { state.setModuleEnabled(id, enabled: false) }
         var running: Set<ObjectIdentifier> = []
+        var signalModes: [Bool] = []
         let registry = NativeModuleRegistry(updateManager: { type, start in
             let id = ObjectIdentifier(type)
             if start { XCTAssertTrue(running.insert(id).inserted) }
             else { XCTAssertNotNil(running.remove(id)) }
             return true
-        }, bluetoothAllowed: { true })
+        }, bluetoothAllowed: { true }, configureWiFi: { signal, automation in
+            XCTAssertTrue(automation)
+            signalModes.append(signal)
+        })
         let one = networkRule(), two = networkRule("Other")
         let audio = ObjectIdentifier(VolumeManager.self)
         let wifi = ObjectIdentifier(WiFiManager.self)
         let bluetooth = ObjectIdentifier(BluetoothManager.self)
-        registry.activateEnabledModules(in: state, rules: [one, two])
+        registry.activateEnabledModules(in: state, demand: .init(rules: [one, two]))
         XCTAssertEqual(running, [audio, wifi])
-        registry.activateEnabledModules(in: state, rules: [one, two])
+        registry.activateEnabledModules(in: state, demand: .init(rules: [one, two]))
         state.setModuleEnabled(.volumeHUD, enabled: true)
         state.setModuleEnabled(.connectivity, enabled: true)
-        registry.activateEnabledModules(in: state, rules: [one])
+        registry.activateEnabledModules(in: state, demand: .init(rules: [one]))
         XCTAssertEqual(running, [audio, wifi, bluetooth])
         state.setModuleEnabled(.volumeHUD, enabled: false)
         state.setModuleEnabled(.connectivity, enabled: false)
-        registry.activateEnabledModules(in: state, rules: [one])
+        registry.activateEnabledModules(in: state, demand: .init(rules: [one]))
         XCTAssertEqual(running, [audio, wifi])
         XCTAssertEqual(registry.owners[.volumeHUD], [.rule(one.id)])
         let lock = AutomationRule(name: "Idle", wifi: "Wi-Fi", idleLockMinutes: 5)
-        registry.activateEnabledModules(in: state, rules: [lock])
+        registry.activateEnabledModules(in: state, demand: .init(rules: [lock]))
         XCTAssertEqual(running, [wifi])
         XCTAssertEqual(registry.owners[.connectivity], [.rule(lock.id)])
+        XCTAssertEqual(signalModes, [false, true, false])
         registry.activateEnabledModules(in: state)
         XCTAssertTrue(running.isEmpty)
         registry.shutdown()
@@ -562,17 +567,22 @@ final class AutomationTests: XCTestCase {
         let domain = "app.notchx.tests.automation.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults, preferenceDomainName: domain)
+        let state = AppState(preferenceStore: defaults, preferenceDomainName: domain, automation: controller)
         for module in ModuleType.allCases { state.setModuleEnabled(module, enabled: false) }
         var running = Set<ObjectIdentifier>()
         let registry = NativeModuleRegistry(updateManager: { manager, enabled in
             if enabled { running.insert(ObjectIdentifier(manager)) }
             else { running.remove(ObjectIdentifier(manager)) }
             return true
-        }, bluetoothAllowed: { false })
-        controller.demandChanged = { [weak controller] in
-            registry.activateEnabledModules(in: state, rules: controller?.preferences.activeRules ?? [])
+        }, bluetoothAllowed: { false }, configureWiFi: { signal, automation in
+            XCTAssertFalse(signal)
+            XCTAssertTrue(automation)
+        })
+        controller.demandChanged = { [weak state] in
+            guard let state else { return }
+            registry.activateEnabledModules(in: state, demand: state.automation.serviceDemand)
         }
+        state.moduleEnablementDidChange = controller.demandChanged
         controller.start(store: store)
         defer { controller.stop() }
         var rule = networkRule()
@@ -582,13 +592,38 @@ final class AutomationTests: XCTestCase {
         try await NativeUI.waitFor("preview without active rules") { controller.previewResult == .matched }
         XCTAssertTrue(audio.writes.isEmpty)
         XCTAssertTrue(controller.preferences.rules.isEmpty)
+        XCTAssertTrue(running.isEmpty)
+        controller.setListingDevices(true)
         controller.preview(nil)
+        XCTAssertTrue(session.inputs.listUSB)
+        XCTAssertNil(session.inputs.preview)
+        try await NativeUI.waitFor("USB list outlives preview") { session.status == .ready }
+        controller.setListingDevices(false)
         XCTAssertEqual(session.status, .stopped)
+        XCTAssertTrue(audio.writes.isEmpty)
+        controller.setLockPaused(true)
+        let power = AutomationRule(name: "Power", powerSource: .ac, idleLockMinutes: 5)
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [power])))
+        try await NativeUI.waitFor("HS2 owns power") { session.status == .ready && session.power != nil }
+        XCTAssertNil(session.inputs.nativeSupply)
+        state.batteryEnabled = true
+        try await NativeUI.waitFor("native power replaces HS2 subscription") {
+            session.status == .ready && session.inputs.nativeSupply != nil && session.power == nil
+        }
+        XCTAssertFalse(session.inputs.needsPower)
+        state.batteryEnabled = false
+        try await NativeUI.waitFor("HS2 resumes power") { session.status == .ready && session.power != nil }
+        XCTAssertNil(session.inputs.nativeSupply)
+        XCTAssertTrue(running.isEmpty)
         XCTAssertTrue(controller.save(.init(enabled: true, rules: [rule])))
+        controller.setLockPaused(false)
         XCTAssertFalse(state.volumeHUDEnabled)
         XCTAssertFalse(state.connectivityEnabled)
         XCTAssertEqual(running, [ObjectIdentifier(VolumeManager.self), ObjectIdentifier(WiFiManager.self)])
         try await NativeUI.waitFor("saved baseline") { controller.policy.volumeWinner == rule }
+        state.volumeHUDEnabled = true
+        state.volumeHUDEnabled = false
+        XCTAssertEqual(registry.owners[.volumeHUD], [.rule(rule.id)])
         XCTAssertTrue(audio.writes.isEmpty)
         controller.applyNow(rule.id)
         try await NativeUI.waitFor("confirmed explicit action") { controller.receipt?.result == .applied }
@@ -630,18 +665,39 @@ final class AutomationTests: XCTestCase {
             session.restartCount == 1 && controller.policy.volumeWinner == rule
         }
         XCTAssertEqual(audio.writes.count, 4)
-        XCTAssertTrue(controller.save(.init(enabled: false, rules: [rule])))
+        controller.setLockPaused(true)
+        rule.restoreOnExit = false
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [rule])))
+        try await NativeUI.waitFor("non-restoring baseline") { controller.policy.volumeWinner == rule }
+        network.identity = .disconnected
+        try await NativeUI.waitFor("leave without restoring") { controller.policy.volumeWinner == nil }
+        XCTAssertEqual(audio.writes.count, 4)
+        audio.volume = 0.6
+        network.identity = .network("Wi-Fi")
+        try await NativeUI.waitFor("reentry changes volume once") { audio.writes.count == 5 && controller.receipt?.result == .applied }
+        XCTAssertEqual(audio.volume, 0.2)
+        XCTAssertTrue(controller.save(.init(enabled: true, rules: [lock])))
+        try await NativeUI.waitFor("lock keeps network only") { controller.policy.lockWinner == lock }
+        XCTAssertEqual(running, [ObjectIdentifier(WiFiManager.self)])
+        XCTAssertTrue(controller.serviceDemand.volumeRules.isEmpty)
+        XCTAssertEqual(network.observationCount, 1)
+        XCTAssertEqual(audio.observationCount, 1)
+        XCTAssertTrue(controller.save(.init(enabled: false, rules: [lock])))
         XCTAssertTrue(running.isEmpty)
         XCTAssertEqual(session.status, .stopped)
         XCTAssertNil(controller.policy.volumeWinner)
-        XCTAssertEqual(audio.writes.count, 4)
+        XCTAssertEqual(audio.writes, [0.2, 0.2, 0.4, 0.2, 0.2])
     }
 }
 
 @MainActor
 private final class TestOutput: AutomationAudio {
     let changes = PassthroughSubject<Void, Never>()
-    var outputChanges: AnyPublisher<Void, Never> { changes.eraseToAnyPublisher() }
+    var observationCount = 0
+    var outputChanges: AnyPublisher<Void, Never> {
+        observationCount += 1
+        return changes.eraseToAnyPublisher()
+    }
     var uid = "speaker"
     var volume: Float = 0.6
     var confirms = true
@@ -671,8 +727,10 @@ private final class TestOutput: AutomationAudio {
 @MainActor
 private final class TestNetwork: AutomationNetwork {
     @Published var identity: WiFiIdentity = .disconnected
+    var observationCount = 0
     var identityChanges: AnyPublisher<WiFiIdentity, Never> {
-        $identity.removeDuplicates().dropFirst().eraseToAnyPublisher()
+        observationCount += 1
+        return $identity.removeDuplicates().dropFirst().eraseToAnyPublisher()
     }
     func readIdentity() -> WiFiIdentity { identity }
     func updateWiFiInfo() {}

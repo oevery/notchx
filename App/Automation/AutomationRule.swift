@@ -92,6 +92,22 @@ struct AutomationPreferences: Codable, Equatable {
     }
 }
 
+/// Only saved, active rules acquire long-lived native services. A preview
+/// samples its conditions once through AutomationInputs.
+struct AutomationServiceDemand: Equatable {
+    private(set) var networkRules = Set<UUID>()
+    private(set) var volumeRules = Set<UUID>()
+    private(set) var needsPower = false
+
+    init(rules: [AutomationRule] = []) {
+        for rule in rules where rule.enabled {
+            if rule.wifi != nil { networkRules.insert(rule.id) }
+            if rule.adjustsVolume { volumeRules.insert(rule.id) }
+            if rule.powerSource != nil { needsPower = true }
+        }
+    }
+}
+
 /// Keep personally identifying conditions out of the helper. It only needs
 /// three-valued comparisons, the local time window and the requested USB IDs.
 struct AutomationCondition: Codable, Equatable {

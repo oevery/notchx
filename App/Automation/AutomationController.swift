@@ -28,6 +28,7 @@ final class AutomationController: ObservableObject {
     @Published private(set) var writeFailed = false
     let session = AutomationSession()
     var demandChanged: (() -> Void)?
+    private(set) var serviceDemand = AutomationServiceDemand()
     var batteryLevelsChanged: (([String: Int]) -> Void)?
     private let audio: () -> any AutomationAudio
     private let network: () -> any AutomationNetwork
@@ -157,6 +158,8 @@ final class AutomationController: ObservableObject {
         session.stop()
         resetActivity()
         store = nil
+        sleeping = false
+        serviceDemand = AutomationServiceDemand()
         draft = nil
         listingDevices = false
         demandChanged = nil
@@ -198,24 +201,32 @@ final class AutomationController: ObservableObject {
         } else {
             resetActivity()
         }
-        observingNetwork = nil
-        observingOutput = nil
-        clockObservers.removeAll()
         deadline?.invalidate()
         deadline = nil
-        sleeping = false
-        demandChanged?()
         let rules = preferences.activeRules
-        if rules.contains(where: { $0.wifi != nil }) {
+        serviceDemand = AutomationServiceDemand(rules: rules)
+        if serviceDemand.networkRules.isEmpty {
+            observingNetwork = nil
+        } else if observingNetwork == nil {
             observingNetwork = network().identityChanges.sink { [weak self] _ in self?.scheduleRefresh() }
         }
-        if rules.contains(where: \.adjustsVolume) {
+        if serviceDemand.volumeRules.isEmpty {
+            observingOutput = nil
+        } else if observingOutput == nil {
             observingOutput = audio().outputChanges.sink { [weak self] _ in
                 guard let self, let rule = self.actions.observeOutput() else { return }
                 self.policy.setManualOverride(rule)
             }
         }
-        if !rules.isEmpty { observeClock() }
+        if rules.isEmpty {
+            clockObservers.removeAll()
+            sleeping = false
+        } else if clockObservers.isEmpty {
+            observeClock()
+        }
+        // Install consumers before the registry starts their sources.
+        // The first configuration reads the current values after activation.
+        demandChanged?()
         configuring = false
         refresh(force: true)
     }
@@ -243,13 +254,13 @@ final class AutomationController: ObservableObject {
             }.store(in: &clockObservers)
     }
 
-    func refreshPermissions() {
-        if observingNetwork != nil { network().updateWiFiInfo() }
+    func refreshNetworkPermission(monitoring: Bool) {
+        if monitoring { network().updateWiFiInfo() }
         if draft?.wifi != nil { refresh(force: true) }
     }
 
     private func scheduleRefresh() {
-        guard !sleeping else { return }
+        guard !sleeping, !configuring else { return }
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }

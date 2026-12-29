@@ -391,9 +391,6 @@ private struct CalendarSettingsDetail: View {
             }
         }
         .onAppear { calendarManager.refreshAccessStatus() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            calendarManager.refreshAccessStatus()
-        }
     }
     private var calendarPermissionRow: some View {
         SettingPermissionRow(title: "Calendar access", description: calendarPermissionDescription, isGranted: calendarManager.hasAccess) {

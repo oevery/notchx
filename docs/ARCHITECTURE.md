@@ -6,7 +6,7 @@
 
 1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时依次释放自动化、呈现订阅、原生服务和公共调度器。
 2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 持有开关、顺序和主页三槽。`ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入，外部偏好经 `reloadModulePreferences()` 合并。两条路径共用停用检查和启停操作。菜单另行比较可见性、语言、开关和顺序。
-3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 按模块和规则 UUID 合并服务需求。Wi-Fi 采样需求和原生供电复用在调用方配置，蓝牙另查授权。
+3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 合并模块和 [AutomationServiceDemand](../App/Automation/AutomationRule.swift) 中的规则需求。注册表按使用者差异启停，分别判断 Wi-Fi 信号、规则监听、蓝牙授权和原生供电复用。
 4. [ModuleRefreshScheduler](../App/Utilities/ModuleRefreshScheduler.swift) 根据 `AppState.refreshEnergyState()` 给出的页面、活动和可见性调整刷新。区分调度回调耗时和后续异步请求耗时。排查停用后仍有工作时，先看剩余使用者，再检查模块持有的令牌。
 
 ## 内置自动化
@@ -16,7 +16,7 @@
 | 要确认的事实 | 代码入口 |
 | --- | --- |
 | 保存了哪条规则，哪些条件需要观察 | [AutomationSettingsView](../App/Settings/AutomationSettingsView.swift) → [AutomationRule](../App/Automation/AutomationRule.swift) → [AutomationStore](../App/Automation/AutomationStore.swift) |
-| 当前网络、时段、工具暂停和供电如何进入请求 | [AutomationController](../App/Automation/AutomationController.swift) 的 `reconfigure`、`inputs` 与 `refresh` |
+| 规则订阅、时段、工具暂停和供电如何进入请求 | [AutomationController](../App/Automation/AutomationController.swift) 的 `reconfigure` 先接好网络与输出消费者，`inputs` 合入预览、USB 列表与设备电量，`refresh` 提交当前条件 |
 | 引擎为何启动、重连或停止 | [AutomationSession](../App/Automation/AutomationSession.swift) → [AutomationChannel](../App/Automation/AutomationChannel.swift) → [AutomationEntry](../Automation/Entry/AutomationEntry.swift) |
 | 哪些规则匹配，哪条拥有动作优先级 | [NotchX.js](../Automation/Builtins/NotchX.js) 返回快照，宿主经 `accept` 交给 [AutomationPolicy](../App/Automation/AutomationPolicy.swift) |
 | 音量是否写入、回读、被手动覆盖或恢复 | [AutomationActions](../App/Automation/AutomationActions.swift) → [VolumeManager](../App/Modules/SystemHUD/VolumeManager.swift) |
@@ -26,7 +26,7 @@
 
 ## 权限、偏好与本地化
 
-- [PermissionState](../App/Utilities/Permissions.swift) 汇总系统回读。设置显示、应用激活和主动请求完成都可能更新权限。定位日历重复查询时，检查注册表的 `refreshPermissions`、桥接层的日历订阅以及[设置页](../App/Settings/ModuleSettingsView.swift)的激活回调。这三处都可进入 `CalendarManager.refreshAccessStatus()`。事件库变更也使用该入口。
+- [PermissionState](../App/Utilities/Permissions.swift) 汇总系统回读。蓝牙和位置变化分别协调设备监听和 Wi-Fi 身份。应用激活、日历设置初次显示及访问授权变化经 [CalendarManager](../App/Modules/Calendar/CalendarManager.swift) 的 `refreshAccessStatus()` 检查访问状态。事件库通知单独触发目录与事件重载。
 - [SettingsRestore](../App/Settings/SettingsRestore.swift) 管理恢复范围、确认和撤销。`AppState.synchronizeRestoredPreferences` 将结果交还对应状态所有者。切换偏好域、数值编辑、翻译和真实窗口控件见[设置组件](SETTINGS.md)。
 - [L10n](../App/Localization/L10n.swift) 与根视图共用语言偏好。内置文案来自 `App/Resources` 的中英文目录，外部文本按原值显示。
 

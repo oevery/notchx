@@ -206,6 +206,8 @@ final class ModuleOwnershipTests: XCTestCase {
             actual.granted.insert(.calendar)
             await permissions.refresh()
             try await NativeUI.waitFor("grant completion restores calendar without activation or hover") { refreshes == 2 }
+            actual.granted.insert(.bluetooth)
+            actual.granted.insert(.location)
             await permissions.refresh()
             await NativeUI.drainMainQueue()
             XCTAssertEqual(refreshes, 2, "Unchanged snapshots must not repeat module I/O")

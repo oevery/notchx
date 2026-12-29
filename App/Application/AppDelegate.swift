@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var menuBarDefaultsObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
-    private var connectivityPermissions: AnyCancellable?
+    private var connectivityPermissions = Set<AnyCancellable>()
     private var lockPause: AnyCancellable?
     private var quitHotkeyMonitor: Any?
     private var didBootstrapApp = false
@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !isUnitTestHost else { return }
         didBootstrapApp = false
-        connectivityPermissions = nil
+        connectivityPermissions.removeAll()
         lockPause = nil
         BluetoothManager.shared.requestBatteries = nil
         AppState.shared.automation.stop()
@@ -154,11 +154,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak state] in state?.automation.setLockPaused($0) }
         state.automation.start()
-        connectivityPermissions = PermissionState.shared.$snapshot
-            .map { $0?.granted.intersection([.bluetooth, .location]) }
+        let permissions = PermissionState.shared.$snapshot
+        permissions.map { $0?.granted.contains(.bluetooth) }
             .removeDuplicates().dropFirst()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.activateModules(refreshPermissions: true) }
+            .sink { [weak self] _ in self?.activateModules() }
+            .store(in: &connectivityPermissions)
+        permissions.map { $0?.granted.contains(.location) }
+            .removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshNetworkPermission() }
+            .store(in: &connectivityPermissions)
         rebuildStatusMenu()
     }
 
@@ -168,13 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modulePresentationBridge?.reconcile()
         modulePresentationBridge?.connectEvents()
         moduleRegistry.activateEnabledModules(in: state, refreshPermissions: refreshPermissions,
-                                              rules: state.automation.preferences.activeRules)
-        if let owners = moduleRegistry.owners[.connectivity] {
-            WiFiManager.shared.configureDemand(module: owners.contains(.module), automation: owners != [.module])
-        }
-        state.automation.useNativePower(state.batteryEnabled && state.automation.preferences.activeRules.contains { $0.powerSource != nil })
-        if refreshPermissions { state.automation.refreshPermissions() }
+                                              demand: state.automation.serviceDemand)
+        if refreshPermissions { refreshNetworkPermission() }
         state.refreshEnergyState()
+    }
+
+    private func refreshNetworkPermission() {
+        AppState.shared.automation.refreshNetworkPermission(monitoring: moduleRegistry.owners[.connectivity] != nil)
     }
 
     private func installQuitHotkeyMonitor() {

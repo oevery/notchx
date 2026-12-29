@@ -221,7 +221,7 @@ final class AppState: ObservableObject {
     @Published private(set) var presentationHasNotch: Bool = false
     @Published private(set) var presentationNotchRect: NSRect? = nil
     let moduleConfiguration: ModuleConfiguration
-    let automation = AutomationController()
+    let automation: AutomationController
     var nowPlayingEnabled: Bool {
         get { moduleConfiguration[.nowPlaying] }
         set { setModuleEnabled(.nowPlaying, enabled: newValue) }
@@ -430,7 +430,9 @@ final class AppState: ObservableObject {
     @Published private(set) var pendingIslandEvents: [IslandEventKind] = []
 
     /// Bind the resettable preferences to an isolated store in tests. The host uses standard defaults.
-    init(preferenceStore: UserDefaults = .standard, preferenceDomainName: String = Bundle.main.bundleIdentifier ?? "app.notchx") {
+    init(preferenceStore: UserDefaults = .standard, preferenceDomainName: String = Bundle.main.bundleIdentifier ?? "app.notchx",
+         automation: AutomationController? = nil) {
+        self.automation = automation ?? AutomationController()
         moduleConfiguration = ModuleConfiguration(defaults: preferenceStore)
         self.preferenceDomainName = preferenceDomainName
         restoredPreferenceStore = preferenceStore

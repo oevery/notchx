@@ -42,6 +42,14 @@ final class MediaAppVolumeManager: ObservableObject {
     private var mediaRefreshToken: ModuleRefreshToken?
     private var mediaRefreshID: UUID?
     private let appleScriptQueue = DispatchQueue(label: "app.notchx.applescript", qos: .utility)
+    private let scheduler: ModuleRefreshScheduler
+    private let hasAutomationAccess: @Sendable (String) -> Bool
+
+    init(scheduler: ModuleRefreshScheduler? = nil,
+         hasAutomationAccess: @escaping @Sendable (String) -> Bool = { PermissionsManager.hasAutomationAccess(to: $0) }) {
+        self.scheduler = scheduler ?? .shared
+        self.hasAutomationAccess = hasAutomationAccess
+    }
 
     func setVisible(_ visible: Bool, owner: UUID) {
         if visible {
@@ -61,12 +69,12 @@ final class MediaAppVolumeManager: ObservableObject {
         mediaWorkSession.cancel()
         mediaRefreshID = nil
         mediaAppVolumes = []
-        ModuleRefreshScheduler.shared.unregister(mediaRefreshToken)
+        scheduler.unregister(mediaRefreshToken)
         mediaRefreshToken = nil
     }
 
     private func startMediaMonitoring() {
-        mediaRefreshToken = ModuleRefreshScheduler.shared.register(
+        mediaRefreshToken = scheduler.register(
             id: "volume.mediaApps",
             name: "Media app volume refresh",
             module: .builtIn(.volumeHUD),
@@ -169,8 +177,8 @@ final class MediaAppVolumeManager: ObservableObject {
         iconName: String,
         session: VolumeWorkSession
     ) -> MediaAppVolume? {
-        guard PermissionsManager.hasAutomationAccess(to: bundleIdentifier),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
+        guard hasAutomationAccess(bundleIdentifier),
+              hasAutomationAccess("com.apple.systemevents"),
               isApplicationInstalled(bundleIdentifier: bundleIdentifier),
               isApplicationRunning(bundleIdentifier: bundleIdentifier, processName: processName) else {
             return nil
@@ -206,8 +214,8 @@ final class MediaAppVolumeManager: ObservableObject {
     }
 
     private func setMusicAppVolume(bundleIdentifier: String, processName: String, scriptAppName: String, volume: Float) {
-        guard PermissionsManager.hasAutomationAccess(to: bundleIdentifier),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
+        guard hasAutomationAccess(bundleIdentifier),
+              hasAutomationAccess("com.apple.systemevents"),
               isApplicationInstalled(bundleIdentifier: bundleIdentifier),
               isApplicationRunning(bundleIdentifier: bundleIdentifier, processName: processName) else {
             return
@@ -230,8 +238,8 @@ final class MediaAppVolumeManager: ObservableObject {
     }
 
     nonisolated private func fetchChromeMediaVolume(session: VolumeWorkSession) -> MediaAppVolume? {
-        guard PermissionsManager.hasAutomationAccess(to: "com.google.Chrome"),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
+        guard hasAutomationAccess("com.google.Chrome"),
+              hasAutomationAccess("com.apple.systemevents"),
               isApplicationInstalled(bundleIdentifier: "com.google.Chrome"),
               isApplicationRunning(bundleIdentifier: "com.google.Chrome", processName: "Google Chrome") else {
             return nil
@@ -298,8 +306,8 @@ final class MediaAppVolumeManager: ObservableObject {
     }
 
     private func setChromeMediaVolume(_ volume: Float) {
-        guard PermissionsManager.hasAutomationAccess(to: "com.google.Chrome"),
-              PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
+        guard hasAutomationAccess("com.google.Chrome"),
+              hasAutomationAccess("com.apple.systemevents"),
               isApplicationInstalled(bundleIdentifier: "com.google.Chrome"),
               isApplicationRunning(bundleIdentifier: "com.google.Chrome", processName: "Google Chrome") else {
             return
@@ -354,9 +362,10 @@ final class MediaAppVolumeManager: ObservableObject {
     }
 
     deinit {
+        mediaWorkSession.cancel()
         let token = mediaRefreshToken
-        Task { @MainActor in
-            ModuleRefreshScheduler.shared.unregister(token)
+        Task { @MainActor [scheduler] in
+            scheduler.unregister(token)
         }
     }
 }

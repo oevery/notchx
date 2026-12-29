@@ -9,6 +9,8 @@ private actor GatedCalendarService: CalendarEventServing {
     }
     var requests: [Int: Request] = [:]
     var count = 0
+    var catalogReads = 0
+    var cancelledReads = 0
     var holdCatalog = false
     var catalog: CheckedContinuation<[CalendarDisplayOption], Never>?
     let calendarsValue: [CalendarDisplayOption]
@@ -16,6 +18,7 @@ private actor GatedCalendarService: CalendarEventServing {
     func delayCatalog() { holdCatalog = true }
     func catalogIsWaiting() -> Bool { catalog != nil }
     func calendars() async -> [CalendarDisplayOption] {
+        catalogReads += 1
         if holdCatalog { return await withCheckedContinuation { catalog = $0 } }
         return calendarsValue
     }
@@ -25,10 +28,12 @@ private actor GatedCalendarService: CalendarEventServing {
         catalog = nil
     }
     func events(start: Date, end: Date) async -> [CalendarEventSnapshot] {
-        await withCheckedContinuation {
+        let result: [CalendarEventSnapshot] = await withCheckedContinuation {
             requests[count] = Request(start: start, completion: $0)
             count += 1
         }
+        if Task.isCancelled { cancelledReads += 1 }
+        return result
     }
     func complete(_ index: Int, _ events: [CalendarEventSnapshot]) {
         requests.removeValue(forKey: index)?.completion.resume(returning: events)
@@ -86,6 +91,54 @@ final class CalendarConcurrencyTests: XCTestCase {
         XCTAssertTrue(CalendarEventFilter(enabledCalendarIDs: [], hideBirthdays: false, hideHolidays: false, collapseDuplicates: false).visibleEvents(from: [a]).isEmpty)
         XCTAssertEqual(CalendarEventFilter(enabledCalendarIDs: ["work"], hideBirthdays: false, hideHolidays: false, collapseDuplicates: false).visibleEvents(from: [a, holiday]), [a])
         XCTAssertNotEqual(a, event("a", location: "Changed"))
+    }
+
+    func testRepeatedReadbackPreservesQueriesButStoreChangesAndReauthorizationReload() async throws {
+        let service = GatedCalendarService([calendar()])
+        let notifications = NotificationCenter()
+        var access = EKAuthorizationStatus.fullAccess
+        let defaults = preferences()
+        let state = AppState(preferenceStore: defaults)
+        for module in ModuleType.allCases { state.setModuleEnabled(module, enabled: module == .calendar) }
+        let manager = CalendarManager(service: service, preferences: defaults, authorization: { access },
+                                      scheduler: ModuleRefreshScheduler(isolatedForTesting: true), notifications: notifications)
+        let registry = NativeModuleRegistry(updateManager: { type, enabled in
+            XCTAssertTrue(type == CalendarManager.self)
+            manager.setEnabled(enabled)
+            return true
+        }, bluetoothAllowed: { false }, refreshCalendarAccess: { manager.refreshAccessStatus() })
+        addTeardownBlock { @MainActor in registry.shutdown(); await service.completeAll() }
+        registry.activateEnabledModules(in: state)
+        try await eventually { await service.count == 2 }
+        registry.activateEnabledModules(in: state, refreshPermissions: true)
+        manager.refreshAccessStatus()
+        registry.activateEnabledModules(in: state, refreshPermissions: true)
+        await drainCallbacks()
+        let catalogs = await service.catalogReads
+        let events = await service.count
+        XCTAssertEqual(catalogs, 1)
+        XCTAssertEqual(events, 2)
+
+        notifications.post(name: .EKEventStoreChanged, object: nil)
+        try await eventually { await service.count >= 4 }
+        await service.complete(0, [event("stale")])
+        await service.complete(1, [event("stale")])
+        try await eventually { await service.cancelledReads == 2 }
+        XCTAssertTrue(manager.todayEvents.isEmpty && manager.datesWithEvents.isEmpty)
+        access = .denied
+        manager.refreshAccessStatus()
+        XCTAssertFalse(manager.hasAccess)
+        let revoked = await service.completeAll([event("revoked")])
+        XCTAssertEqual(revoked, 2)
+        access = .fullAccess
+        manager.refreshAccessStatus()
+        manager.refreshAccessStatus()
+        try await eventually { await service.count >= 6 }
+        let finalCatalogs = await service.catalogReads
+        let finalReads = await service.count
+        XCTAssertEqual(finalCatalogs, 3)
+        XCTAssertEqual(finalReads, 6)
+        XCTAssertTrue(manager.todayEvents.isEmpty && manager.datesWithEvents.isEmpty)
     }
 
     func testLatestDateWinsAndDisableAndRevocationRejectPendingQueries() async throws {

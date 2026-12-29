@@ -65,7 +65,8 @@ struct ConnectivityExpandedView: View {
                 }
             }
         }
-        .onChange(of: contentActive && appState.connectivityEnabled, initial: true) { _, active in
+        .onChange(of: contentActive && appState.connectivityEnabled && (presentationState ?? appState.currentState) == .fullExpanded,
+                  initial: true) { _, active in
             bluetooth.setBatteryView(active, owner: batteryOwner)
         }
         .onDisappear { bluetooth.setBatteryView(false, owner: batteryOwner) }

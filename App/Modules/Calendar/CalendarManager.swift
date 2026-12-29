@@ -80,8 +80,8 @@ final class CalendarManager: ObservableObject {
         if let currentEvent { return L10n.format("%d min remaining", max(1, Int(ceil(currentEvent.endDate.timeIntervalSince(clockNow) / 60)))) }
         return nextEventCountdown
     }
-    @Published var hasAccess: Bool = false
-    @Published var authorizationStatus: EKAuthorizationStatus
+    @Published private(set) var authorizationStatus: EKAuthorizationStatus
+    var hasAccess: Bool { authorizationStatus == .fullAccess }
     @Published var displayedMonthStart: Date = startOfMonth(for: Date()) {
         didSet { prefetchDatesWithEventsIfNeeded() }
     }
@@ -159,7 +159,6 @@ final class CalendarManager: ObservableObject {
         // Constructing an inactive module (for example from Settings) is inert.
         // Activation owns fetches, subscriptions and host presentation changes.
         authorizationStatus = authorization()
-        hasAccess = Self.isAuthorized(authorizationStatus)
     }
 
     /// Re-read only display preferences; refresh helpers remain gated on existing access/enablement.
@@ -175,7 +174,6 @@ final class CalendarManager: ObservableObject {
     func setEnabled(_ enabled: Bool) {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
-        requestGeneration = UUID()
         refreshAccessStatus()
         if !enabled {
             remindersEnabled = { true }
@@ -186,12 +184,19 @@ final class CalendarManager: ObservableObject {
     }
 
     func refreshAccessStatus() {
-        // Invalidate pending fetches when authorization changes, including revocation.
+        reconcileAccess(storeChanged: false)
+    }
+
+    private func reconcileAccess(storeChanged: Bool) {
+        let status = authorization()
+        if authorizationStatus != status { authorizationStatus = status }
+        let shouldObserve = isEnabled && hasAccess
+        // App activation and permission readback can report the same grant
+        // while the catalog or event ranges are still loading.
+        guard shouldObserve != isObservingStoreChanges || (storeChanged && shouldObserve) else { return }
         requestGeneration = UUID()
         cancelFetches()
-        authorizationStatus = authorization()
-        hasAccess = Self.isAuthorized(authorizationStatus)
-        if hasAccess && isEnabled {
+        if shouldObserve {
             reloadCalendars()
             registerRefresh()
             observeStoreChanges()
@@ -210,15 +215,6 @@ final class CalendarManager: ObservableObject {
 
     func openCalendarSettings() {
         PermissionsManager.shared.openCalendarSettings()
-    }
-
-    private static func isAuthorized(_ status: EKAuthorizationStatus) -> Bool {
-        switch status {
-        case .fullAccess:
-            return true
-        default:
-            return false
-        }
     }
 
     // MARK: - Calendar Sources
@@ -252,12 +248,7 @@ final class CalendarManager: ObservableObject {
         setCalendar(event.calendar.id, enabled: false)
     }
 
-    func reloadCalendars() {
-        guard hasAccess, isEnabled else {
-            calendarSourceGroups = []
-            return
-        }
-
+    private func reloadCalendars() {
         hasLoadedCalendars = false
         let generation = requestGeneration
         let id = beginFetch(.calendars)
@@ -416,13 +407,10 @@ final class CalendarManager: ObservableObject {
     }
 
     private func stopRefresh() {
-        preEventTask?.cancel()
-        preEventTask = nil
         scheduler.unregister(refreshToken)
         refreshToken = nil
         scheduler.unregister(clockRefreshToken)
         clockRefreshToken = nil
-        ignoreReminder()
         notifications.removeObserver(self, name: .NSCalendarDayChanged, object: nil)
         notifications.removeObserver(self, name: .EKEventStoreChanged, object: nil)
         isObservingStoreChanges = false
@@ -433,7 +421,7 @@ final class CalendarManager: ObservableObject {
     }
 
     @objc nonisolated private func eventStoreChanged() {
-        Task { @MainActor [weak self] in self?.refreshAccessStatus() }
+        Task { @MainActor [weak self] in self?.reconcileAccess(storeChanged: true) }
     }
 
     // MARK: - Helpers

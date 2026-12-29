@@ -7,7 +7,7 @@ summary: C · 合并模块、可见页面和规则的服务需求，消除无关
 
 ## Proposal
 
-让页面、模块和规则共享实际需要的系统服务。解决 Wi-Fi、蓝牙、供电和音频需求散落在多处，以及无关权限变化重启日历查询的问题。现有规则语义、系统接口和引擎协议是本阶段的边界。
+让页面、模块和规则共享实际需要的系统服务。统一 Wi-Fi、蓝牙、供电和音频的使用者判断，保留规则语义和引擎协议。日历权限回读与真实内容更新分别处理。
 
 ## Spec
 
@@ -38,25 +38,29 @@ summary: C · 合并模块、可见页面和规则的服务需求，消除无关
 
 ## Design
 
-从 [NativeModuleRegistry](../../../App/Application/NativeModuleRegistry.swift) 的使用者集合出发，将 [AppDelegate](../../../App/Application/AppDelegate.swift) 与 [AutomationController](../../../App/Automation/AutomationController.swift) 重复判断的条件归到一次可测试的需求计算。注册表应用差异，管理器继续持有具体监听和取消令牌。复用现有页面 UUID 管理局部会话。供电在电池模块工作时复用原生来源，其他时候由有需求的规则使用 HS2。
+[AutomationController](../../../App/Automation/AutomationController.swift) 从生效规则计算 [AutomationServiceDemand](../../../App/Automation/AutomationRule.swift)，先接通仍需的网络与输出观察，再由 [NativeModuleRegistry](../../../App/Application/NativeModuleRegistry.swift) 合并模块开关并应用差异。供电规则在电池模块运行时复用 IOPS。临时引擎需求由 `AutomationInputs` 汇总，音量扫描与设备电量分别沿用页面 UUID。
 
 [CalendarManager](../../../App/Modules/Calendar/CalendarManager.swift) 区分启用、权限回读与事件库失效。设置和应用激活共享权限回读，用户主动授权、事件库变更、日期和筛选变化保留各自的刷新原因。
 
 ## Tasks
 
-- [ ] 收拢规则与模块的需求计算，覆盖预览、USB 列表、设备电量等临时使用者，并核对原生供电和 HS2 切换。
-- [ ] 接通服务启停与页面现有使用者，处理首份状态、停用回调、权限撤销、失败重试和退出。保留 Tools 拒绝停用的回写路径。
-- [ ] 拆开日历权限检查与内容重载，合并激活、设置页和权限订阅触发的等价回读。核对授权恢复与提醒去重。
-- [ ] 在现有注册表、日历和自动化测试中补齐缺失的调用计数与释放场景，更新涉及的契约和架构手册。
+- [x] 合并规则的网络、音频与供电需求，按使用者复用监听。分开蓝牙与位置回读，保留预览、USB 及设备电量各自的作用域。
+- [x] 接通首份状态、重新订阅、权限撤销与退出清理。两屏共享应用音量扫描，连接详情可见时按需获取电量。
+- [x] 按日历当前有效访问权启停查询和提醒，等价回读保留在途任务，事件库变化重新读取目录。
+- [x] 补齐原生注册表、日历并发与包内引擎的场景测试，更新模块与自动化契约和调用路径。
 
 ## Verify
 
 ### Required
 
-- [ ] `NativeModuleRegistryTests`、`ModuleOwnershipTests`、`ToolsTests` 的 Core 用例验证重复协调、独立释放、拒绝停用与重试。用两个页面 ID 核对启动和停止次数。
-- [ ] `CalendarConcurrencyTests`、`ModuleReliabilityTests` 与受控权限回读验证查询及取消次数、真实内容变更、撤权失效和提醒去重。
-- [ ] `mise run test:automation` 验证包内 HS2、受控音量回读、隐藏网络身份、手动覆盖、锁屏暂停、重连和退出。用现有音量与锁屏规则验证共用条件、动作独立排序及未知条件阻止低优先级动作。
-- [ ] 按需求切换核对供电规则每次只有一个有效来源。预览和 USB 列表按需使用引擎，草稿写入系统的次数为零，结束临时需求后按剩余使用者启停。
+- [x] `mise run test` 通过 460 项，按条件跳过 3 项。`NativeModuleRegistryTests`、`ModuleOwnershipTests`、`ToolsTests` 覆盖拒绝停用和重试。两个音量页面重复进入及退出，扫描任务数为 0 → 1 → 0。
+- [x] `CalendarConcurrencyTests`、`ModuleReliabilityTests` 与权限测试通过。3 次等价回读保留首次 1 次目录、2 次事件查询，额外查询和取消为 0。事件库变更取消原 2 个请求，重新授权再加载一次，迟到数据未发布。日历和授权定向重复 3 轮共 15 次通过。
+- [x] `mise run test:automation` 25 项通过。规则共享时网络与输出各订阅一次，隐藏身份、独立优先级、手动覆盖、暂停锁屏、重连均符合契约。关闭离开恢复后，受控网络重入只写入并回读一次 20%，切换成仅锁屏时只保留网络，停用后引擎退出。
+- [x] 同次集成用例验证 HS2 → 原生 → HS2 的供电来源切换。USB 列表在退出预览后保持引擎，关闭列表后引擎停止，草稿写入 0 次。
+
+### Conclusions
+
+- 包内引擎使用受控网络、输出和注册表。真实外设授权、电量以及物理供电变化留给 Group 真机验收。
 
 ## Blockers
 
