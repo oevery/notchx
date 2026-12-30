@@ -303,9 +303,9 @@ struct HomeNowPlayingContent: View {
         }
         return ZStack {
             if !items.isEmpty {
-                IslandMenuButton(label: L10n.text("Playback controls"),
-                                 symbol: data.pendingMode == nil ? "ellipsis" : "hourglass",
-                                 module: .nowPlaying, items: items)
+                IslandIconMenu(label: L10n.text("Playback controls"),
+                               symbol: data.pendingMode == nil ? "ellipsis" : "hourglass",
+                               module: .nowPlaying, items: items)
                     .disabled(!data.canChangeMode)
             }
         }

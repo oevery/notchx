@@ -123,6 +123,53 @@ final class StagedEnhancementTests: XCTestCase {
         }
     }
 
+    func testMediaVolumeCoalescesPerPlayerUntilWriteStartsAndCancelsPendingChanges() throws {
+        let session = VolumeWorkSession()
+        let latest = UUID()
+        XCTAssertTrue(session.enqueue(0.2, for: "spotify", id: UUID()))
+        XCTAssertFalse(session.enqueue(0.8, for: "spotify", id: latest))
+        XCTAssertTrue(session.enqueue(0.4, for: "chrome", id: UUID()))
+        let target = try XCTUnwrap(session.takeWrite(for: "spotify"))
+        XCTAssertEqual(target.id, latest)
+        XCTAssertEqual(target.value, 0.8)
+        XCTAssertTrue(session.enqueue(0.5, for: "spotify", id: UUID()))
+        session.cancel()
+        XCTAssertNil(session.takeWrite(for: "chrome"))
+        XCTAssertNil(session.takeWrite(for: "spotify"))
+    }
+
+    func testIgnoredDeviceDoesNotReplaceAnotherBluetoothAlert() {
+        withState { state, defaults, _ in
+            for module in ModuleType.allCases { state.setModuleEnabled(module, enabled: module == .connectivity) }
+            let bridge = ModulePresentationBridge(state: state)
+            let bluetooth = BluetoothManager.shared
+            let previous = bluetooth.lastEvent
+            let callback = bluetooth.onConnectionChanged
+            defer {
+                bridge.stop()
+                bluetooth.lastEvent = previous
+                bluetooth.onConnectionChanged = callback
+            }
+            bridge.connectEvents()
+            let first = BluetoothDeviceInfo(id: "A", name: "Headphones", isConnected: true,
+                                            deviceType: .headphones, batteryLevel: nil)
+            let ignored = BluetoothDeviceInfo(id: "B", name: "Keyboard", isConnected: false,
+                                              deviceType: .keyboard, batteryLevel: nil)
+            state.presentationPreferences[ignoringBluetooth: ignored.id] = true
+            bluetooth.onConnectionChanged?(first)
+            XCTAssertEqual(state.activeBuiltInModule, .connectivity)
+            XCTAssertEqual(bluetooth.lastConnectedDevice?.id, first.id)
+            bluetooth.onConnectionChanged?(ignored)
+            XCTAssertNil(bluetooth.lastDisconnectedDeviceName)
+            XCTAssertEqual(bluetooth.lastConnectedDevice?.id, first.id)
+            XCTAssertEqual(IslandPresentationPreferences.load(from: defaults).ignoredBluetoothDeviceIDs, [ignored.id])
+            state.presentationPreferences[ignoringBluetooth: ignored.id] = false
+            bluetooth.onConnectionChanged?(ignored)
+            XCTAssertEqual(bluetooth.lastDisconnectedDeviceName, ignored.name)
+            XCTAssertNil(bluetooth.lastConnectedDevice)
+        }
+    }
+
     func testBatteryEventsDistinguishLowPowerFullAndPlugChangesWithoutStartupAlert() {
         let discharging = BatteryPowerSnapshot(level: 21, charging: false, pluggedIn: false)
         let low = BatteryPowerSnapshot(level: 20, charging: false, pluggedIn: false)

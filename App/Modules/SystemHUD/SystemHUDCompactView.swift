@@ -18,13 +18,13 @@ struct SystemHUDCompactView: View {
 
                     RoundedRectangle(cornerRadius: 2)
                         .fill(.white)
-                        .frame(width: max(0, geometry.size.width * CGFloat(currentValue)))
-                        .animation(Constants.progressBar, value: currentValue)
+                        .frame(width: max(0, geometry.size.width * CGFloat(volumeManager.volumeAvailable ? volumeManager.volume : 0)))
+                        .animation(Constants.progressBar, value: volumeManager.volume)
                 }
             }
             .frame(maxWidth: 80, maxHeight: 4)
 
-            Text("\(currentPercentage)%")
+            Text(verbatim: volumeManager.volumeText)
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundColor(.white.opacity(0.7))
         }
@@ -37,18 +37,5 @@ struct SystemHUDCompactView: View {
         default:
             return "speaker.wave.2.fill"
         }
-    }
-
-    private var currentValue: Float {
-        switch appState.activeBuiltInModule {
-        case .volumeHUD:
-            return volumeManager.volume
-        default:
-            return 0
-        }
-    }
-
-    private var currentPercentage: Int {
-        Int(currentValue * 100)
     }
 }

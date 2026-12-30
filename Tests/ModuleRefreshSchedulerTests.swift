@@ -64,6 +64,47 @@ final class ModuleRefreshSchedulerTests: XCTestCase {
         XCTAssertEqual(ticks, 0)
     }
 
+    func testHoverDoesNotPostponeVisibleWarningsOrBatteryHistory() throws {
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        defer { scheduler.shutdown() }
+        var state = IslandActivityState(islandState: .fullExpanded, activeModule: nil, fullExpandedTab: .home,
+                                        isHovering: false, isAppActive: true, homeModules: [.builtIn(.weather)])
+        scheduler.updateActivityState(state)
+        scheduler.register(id: "weather.warnings", name: "Weather", module: .builtIn(.weather),
+                           policy: .visibleOnly(600, tolerance: 30), action: {})
+        scheduler.register(id: "battery.history", name: "Battery", module: .builtIn(.battery),
+                           policy: .interval(300, tolerance: 60), action: {})
+        let deadlines = scheduler.diagnostics.compactMap(\.nextFireDate)
+        XCTAssertEqual(deadlines.count, 2)
+        state.isHovering = true
+        scheduler.updateActivityState(state)
+        state.fullExpandedTab = .module(.builtIn(.weather))
+        scheduler.updateActivityState(state)
+        XCTAssertEqual(scheduler.diagnostics.compactMap(\.nextFireDate), deadlines)
+        state.fullExpandedTab = .module(.builtIn(.battery))
+        scheduler.updateActivityState(state)
+        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        XCTAssertNil(scheduler.diagnostics.first { $0.id == "weather.warnings" }?.nextFireDate)
+    }
+
+    func testReducedBatterySamplingCadenceKeepsNormalIntervalsConnected() throws {
+        var mode = EnergyMode.lowPower
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true, energyModeProvider: { mode })
+        defer { scheduler.shutdown() }
+        let token = scheduler.register(id: "battery.history", name: "Battery history", module: .builtIn(.battery),
+                                       policy: .interval(300, tolerance: 60), action: {})
+        let first = BatteryHistorySample(timestamp: Date(), level: 50, charging: true, startsSegment: true)
+        let scheduled = try XCTUnwrap(scheduler.diagnostics.first?.nextFireDate)
+        let interval = try XCTUnwrap(scheduler.scheduledInterval(for: token))
+        XCTAssertFalse(first.hasGap(until: scheduled, interval: interval))
+        XCTAssertTrue(first.hasGap(until: first.timestamp.addingTimeInterval(3600), interval: interval))
+        mode = .normal
+        scheduler.refreshScheduling()
+        XCTAssertTrue(first.hasGap(until: scheduled, interval: try XCTUnwrap(scheduler.scheduledInterval(for: token))))
+        scheduler.unregister(token)
+        XCTAssertNil(scheduler.scheduledInterval(for: token))
+    }
+
     func testEnergyModeChangesRescheduleWithoutActivityChanges() throws {
         var mode = EnergyMode.normal
         let scheduler = ModuleRefreshScheduler(isolatedForTesting: true, energyModeProvider: { mode })

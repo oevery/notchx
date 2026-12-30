@@ -95,20 +95,18 @@ struct FullExpandedTopBarView: View {
             ForEach(common) { module in
                 tabButton(.module(.builtIn(module)))
             }
-            IslandMenuButton(label: overflow ? label + ", " + L10n.text(selectedTab.title) : label,
-                             symbol: overflow ? selectedTab.iconName : "square.grid.2x2",
-                             identifier: "island-all-modules", module: nil,
-                             items: modules.map { module in
+            IslandIconMenu(label: overflow ? label + ", " + L10n.text(selectedTab.title) : label,
+                           symbol: overflow ? selectedTab.iconName : "square.grid.2x2",
+                           identifier: "island-all-modules", module: nil,
+                           items: modules.map { module in
                 let tab = FullExpandedTab.module(.builtIn(module))
                 return IslandMenuItem(title: L10n.text(module.displayName), symbol: module.icon,
                                       isSelected: tab == selectedTab,
                                       activitySummary: { appState.activitySummary(for: module) }) {
                     appState.selectFullExpandedTab(tab)
                 }
-            }, usesSharedBezel: false)
-            .basicControlSize(.small)
-            .frame(width: tabWidth, height: Constants.islandControlHeight)
-            .background(overflow ? Color.white.opacity(0.14) : .clear, in: Capsule())
+            }, selected: overflow, width: tabWidth)
+            .hoverPointer()
             .help(label)
         }
         .frame(width: width, alignment: .leading)
@@ -124,7 +122,7 @@ struct FullExpandedTopBarView: View {
     private var actions: some View {
         HStack(spacing: spacing) {
             if !appState.pendingIslandEvents.isEmpty {
-                PendingIslandEventsMenu().frame(width: tabWidth)
+                PendingIslandEventsMenu(width: tabWidth)
             }
             lockButton
             settingsButton
@@ -138,7 +136,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: "gearshape.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(IslandPalette.icon)
-                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
+                .frame(width: tabWidth, height: Constants.islandControlHeight)
         }
         .buttonStyle(IslandButtonStyle(.icon))
         .accessibilityLabel(Text("Settings"))
@@ -156,7 +154,7 @@ struct FullExpandedTopBarView: View {
             Image(systemName: isLocked ? "lock.fill" : "lock.open")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isLocked ? IslandPalette.primary : IslandPalette.icon)
-                .frame(width: Constants.islandControlHeight, height: Constants.islandControlHeight)
+                .frame(width: tabWidth, height: Constants.islandControlHeight)
         }
         .buttonStyle(IslandButtonStyle(.icon, selected: isLocked))
         .accessibilityLabel(isLocked ? L10n.text("Unlock island") : L10n.text("Lock island open"))

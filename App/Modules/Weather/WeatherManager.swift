@@ -11,6 +11,7 @@ protocol WeatherReverseGeocodingRequest: AnyObject {
 
 private final class MapKitWeatherReverseGeocodingRequest: WeatherReverseGeocodingRequest {
     private let request: MKReverseGeocodingRequest
+    private(set) var region: String?
 
     init?(_ location: CLLocation) {
         guard let request = MKReverseGeocodingRequest(location: location) else { return nil }
@@ -18,7 +19,8 @@ private final class MapKitWeatherReverseGeocodingRequest: WeatherReverseGeocodin
     }
 
     func start(completion: @escaping @MainActor (String?) -> Void) {
-        request.getMapItems { items, _ in
+        request.getMapItems { [weak self] items, _ in
+            self?.region = items?.first?.addressRepresentations?.region?.identifier
             completion(items?.first?.addressRepresentations?.cityName)
         }
     }
@@ -26,45 +28,33 @@ private final class MapKitWeatherReverseGeocodingRequest: WeatherReverseGeocodin
     func cancel() { request.cancel() }
 }
 
-struct WeatherData {
-    var temperature: Double = 0
-    var temperatureHigh: Double = 0
-    var temperatureLow: Double = 0
-    var conditionCode = 0
-    var condition: String { WeatherCondition.name(for: conditionCode) }
-    var conditionIcon: String = "sun.max.fill"
-    var locationName: String = ""
-    var hourlyForecast: [HourlyWeather] = []
-    var feelsLike: Double = 0
-    var humidity: Int = 0
-    var windSpeed: Double = 0
-    var uvIndex: Double = 0
-    var aqi: Int?
-    var precipitationProbability: Int?
-}
-
-struct HourlyWeather: Identifiable {
-    let id: Date
-    let timeZone: TimeZone
-    var hour: String { formattedHour(at: Date()) }
-    func formattedHour(at now: Date, locale: Locale = L10n.locale) -> String {
-        if id <= now, now < id.addingTimeInterval(3600) { return L10n.text("Now") }
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate("j")
-        return formatter.string(from: id)
-    }
-    let temperature: Double
-    let conditionIcon: String
-    var precipitationProbability: Int? = nil
-}
-
+@MainActor
 final class WeatherManager: NSObject, ObservableObject {
-    static let shared = WeatherManager(scheduler: { .shared })
+    static let shared = WeatherManager(session: URLSession(configuration: .ephemeral), scheduler: { .shared })
 
-    @Published var weather = WeatherData()
-    @Published var isLoading = false
+    enum Section: String {
+        case overview = "Overview"
+        case week = "7-day forecast"
+        case indices = "Lifestyle indices"
+    }
+
+    @Published private(set) var section: Section = .overview
+    var sections: [Section] {
+        var available: [Section] = [.overview]
+        if !weather.dailyForecast.isEmpty { available.append(.week) }
+        if enhanced && showIndices && !weather.indices.isEmpty { available.append(.indices) }
+        return available
+    }
+
+    func selectSection(_ target: Section) {
+        let selection = sections.contains(target) ? target : .overview
+        if section != selection { section = selection }
+    }
+
+    @Published var weather = WeatherData() {
+        didSet { selectSection(section) }
+    }
+    @Published private(set) var isLoading = false
     @Published private(set) var hasWeatherData = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var lastUpdated: Date?
@@ -86,15 +76,17 @@ final class WeatherManager: NSObject, ObservableObject {
     private var refreshToken: ModuleRefreshToken?
     private var isEnabled = false
     private var requestGeneration = UUID()
-    private var weatherTask: URLSessionDataTask?
-    private var airQualityTask: URLSessionDataTask?
+    private var weatherTask: Task<Void, Never>?
+    private var airQualityTask: Task<Void, Never>?
     private var geocodingRequest: WeatherReverseGeocodingRequest?
 
     init(session: URLSession = .shared, preferenceStore: UserDefaults = .standard,
+         tokenStore: any WeatherTokenStore = WeatherKeychain.shared,
          scheduler: @escaping @MainActor () -> ModuleRefreshScheduler? = { nil },
          locationManager: CLLocationManager = CLLocationManager(),
          makeReverseGeocodingRequest: @escaping (CLLocation) -> WeatherReverseGeocodingRequest? = { MapKitWeatherReverseGeocodingRequest($0) }) {
         self.session = session
+        self.tokenStore = tokenStore
         self.preferenceStore = preferenceStore
         self.scheduler = scheduler
         self.locationManager = locationManager
@@ -102,9 +94,308 @@ final class WeatherManager: NSObject, ObservableObject {
         let storedCity = preferenceStore.data(forKey: WeatherCity.defaultsKey).flatMap { try? JSONDecoder().decode(WeatherCity.self, from: $0) }
         _selectedCity = Published(initialValue: storedCity?.isValid == true ? storedCity : nil)
         super.init()
+        enhanced = preferenceStore.bool(forKey: "weather.qingchuan.enabled")
+        showWarnings = preferenceStore.object(forKey: "weather.qingchuan.warnings") as? Bool ?? true
+        showIndices = preferenceStore.object(forKey: "weather.qingchuan.indices") as? Bool ?? true
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyKilometer
         authorizationStatus = locationManager.authorizationStatus
+    }
+
+    // MARK: - Optional Qingchuan service
+
+    @Published private(set) var enhanced = false
+    @Published private(set) var showWarnings = true
+    @Published private(set) var showIndices = true
+    @Published private(set) var checkingToken = false
+    @Published private(set) var savedTokenPreview: String?
+    @Published var tokenMessage: String?
+    @Published private(set) var serviceIssue: Qingchuan.Failure?
+    @Published private(set) var matchedCity: WeatherCity?
+    @Published private(set) var warnings: [Qingchuan.Warning] = []
+    @Published private(set) var warningTime: Date?
+    @Published private(set) var warningFailed = false
+    private var warningRegistration: ModuleRefreshToken?
+    private var warningTask: Task<WeatherCity?, Error>?
+    private var lastWarningAttempt: Date?
+    private var enhancementTarget: WeatherCity?
+    // Keep the last successful fallback across a failed or superseded refresh.
+    // Only the current request may contribute supplemental readings.
+    private var base: (forecast: WeatherData, updated: Date, generation: UUID)?
+    private var currentBase: WeatherData? {
+        base?.generation == requestGeneration ? base?.forecast : nil
+    }
+    private var enhancedForecast: WeatherData?
+    private var requestedPoint: CLLocation?
+    private let tokenStore: any WeatherTokenStore
+
+    func configure(enabled: Bool, warnings: Bool, indices: Bool) {
+        let serviceChanged = enhanced != enabled
+        let warningsChanged = showWarnings != warnings
+        enhanced = enabled
+        showWarnings = warnings
+        showIndices = indices
+        selectSection(section)
+        preferenceStore.set(enabled, forKey: "weather.qingchuan.enabled")
+        preferenceStore.set(warnings, forKey: "weather.qingchuan.warnings")
+        preferenceStore.set(indices, forKey: "weather.qingchuan.indices")
+        if serviceChanged {
+            restartService()
+        } else if warningsChanged && enhanced {
+            resetWarnings()
+            updateWarningRegistration()
+            if warnings { refreshWarnings() }
+        }
+    }
+
+    func loadTokenPreview() async {
+        guard !checkingToken else { return }
+        checkingToken = true
+        defer { checkingToken = false }
+        tokenMessage = nil
+        do {
+            savedTokenPreview = try await tokenStore.read().map(Qingchuan.maskedToken)
+        } catch {
+            savedTokenPreview = nil
+            tokenMessage = Qingchuan.Failure.keychain.message
+        }
+    }
+
+    @discardableResult
+    func validateToken(_ input: String? = nil) async -> Bool {
+        guard !checkingToken else { return false }
+        checkingToken = true
+        defer { checkingToken = false }
+        tokenMessage = nil
+        do {
+            let token: String
+            if let input {
+                token = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                guard let saved = try await tokenStore.read() else {
+                    savedTokenPreview = nil
+                    throw Qingchuan.Failure.credentials
+                }
+                token = saved
+                savedTokenPreview = Qingchuan.maskedToken(token)
+            }
+            try await Qingchuan.validateToken(token, session: session)
+            try Task.checkCancellation()
+            if input != nil {
+                try await tokenStore.store(token)
+                savedTokenPreview = Qingchuan.maskedToken(token)
+            }
+            tokenMessage = L10n.text("Token verified")
+            if enhanced && input != nil { restartService() }
+            return true
+        } catch {
+            tokenMessage = ((error as? Qingchuan.Failure) ?? .unavailable).message
+            return false
+        }
+    }
+
+    func deleteToken() async {
+        guard !checkingToken else { return }
+        checkingToken = true
+        defer { checkingToken = false }
+        do {
+            try await tokenStore.delete()
+            savedTokenPreview = nil
+            configure(enabled: false, warnings: showWarnings, indices: showIndices)
+            tokenMessage = L10n.text("Token removed")
+        } catch {
+            tokenMessage = Qingchuan.Failure.keychain.message
+        }
+    }
+
+    private func restartService() {
+        cancelCitySearch()
+        cancelFetch()
+        resetEnhancement()
+        if weather.isEnhanced { restoreBase() }
+        lastFetchTime = nil
+        updateWarningRegistration()
+        refreshIfAuthorized()
+    }
+
+    private func restoreBase() {
+        weather = base?.forecast ?? WeatherData()
+        hasWeatherData = base != nil
+        lastUpdated = base?.updated
+        lastFetchTime = lastUpdated
+    }
+
+    private func resetEnhancement() {
+        matchedCity = nil
+        enhancementTarget = nil
+        resetWarnings()
+        serviceIssue = nil
+        enhancedForecast = nil
+    }
+
+    private func resetWarnings() {
+        warningTask?.cancel()
+        warningTask = nil
+        warnings = []
+        warningTime = nil
+        warningFailed = false
+        lastWarningAttempt = nil
+    }
+
+    private func updateWarningRegistration() {
+        let old = warningRegistration
+        warningRegistration = nil
+        let generation = lifecycleGeneration
+        let scheduler = scheduler
+        Task { @MainActor [weak self] in
+            scheduler()?.unregister(old)
+            guard let self, self.isEnabled, self.lifecycleGeneration == generation,
+                  self.enhanced, self.showWarnings, self.warningRegistration == nil else { return }
+            self.warningRegistration = scheduler()?.register(
+                id: "weather.warnings", name: "Weather warnings", module: .builtIn(.weather),
+                policy: .visibleOnly(600, tolerance: 30)
+            ) { [weak self] in
+                guard let self, !self.isLoading else { return }
+                self.refreshWarnings()
+            }
+        }
+    }
+
+    func warningsCurrent(at now: Date) -> Bool {
+        guard enhanced, showWarnings, !warningFailed, let warningTime else { return false }
+        return now.timeIntervalSince(warningTime) < 1200 && warningTime.timeIntervalSince(now) < 300
+    }
+
+    private func acceptBulletin(_ bulletin: Qingchuan.Bulletin) {
+        guard let timestamp = bulletin.timestamp, timestamp.timeIntervalSinceNow < 300,
+              timestamp >= (warningTime ?? .distantPast) else {
+            warningFailed = true
+            return
+        }
+        warnings = Qingchuan.Warning.ordered(bulletin.warnings)
+        warningTime = timestamp
+        warningFailed = false
+    }
+
+    private func refreshWarnings() {
+        guard isEnabled, enhanced, showWarnings, let target = enhancementTarget,
+              scheduler()?.isVisible(.builtIn(.weather)) != false else { return }
+        if let lastWarningAttempt, Date().timeIntervalSince(lastWarningAttempt) < 300 { return }
+        _ = requestWarnings(for: matchedCity ?? target)
+    }
+
+    // A foreground refresh can arrive while the warning timer is already fetching this district.
+    private func requestWarnings(for city: WeatherCity, token: String? = nil) -> Task<WeatherCity?, Error> {
+        if let warningTask { return warningTask }
+        lastWarningAttempt = Date()
+        let task = Task<WeatherCity?, Error> { @MainActor [weak self, session, tokenStore] in
+            defer { if !Task.isCancelled { self?.warningTask = nil } }
+            do {
+                let credential: String
+                if let token { credential = token }
+                else if let saved = try await tokenStore.read() { credential = saved }
+                else { throw Qingchuan.Failure.credentials }
+                try Task.checkCancellation()
+                let bulletin = try await Qingchuan.warnings(for: city, session: session, token: credential)
+                guard let self, !Task.isCancelled else { return nil }
+                let target = bulletin.location.city
+                if let previous = self.matchedCity, previous.adcode != target.adcode {
+                    self.warningTime = nil
+                    self.warnings = []
+                }
+                self.matchedCity = target
+                self.acceptBulletin(bulletin)
+                return target
+            } catch {
+                guard !Task.isCancelled else { return nil }
+                self?.warningFailed = true
+                let failure = error as? Qingchuan.Failure
+                if failure == .credentials || failure == .rateLimit { throw error }
+                return nil
+            }
+        }
+        warningTask = task
+        return task
+    }
+
+    private func loadEnhancement(_ city: WeatherCity) {
+        guard scheduler()?.isVisible(.builtIn(.weather)) != false else {
+            isLoading = false
+            return
+        }
+        enhancementTarget = city
+        let generation = requestGeneration
+        let pendingWarnings = warningTask
+        weatherTask = Task { @MainActor [weak self, session, tokenStore] in
+            do {
+                guard let token = try await tokenStore.read() else { throw Qingchuan.Failure.credentials }
+                try Task.checkCancellation()
+                var target = city
+                if self?.showWarnings == true {
+                    let lookup = pendingWarnings ?? self?.requestWarnings(for: city, token: token)
+                    target = try await lookup?.value ?? city
+                    try Task.checkCancellation()
+                }
+                let report = try await Qingchuan.forecast(for: target, session: session, token: token)
+                guard self?.requestGeneration == generation, !Task.isCancelled else { return }
+                var snapshot = try report.snapshot(at: Date())
+                if report.location.hasDistrict {
+                    self?.matchedCity = report.location.city
+                } else {
+                    self?.matchedCity = nil
+                    if let name = self?.baseLocation, !name.isEmpty { snapshot.locationName = name }
+                }
+                // Show the observation immediately. A failed model request only needs forecast rows.
+                self?.enhancedForecast = snapshot
+                self?.serviceIssue = nil
+                self?.publishForecast(updated: Date())
+                let rows = try? await Qingchuan.modelForecast(for: report.location, session: session, token: token)
+                guard let self, self.requestGeneration == generation, !Task.isCancelled else { return }
+                if let rows, snapshot.supplement(hours: rows.hours, days: rows.days) {
+                    self.enhancedForecast = snapshot
+                    self.publishForecast()
+                }
+                if snapshot.needsForecastSupplement {
+                    self.fetchBasicForecast()
+                } else {
+                    self.weatherTask = nil
+                    self.isLoading = false
+                }
+            } catch {
+                guard let self, self.requestGeneration == generation, !Task.isCancelled else { return }
+                self.serviceIssue = (error as? Qingchuan.Failure) ?? .unavailable
+                self.fetchBasicForecast()
+            }
+        }
+    }
+
+    private var fetchedAQI: Int?
+    private var fetchedUV: Double?
+    private var baseLocation = ""
+
+    private func publishForecast(updated: Date? = nil) {
+        guard var next = enhancedForecast ?? currentBase else { return }
+        next.aqi = fetchedAQI
+        next.uvIndex = fetchedUV
+        weather = next
+        // Forecast rows can arrive later than the observation they supplement.
+        if let updated { lastUpdated = updated }
+        lastFetchTime = lastUpdated
+        hasWeatherData = true
+        errorMessage = nil
+    }
+
+    private func cancelFetch() {
+        requestGeneration = UUID()
+        weatherTask?.cancel()
+        airQualityTask?.cancel()
+        warningTask?.cancel()
+        weatherTask = nil
+        airQualityTask = nil
+        warningTask = nil
+        cancelReverseGeocoding()
+        locationManager.stopUpdatingLocation()
+        isLoading = false
     }
 
     // MARK: - Location
@@ -128,19 +419,16 @@ final class WeatherManager: NSObject, ObservableObject {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
         lifecycleGeneration = UUID()
+        updateWarningRegistration()
         if enabled {
             registerRefresh()
             refreshIfAuthorized()
         } else {
-            requestGeneration = UUID()
+            cancelFetch()
             cancelCitySearch()
-            locationManager.stopUpdatingLocation()
-            weatherTask?.cancel()
-            airQualityTask?.cancel()
-            weatherTask = nil
-            airQualityTask = nil
-            cancelReverseGeocoding()
-            isLoading = false
+            section = .overview
+            resetWarnings()
+            if enhanced { lastFetchTime = nil }
             let token = refreshToken
             refreshToken = nil
             let scheduler = scheduler
@@ -150,6 +438,8 @@ final class WeatherManager: NSObject, ObservableObject {
 
     private func refreshIfAuthorized() {
         guard isEnabled, !isLoading else { return }
+        if enhanced && (selectedCity?.countryCode ?? "CN") == "CN" &&
+            scheduler()?.isVisible(.builtIn(.weather)) == false { return }
         if let lastFetchTime, Date().timeIntervalSince(lastFetchTime) < 300 { return }
         if let city = selectedCity { fetchWeather(latitude: city.latitude, longitude: city.longitude); return }
         switch locationManager.authorizationStatus {
@@ -162,101 +452,103 @@ final class WeatherManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Fetching (Open-Meteo free API)
+    // MARK: - Fetching
 
     func fetchWeather(latitude: Double, longitude: Double) {
-        guard isEnabled, weatherTask == nil else { return }
-
-        // Debounce: don't fetch more than once per 5 minutes
+        guard isEnabled else { return }
+        let location = CLLocation(latitude: latitude, longitude: longitude)
+        if let previous = requestedPoint, previous.distance(from: location) > 1000 {
+            cancelFetch()
+            clearForecast()
+        }
+        guard weatherTask == nil else { return }
         if let lastFetch = lastFetchTime, Date().timeIntervalSince(lastFetch) < 300 {
             isLoading = false
             return
         }
 
+        requestedPoint = location
         isLoading = true
         errorMessage = nil
         requestGeneration = UUID()
-        weather.aqi = nil
+        enhancementTarget = nil
+        enhancedForecast = nil
+        fetchedAQI = nil
+        fetchedUV = nil
+        baseLocation = selectedCity?.label ?? baseLocation
         airQualityTask?.cancel()
         cancelReverseGeocoding()
         let generation = requestGeneration
 
-        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(latitude)&longitude=\(longitude)&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,uv_index_max&wind_speed_unit=mph&timezone=auto&forecast_days=2"
-
-        guard let url = URL(string: urlString) else {
-            isLoading = false
+        fetchEnvironment(at: location, generation: generation)
+        if let city = selectedCity, city.countryCode != nil || city.adcode != nil || !enhanced {
+            fetchForecast(for: city)
             return
         }
-
-        weatherTask = session.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { [weak self] data, response, error in
-            defer { DispatchQueue.main.async {
-                guard self?.requestGeneration == generation else { return }
-                self?.isLoading = false
-                self?.weatherTask = nil
-            } }
-
-            guard let data, error == nil, let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                DispatchQueue.main.async {
-                    guard self?.requestGeneration == generation, self?.isEnabled == true else { return }
-                    self?.errorMessage = L10n.text("Weather update failed. Try again.")
+        // Global weather can load while MapKit resolves the display name. Only the
+        // enhanced route needs the region before choosing a weather endpoint.
+        if !enhanced { fetchBasicForecast() }
+        guard let request = makeReverseGeocodingRequest(location) else {
+            if enhanced { fetchBasicForecast() }
+            return
+        }
+        geocodingRequest = request
+        request.start { [weak self, weak request] city in
+            guard let self, self.requestGeneration == generation, self.isEnabled else { return }
+            let region = (request as? MapKitWeatherReverseGeocodingRequest)?.region
+            self.geocodingRequest = nil
+            if let city, self.selectedCity == nil {
+                self.baseLocation = city
+                if self.base?.generation == generation { self.base?.forecast.locationName = city }
+                if !self.hasWeatherData || (self.currentBase != nil && !self.weather.isEnhanced) {
+                    self.weather.locationName = city
                 }
+            }
+            if self.enhanced {
+                self.fetchForecast(for: WeatherCity(name: city ?? "", latitude: latitude,
+                                                   longitude: longitude, countryCode: region))
+            }
+        }
+    }
+
+    private func fetchForecast(for city: WeatherCity) {
+        if enhanced && (city.adcode != nil || city.countryCode == "CN") {
+            loadEnhancement(city)
+        } else {
+            resetEnhancement()
+            fetchBasicForecast()
+        }
+    }
+
+    private func fetchBasicForecast() {
+        guard let point = requestedPoint?.coordinate else { return }
+        let generation = requestGeneration
+        weatherTask = Task { @MainActor [weak self, session] in
+            let json = try? await OpenMeteo.forecast(at: point, session: session)
+            guard let self, self.requestGeneration == generation, !Task.isCancelled else { return }
+            self.isLoading = false
+            self.weatherTask = nil
+            guard let json, self.parseWeatherResponse(json) else {
+                if self.enhancedForecast == nil { self.errorMessage = L10n.text("Weather update failed. Try again.") }
                 return
             }
-
-            do {
-                let value = try JSONSerialization.jsonObject(with: data)
-                if let json = value as? [String: Any] {
-                    DispatchQueue.main.async {
-                        guard self?.requestGeneration == generation, self?.isEnabled == true else { return }
-                        if self?.parseWeatherResponse(json) == true {
-                            self?.lastFetchTime = Date()
-                            self?.lastUpdated = Date()
-                            if let city = self?.selectedCity { self?.weather.locationName = city.label }
-                            self?.hasWeatherData = true
-                        } else {
-                            self?.errorMessage = L10n.text("Weather update failed. Try again.")
-                        }
-                    }
-                } else { throw URLError(.cannotParseResponse) }
-            } catch {
-                DispatchQueue.main.async {
-                    guard self?.requestGeneration == generation, self?.isEnabled == true else { return }
-                    self?.errorMessage = L10n.text("Weather update failed. Try again.")
-                }
-            }
         }
-        weatherTask?.resume()
+    }
 
-        // Fetch AQI from Open-Meteo Air Quality API
-        let aqiURLString = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(latitude)&longitude=\(longitude)&current=us_aqi"
-        if let aqiURL = URL(string: aqiURLString) {
-            airQualityTask = session.dataTask(with: URLRequest(url: aqiURL, timeoutInterval: 20)) { [weak self] data, response, error in
-                guard let data, error == nil, let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { return }
-                do {
-                    if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let current = json["current"] as? [String: Any],
-                       let aqi = current["us_aqi"] as? Int, aqi >= 0 {
-                        DispatchQueue.main.async {
-                            guard self?.requestGeneration == generation, self?.isEnabled == true else { return }
-                            self?.weather.aqi = aqi
-                        }
-                    }
-                } catch {
-                    print("AQI parse error: \(error)")
-                }
+    private func fetchEnvironment(at location: CLLocation, generation: UUID) {
+        airQualityTask = Task { @MainActor [weak self, session] in
+            guard let readings = try? await OpenMeteo.environment(at: location.coordinate, session: session),
+                  let self, self.requestGeneration == generation, !Task.isCancelled else { return }
+            self.fetchedAQI = readings.aqi
+            self.fetchedUV = readings.uv
+            if self.base?.generation == generation {
+                self.base?.forecast.aqi = readings.aqi
+                self.base?.forecast.uvIndex = readings.uv
             }
-            airQualityTask?.resume()
-        }
-
-        // Reverse geocode for location name
-        guard selectedCity == nil else { return }
-        let location = CLLocation(latitude: latitude, longitude: longitude)
-        guard let request = makeReverseGeocodingRequest(location) else { return }
-        geocodingRequest = request
-        request.start { [weak self] city in
-            guard let self, self.requestGeneration == generation, self.isEnabled, self.selectedCity == nil else { return }
-            self.geocodingRequest = nil
-            if let city { self.weather.locationName = city }
+            if self.enhancedForecast != nil || self.currentBase != nil {
+                self.weather.aqi = readings.aqi
+                self.weather.uvIndex = readings.uv
+            }
         }
     }
 
@@ -269,113 +561,37 @@ final class WeatherManager: NSObject, ObservableObject {
 
     @discardableResult
     func parseWeatherResponse(_ json: [String: Any], now: Date = Date()) -> Bool {
-        guard let current = json["current"] as? [String: Any],
-              let temperature = current["temperature_2m"] as? Double, temperature.isFinite,
-              current["weather_code"] is Int,
-              let feelsLike = current["apparent_temperature"] as? Double, feelsLike.isFinite,
-              current["relative_humidity_2m"] is Int,
-              let wind = current["wind_speed_10m"] as? Double, wind.isFinite,
-              let daily = json["daily"] as? [String: Any],
-              let high = (daily["temperature_2m_max"] as? [Double])?.first, high.isFinite,
-              let low = (daily["temperature_2m_min"] as? [Double])?.first, low.isFinite,
-              let uv = (daily["uv_index_max"] as? [Double])?.first, uv.isFinite,
-              let hourly = json["hourly"] as? [String: Any],
-              let times = hourly["time"] as? [String],
-              let temperatures = hourly["temperature_2m"] as? [Double], temperatures.allSatisfy(\.isFinite),
-              let codes = hourly["weather_code"] as? [Int],
-              times.count == temperatures.count, times.count == codes.count else { return false }
-        // Current weather
-        if let current = json["current"] as? [String: Any] {
-            if let temp = current["temperature_2m"] as? Double {
-                weather.temperature = temp
-            }
-            if let code = current["weather_code"] as? Int {
-                weather.conditionCode = code
-                weather.conditionIcon = conditionIcon(for: code)
-                if current["is_day"] as? Int == 0 {
-                    if code == 0 { weather.conditionIcon = "moon.stars.fill" }
-                    if code == 1 || code == 2 { weather.conditionIcon = "cloud.moon.fill" }
-                }
-            }
-            if let feelsLike = current["apparent_temperature"] as? Double {
-                weather.feelsLike = feelsLike
-            }
-            if let humidity = current["relative_humidity_2m"] as? Int {
-                weather.humidity = humidity
-            }
-            if let wind = current["wind_speed_10m"] as? Double {
-                weather.windSpeed = wind
-            }
+        guard let forecast = OpenMeteo.parseForecast(json, now: now) else { return false }
+        if var result = forecast.current {
+            result.locationName = baseLocation
+            result.aqi = fetchedAQI
+            result.uvIndex = fetchedUV
+            base = (result, Date(), requestGeneration)
         }
-
-        // Daily high/low + UV
-        if let daily = json["daily"] as? [String: Any] {
-            if let maxTemps = daily["temperature_2m_max"] as? [Double], let first = maxTemps.first {
-                weather.temperatureHigh = first
+        if var snapshot = enhancedForecast {
+            if snapshot.supplement(hours: forecast.rows.hours, days: forecast.rows.days) {
+                snapshot.source = .qingchuanWithSupplement
+                enhancedForecast = snapshot
             }
-            if let minTemps = daily["temperature_2m_min"] as? [Double], let first = minTemps.first {
-                weather.temperatureLow = first
-            }
-            if let uvMax = daily["uv_index_max"] as? [Double], let first = uvMax.first {
-                weather.uvIndex = first
-            }
+        } else if forecast.current == nil {
+            return false
         }
-
-        // Hourly forecast (next 6 hours)
-        if let hourly = json["hourly"] as? [String: Any],
-           let times = hourly["time"] as? [String],
-           let temps = hourly["temperature_2m"] as? [Double],
-           let codes = hourly["weather_code"] as? [Int] {
-
-            let parser = DateFormatter()
-            parser.locale = Locale(identifier: "en_US_POSIX")
-            parser.timeZone = (json["timezone"] as? String).flatMap(TimeZone.init(identifier:)) ?? .current
-            parser.dateFormat = "yyyy-MM-dd'T'HH:mm"
-            let days = hourly["is_day"] as? [Int] ?? []
-            let rain = hourly["precipitation_probability"] as? [Int?] ?? []
-
-            var forecast: [HourlyWeather] = []
-            for i in 0..<min(times.count, temps.count, codes.count) {
-                guard let date = parser.date(from: times[i]), date.addingTimeInterval(3600) > now else { continue }
-                var icon = conditionIcon(for: codes[i])
-                if i < days.count, days[i] == 0 {
-                    if codes[i] == 0 { icon = "moon.stars.fill" }
-                    if codes[i] == 1 || codes[i] == 2 { icon = "cloud.moon.fill" }
-                }
-
-                forecast.append(HourlyWeather(
-                    id: date,
-                    timeZone: parser.timeZone,
-                    temperature: temps[i],
-                    conditionIcon: icon,
-                    precipitationProbability: i < rain.count ? rain[i].map { min(100, max(0, $0)) } : nil
-                ))
-                if forecast.count == 6 { break }
-            }
-            weather.hourlyForecast = forecast
-            weather.precipitationProbability = forecast.first?.precipitationProbability
-        }
-        hasWeatherData = true
+        publishForecast(updated: enhancedForecast == nil ? base?.updated : nil)
         return true
     }
 
-    // MARK: - WMO Weather Code Mapping
-
-    private func conditionIcon(for code: Int) -> String {
-        switch code {
-        case 0: return "sun.max.fill"
-        case 1, 2: return "cloud.sun.fill"
-        case 3: return "cloud.fill"
-        case 45, 48: return "cloud.fog.fill"
-        case 51, 53, 55: return "cloud.drizzle.fill"
-        case 61, 63, 65: return "cloud.rain.fill"
-        case 56, 57, 66, 67: return "cloud.sleet.fill"
-        case 71, 73, 75, 77: return "cloud.snow.fill"
-        case 80, 81, 82: return "cloud.heavyrain.fill"
-        case 85, 86: return "cloud.snow.fill"
-        case 95, 96, 99: return "cloud.bolt.fill"
-        default: return "sun.max.fill"
-        }
+    private func clearForecast() {
+        weather = WeatherData()
+        base = nil
+        baseLocation = ""
+        fetchedAQI = nil
+        fetchedUV = nil
+        requestedPoint = nil
+        hasWeatherData = false
+        lastFetchTime = nil
+        lastUpdated = nil
+        errorMessage = nil
+        resetEnhancement()
     }
 
     // MARK: - Refresh
@@ -391,24 +607,17 @@ final class WeatherManager: NSObject, ObservableObject {
 
     func isStale(at now: Date) -> Bool {
         guard let lastUpdated else { return false }
-        return now.timeIntervalSince(lastUpdated) > 3600
+        return now.timeIntervalSince(min(lastUpdated, weather.observation ?? lastUpdated)) > 3600
     }
 
     func selectCity(_ city: WeatherCity?) {
         guard city == nil || city?.isValid == true else { return }
-        requestGeneration = UUID()
-        weatherTask?.cancel(); airQualityTask?.cancel()
-        weatherTask = nil; airQualityTask = nil
-        cancelReverseGeocoding()
-        locationManager.stopUpdatingLocation()
+        cancelFetch()
+        clearForecast()
         cancelCitySearch()
         selectedCity = city
         if let city, let data = try? JSONEncoder().encode(city) { preferenceStore.set(data, forKey: WeatherCity.defaultsKey) }
         else { preferenceStore.removeObject(forKey: WeatherCity.defaultsKey) }
-        weather = WeatherData()
-        hasWeatherData = false
-        lastFetchTime = nil; lastUpdated = nil
-        isLoading = false; errorMessage = nil
         if isEnabled { requestLocationAndFetch() }
     }
 
@@ -417,6 +626,7 @@ final class WeatherManager: NSObject, ObservableObject {
         citySearchTask?.cancel()
         citySearchTask = nil
         cityResults = []
+        citySearchError = nil
         isSearchingCities = false
     }
 
@@ -425,29 +635,21 @@ final class WeatherManager: NSObject, ObservableObject {
         guard isEnabled else { return }
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else { citySearchError = L10n.text("Enter at least two characters."); return }
-        citySearchError = nil
         isSearchingCities = true
         let id = citySearchID
-        var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
-        components.queryItems = [URLQueryItem(name: "name", value: query), URLQueryItem(name: "count", value: "8"),
-                                 URLQueryItem(name: "language", value: L10n.languageCode == "zh-Hans" ? "zh" : "en")]
-        let url = components.url!
+        let includeChina = enhanced
         citySearchTask = Task { @MainActor [weak self, session] in
-            do {
-                let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 15))
-                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw URLError(.badServerResponse) }
-                struct Results: Decodable { let results: [WeatherCity]? }
-                let cities = try JSONDecoder().decode(Results.self, from: data).results ?? []
-                guard let self, self.isEnabled, self.citySearchID == id, !Task.isCancelled else { return }
-                self.cityResults = cities.filter(\.isValid)
-                self.isSearchingCities = false
-                self.citySearchTask = nil
-                if self.cityResults.isEmpty { self.citySearchError = L10n.text("No matching cities.") }
-            } catch {
-                guard let self, self.isEnabled, self.citySearchID == id, !Task.isCancelled else { return }
-                self.citySearchError = L10n.text("City search failed. Try again.")
-                self.isSearchingCities = false
-                self.citySearchTask = nil
+            async let local: [WeatherCity]? = includeChina ? (try? Qingchuan.cities(query, session: session)) : nil
+            let global = try? await OpenMeteo.cities(query, session: session)
+            let domestic = await local
+            guard let self, self.isEnabled, self.citySearchID == id, !Task.isCancelled else { return }
+            var seen = Set<String>()
+            self.cityResults = ((domestic ?? []) + (global ?? [])).filter { $0.isValid && seen.insert($0.id).inserted }
+            self.isSearchingCities = false
+            self.citySearchTask = nil
+            if self.cityResults.isEmpty {
+                self.citySearchError = global == nil && domestic == nil
+                    ? L10n.text("City search failed. Try again.") : L10n.text("No matching cities.")
             }
         }
     }
@@ -466,10 +668,13 @@ final class WeatherManager: NSObject, ObservableObject {
             ) { [weak self] in
                 self?.refreshIfAuthorized()
             }
+            if self.enhanced && self.requestedPoint == nil { self.refreshIfAuthorized() }
         }
     }
 
     deinit {
+        warningTask?.cancel()
+        let warning = warningRegistration
         weatherTask?.cancel()
         airQualityTask?.cancel()
         citySearchTask?.cancel()
@@ -478,13 +683,14 @@ final class WeatherManager: NSObject, ObservableObject {
         let scheduler = scheduler
         Task { @MainActor in
             scheduler()?.unregister(token)
+            scheduler()?.unregister(warning)
         }
     }
 }
 
 // MARK: - CLLocationManagerDelegate
 
-extension WeatherManager: CLLocationManagerDelegate {
+extension WeatherManager: @preconcurrency CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationStatus = manager.authorizationStatus
         guard selectedCity == nil else { return }
@@ -492,25 +698,19 @@ extension WeatherManager: CLLocationManagerDelegate {
         case .authorizedAlways:
             refreshIfAuthorized()
         default:
-            requestGeneration = UUID()
-            weatherTask?.cancel()
-            airQualityTask?.cancel()
-            weatherTask = nil
-            airQualityTask = nil
-            cancelReverseGeocoding()
-            manager.stopUpdatingLocation()
-            isLoading = false
+            cancelFetch()
+            clearForecast()
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard isEnabled, selectedCity == nil, let location = locations.last, location.horizontalAccuracy >= 0 else { return }
+        guard isEnabled, selectedCity == nil, manager.authorizationStatus == .authorizedAlways, let location = locations.last, location.horizontalAccuracy >= 0 else { return }
         manager.stopUpdatingLocation()
         fetchWeather(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard isEnabled else { return }
+        guard isEnabled, selectedCity == nil, weatherTask == nil else { return }
         isLoading = false
         errorMessage = L10n.text("Location unavailable. Try again.")
     }

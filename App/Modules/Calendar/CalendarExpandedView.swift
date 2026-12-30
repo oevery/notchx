@@ -312,15 +312,9 @@ struct CalendarExpandedView: View {
         let selected = calendar.isDate(date, inSameDayAs: manager.selectedDate)
         let title = calendar.isDateInTomorrow(date) ? L10n.text("Tomorrow") + " · " + format(date, "Md") : format(date, "EEEMMMd")
         return VStack(alignment: .leading, spacing: 3) {
-            Button { manager.selectDate(date) } label: {
-                HStack {
-                    Text(title).font(IslandTypography.secondary)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(IslandTypography.metadata)
-                }
-                .padding(3).contentShape(Rectangle())
+            IslandDisclosureButton(selected: selected, action: { manager.selectDate(date) }) {
+                Text(title).font(IslandTypography.secondary)
             }
-            .buttonStyle(IslandButtonStyle(.row, selected: selected))
             .accessibilityLabel(Text(format(date, "yMMMMdEEEE")))
             .accessibilityAddTraits(selected ? .isSelected : [])
             ForEach(events.prefix(3)) { event in

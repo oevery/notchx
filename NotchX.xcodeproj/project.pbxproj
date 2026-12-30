@@ -1317,6 +1317,26 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "A58D14B40F6BAE20133B8A91";
 		};
+		"B9E6575BA75132F3A6B6BCB0" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Modules/Weather/OpenMeteo.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"B4A6CAB26E5C5A84C6341730" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B9E6575BA75132F3A6B6BCB0";
+		};
+		"523B3875A1DCF798CCD6D110" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Modules/Weather/Qingchuan.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"2A66C3D920E7B5867810F167" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "523B3875A1DCF798CCD6D110";
+		};
 		"6DC85BC7088D7419BF5F27C2" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -1336,6 +1356,26 @@
 		"F19E6C56A496C0B11CCB3ED2" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "38E05535EA2EDDA6A173F906";
+		};
+		"CDF447E539C505DC680ADD22" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Modules/Weather/WeatherForecast.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"A7D3F7B7D10B9E38D6DAB57D" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "CDF447E539C505DC680ADD22";
+		};
+		"C1D228EA46B4070325467D95" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Modules/Weather/WeatherForecastViews.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"B4905183B291AE1F4C830504" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C1D228EA46B4070325467D95";
 		};
 		"3A902A05583539CC2CE375F0" = {
 			"isa" = "PBXFileReference";
@@ -2010,8 +2050,12 @@
 				"F57A97DC206B5A6F76B5F1DC",
 				"CB1814AE76B52AB52CED0152",
 				"A58D14B40F6BAE20133B8A91",
+				"B9E6575BA75132F3A6B6BCB0",
+				"523B3875A1DCF798CCD6D110",
 				"6DC85BC7088D7419BF5F27C2",
 				"38E05535EA2EDDA6A173F906",
+				"CDF447E539C505DC680ADD22",
+				"C1D228EA46B4070325467D95",
 				"3A902A05583539CC2CE375F0",
 				"B287613884739DB4A7801DD6",
 				"215D6BCDD0897CDEFBFE7C98",
@@ -2202,8 +2246,12 @@
 				"5E2EE5FE9572F3404CF7FB0C",
 				"3BFCD6688A48C413B57A833D",
 				"A452E68419D7888E509BEE01",
+				"B4A6CAB26E5C5A84C6341730",
+				"2A66C3D920E7B5867810F167",
 				"0BD2E9A74CD4BD31F11DF818",
 				"F19E6C56A496C0B11CCB3ED2",
+				"A7D3F7B7D10B9E38D6DAB57D",
+				"B4905183B291AE1F4C830504",
 				"4B655A779849B344A26AB4C0",
 				"8A0DC7B83949295C9109F82E",
 				"EE58E86277D520915A1EBA24",

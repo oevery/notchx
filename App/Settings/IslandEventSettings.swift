@@ -41,9 +41,10 @@ struct IslandEventSettings: View {
 
 struct PendingIslandEventsMenu: View {
     @EnvironmentObject private var appState: AppState
+    var width: CGFloat = Constants.islandControlHeight
     var body: some View {
         if !appState.pendingIslandEvents.isEmpty {
-            PendingEventButton(calendar: appState.calendarManager)
+            PendingEventButton(calendar: appState.calendarManager, width: width)
         }
     }
 }
@@ -51,18 +52,18 @@ struct PendingIslandEventsMenu: View {
 private struct PendingEventButton: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var calendar: CalendarManager
+    let width: CGFloat
 
     var body: some View {
-        IslandMenuButton(label: L10n.text("Pending island events"), symbol: "bell.badge.fill", module: nil,
+        IslandIconMenu(label: L10n.text("Pending island events"), symbol: "bell.badge.fill", module: nil,
             items: appState.pendingIslandEvents.map { event in
                 let reminder = calendar.reminderEvent?.id
                 return IslandMenuItem(title: L10n.text(event.title), isEnabled: event != .calendarReminder || reminder != nil) {
                     guard event != .calendarReminder || reminder == calendar.reminderEvent?.id else { return }
                     appState.viewPendingEvent(event)
                 }
-            }, usesSharedBezel: false)
-        .basicControlSize(.small)
-        .fixedSize()
+            }, width: width)
+        .hoverPointer()
         .help("View reminders without interrupting the current activity")
     }
 }
@@ -79,12 +80,7 @@ struct ConnectivitySettingsDetail: View {
                         SettingNote("Paired devices appear here when available.")
                     }
                     ForEach(manager.knownDevices) { device in
-                        SettingToggleRow(title: device.name, isOn: Binding(
-                        get: { appState.presentationPreferences.ignoredBluetoothDeviceIDs.contains(device.id) },
-                        set: { ignored in
-                            if ignored { appState.presentationPreferences.ignoredBluetoothDeviceIDs.insert(device.id) }
-                            else { appState.presentationPreferences.ignoredBluetoothDeviceIDs.remove(device.id) }
-                        }))
+                        SettingToggleRow(title: device.name, isOn: $appState.presentationPreferences[ignoringBluetooth: device.id])
                     }
                     SettingNote("Ignore connection alerts for selected devices. Battery information is shown only when available.")
                 }

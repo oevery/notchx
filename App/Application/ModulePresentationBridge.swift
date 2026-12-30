@@ -136,10 +136,12 @@ final class ModulePresentationBridge {
             BatteryManager.shared.onPowerEvent = { [weak state] in state?.presentEvent($0) }
             BatteryManager.shared.onBatteryPower = { EnergySuggestionPresenter.shared.suggestLowPower(reason: .battery) }
         case .connectivity:
-            BluetoothManager.shared.onConnectionChanged = { [weak state] id, connected in
-                guard let state, state.connectivityEnabled,
-                      !state.presentationPreferences.ignoredBluetoothDeviceIDs.contains(id) else { return }
-                state.presentEvent(connected ? .bluetoothConnected : .bluetoothDisconnected)
+            BluetoothManager.shared.onConnectionChanged = { [weak state] device in
+                let event: IslandEventKind = device.isConnected ? .bluetoothConnected : .bluetoothDisconnected
+                guard let state, state.connectivityEnabled, state.presentationPreferences[event].enabled,
+                      !state.presentationPreferences.ignoredBluetoothDeviceIDs.contains(device.id) else { return }
+                BluetoothManager.shared.lastEvent = device
+                state.presentEvent(event)
             }
         case .calendar:
             let manager = state.calendarManager
@@ -163,6 +165,7 @@ final class ModulePresentationBridge {
             VolumeManager.shared.onVolumeChanged = nil
             MediaAppVolumeManager.shared.stop()
         }
+        if eventModules.contains(.connectivity) { BluetoothManager.shared.onConnectionChanged = nil }
         eventModules.removeAll()
     }
 }

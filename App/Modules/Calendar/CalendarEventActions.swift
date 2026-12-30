@@ -68,9 +68,8 @@ struct CalendarEventActions: View {
                     .help(action)
                 }
                 if case .selected = scope {
-                    IslandMenuButton(label: L10n.format("More actions for %@", event.displayTitle), symbol: "ellipsis",
-                                     module: .calendar, items: menuItems)
-                        .frame(width: 32, height: 24)
+                    IslandIconMenu(label: L10n.format("More actions for %@", event.displayTitle), symbol: "ellipsis",
+                                   module: .calendar, items: menuItems)
                 }
             }
             if let failedURL {

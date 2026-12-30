@@ -89,6 +89,14 @@ final class SettingsPresentationTests: XCTestCase {
             }
 
             let picker = try await NativeUI.waitForMenuButton(in: host, id: "island-all-modules")
+            // AppKit extends the popup frame beyond its alignment rect on the leading side.
+            let slot = picker.alignmentRect(forFrame: picker.frame)
+            XCTAssertEqual(slot.size, CGSize(width: FullExpandedLayout.iconTabWidth, height: Constants.islandControlHeight))
+            let container = try XCTUnwrap(picker.superview)
+            for x in [slot.minX + 1, slot.maxX - 1] {
+                let point = container.convert(NSPoint(x: x, y: slot.midY), to: host.superview)
+                XCTAssertTrue(host.hitTest(point) === picker)
+            }
             let menu = try XCTUnwrap(picker.menu)
             XCTAssertTrue(panel.makeFirstResponder(picker))
             try cancelWithKeyboard(picker, in: panel, state: state)

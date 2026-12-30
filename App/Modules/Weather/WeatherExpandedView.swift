@@ -1,187 +1,399 @@
 import SwiftUI
 
 struct WeatherExpandedView: View {
-    @ObservedObject private var manager = WeatherManager.shared
+    @ObservedObject var manager = WeatherManager.shared
     @ObservedObject var preferences: WeatherPreferences
-    @EnvironmentObject var appState: AppState
+    @EnvironmentObject private var appState: AppState
     @Environment(\.islandPresentationState) private var presentationState
+    @Environment(\.islandContentActive) private var contentActive
+    @State private var readingWarnings = false
+    @Environment(\.islandMotion) private var motion
 
-    private func temp(_ celsius: Double) -> String {
-        preferences.temperatureUnit.formatted(celsius)
-    }
+    private var weather: WeatherData { manager.weather }
+    private var unit: TemperatureUnit { preferences.temperatureUnit }
+    private func temp(_ value: Double) -> String { unit.formatted(value, showsUnit: false) }
 
     var body: some View {
         Group {
-            if manager.hasWeatherData {
-                forecast
-            } else {
-                HStack(spacing: 12) {
-                    if manager.isLoading { ProgressView().controlSize(.small) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        IslandSectionHeading(title: Text(manager.isLoading ? L10n.text("Fetching weather") : L10n.text("Weather unavailable")))
-                        Text(manager.errorMessage ?? L10n.text("Allow location access to fetch local weather."))
-                            .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-                    }
-                    Spacer()
-                    Button(L10n.text("Retry")) { manager.requestLocationAndFetch() }
-                        .buttonStyle(IslandButtonStyle(.secondary))
-                        .disabled(manager.isLoading)
+            if (presentationState ?? appState.currentState) == .fullExpanded {
+                if contentActive {
+                    TimelineView(.periodic(from: Date(), by: 60)) { context in page(at: context.date) }
+                } else {
+                    page(at: Date())
                 }
+            } else if manager.hasWeatherData {
+                conditions
+            } else {
+                header
             }
         }
         .basicControlSize(.small)
+        .font(IslandTypography.secondary)
+        .onChange(of: manager.warnings.isEmpty) { _, empty in if empty { readingWarnings = false } }
+        .onChange(of: manager.selectedCity) { _, _ in readingWarnings = false }
+        .onDisappear {
+            if appState.currentState != .fullExpanded || appState.fullExpandedSelectedTab != .module(.builtIn(.weather)) {
+                manager.selectSection(.overview)
+            }
+        }
     }
 
-    private var forecast: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                WeatherFreshnessView(manager: manager)
-                Spacer()
-                if (presentationState ?? appState.currentState) == .fullExpanded {
-                    Button(L10n.text("Refresh")) { manager.requestLocationAndFetch() }
-                        .buttonStyle(IslandButtonStyle(.secondary))
-                        .disabled(manager.isLoading).accessibilityIdentifier("weather-refresh")
-                }
-            }
-            if let error = manager.errorMessage {
-                HStack {
-                    IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
-                    Spacer()
-                    Button(L10n.text("Retry")) { manager.requestLocationAndFetch() }
-                        .buttonStyle(IslandButtonStyle(.secondary))
-                        .disabled(manager.isLoading)
-                }
-            }
-            // Current weather
-            HStack(spacing: 12) {
-                Image(systemName: manager.weather.conditionIcon)
-                    .font(.system(size: 28))
-                    .symbolRenderingMode(.multicolor)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(temp(manager.weather.temperature))
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(IslandPalette.primary)
-
-                    Text(manager.weather.condition)
-                        .font(.system(size: 12))
-                        .foregroundStyle(IslandPalette.secondary)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("H:\(temp(manager.weather.temperatureHigh))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(IslandPalette.secondary)
-                    Text("L:\(temp(manager.weather.temperatureLow))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(IslandPalette.secondary)
-                }
-            }
-
-            // Location
-            if !manager.weather.locationName.isEmpty {
-                Text(manager.weather.locationName)
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.tertiary)
-            }
-
-            if (presentationState ?? appState.currentState) == .fullExpanded {
-                IslandDivider()
-
-                // Hourly forecast + details side by side
-                HStack(alignment: .top, spacing: 0) {
-                    // Hourly forecast (left)
-                    if !manager.weather.hourlyForecast.isEmpty {
-                        StableScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 16) {
-                                ForEach(manager.weather.hourlyForecast) { hour in
-                                    VStack(spacing: 4) {
-                                        Text(hour.hour)
-                                            .font(IslandTypography.metadata)
-                                            .foregroundStyle(IslandPalette.secondary)
-
-                                        Image(systemName: hour.conditionIcon)
-                                            .font(.system(size: 14))
-                                            .symbolRenderingMode(.multicolor)
-
-                                        Text(temp(hour.temperature))
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(IslandPalette.label)
-                                    }
-                                }
+    private func page(at now: Date) -> some View {
+        ScrollViewReader { scroll in
+            IslandReadingPage {
+                VStack(alignment: .leading, spacing: 8) {
+                    header
+                    if !readingWarnings {
+                        advisory(at: now)
+                        if manager.hasWeatherData && manager.sections.count > 1 {
+                            IslandSegmentedPicker(title: L10n.text("Weather"), options: manager.sections,
+                                                  selection: Binding(get: { manager.section }, set: manager.selectSection)) {
+                                L10n.text($0.rawValue)
                             }
+                            .accessibilityIdentifier("weather-sections")
                         }
                     }
+                }
+                .padding(.bottom, 8)
+                .islandControlRow(focused: false)
+            } content: {
+                VStack(alignment: .leading, spacing: 8) {
+                    if readingWarnings {
+                        warningDetails(at: now)
+                    } else if manager.hasWeatherData {
+                        section(at: now)
+                            .animation(motion.content, value: manager.section)
+                        IslandDivider()
+                        attribution(at: now)
+                    }
+                }.id("weather-top")
+            }
+            .onChange(of: manager.section) { _, _ in scroll.scrollTo("weather-top", anchor: .top) }
+            .onChange(of: readingWarnings) { _, _ in scroll.scrollTo("weather-top", anchor: .top) }
+        }
+    }
 
-                    Spacer(minLength: 16)
+    private func attribution(at now: Date) -> some View {
+        let local = weather.isEnhanced || manager.warningTime != nil
+        let environment = weather.aqi != nil || weather.uvIndex != nil
+        let global = environment || weather.usesBasicForecast
+        return HStack(spacing: 4) {
+            if local {
+                sourceLink(L10n.text("Qingchuan"), url: WeatherData.qingchuanURL)
+            }
+            if local && global { Text(verbatim: "·") }
+            if environment {
+                sourceLink("CAMS", url: WeatherData.camsURL)
+                Text(verbatim: "/")
+            }
+            if global {
+                sourceLink("Open-Meteo", url: WeatherData.openMeteoURL)
+            }
+            Spacer(minLength: 0)
+            if manager.warnings.isEmpty && manager.warningsCurrent(at: now), let time = manager.warningTime {
+                let status = warningUpdate(time)
+                Text("No active warnings")
+                    .help(status).accessibilityValue(status)
+            }
+        }
+        .font(IslandTypography.metadata)
+        .foregroundStyle(IslandPalette.secondary)
+    }
 
-                    // Weather details grid (right)
-                    weatherDetailsGrid
+    private func sourceLink(_ title: String, url: URL) -> some View {
+        Button { appState.openExternalURL(url, for: .weather) } label: {
+            Text(verbatim: title).font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+                .padding(.horizontal, 2).frame(minHeight: 20)
+        }
+        .buttonStyle(IslandButtonStyle(.row))
+        .accessibilityAddTraits(.isLink)
+        .hoverPointer().help(url.absoluteString)
+    }
+
+    @ViewBuilder private func section(at now: Date) -> some View {
+        switch manager.section {
+        case .overview:
+            VStack(alignment: .leading, spacing: 10) {
+                WeatherHours(weather: weather, unit: unit, now: now)
+                IslandDivider()
+                metrics
+            }
+        case .week:
+            WeatherWeek(weather: weather, unit: unit, now: now)
+        case .indices:
+            WeatherIndices(weather: weather, now: now)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if readingWarnings {
+                    Button { readingWarnings = false } label: { Label("Weather", systemImage: "chevron.left") }
+                        .buttonStyle(IslandButtonStyle(.secondary))
+                }
+                let name = weather.locationName.isEmpty
+                    ? (manager.matchedCity?.label ?? manager.selectedCity?.label ?? L10n.text("Current location"))
+                    : weather.locationName
+                Button {
+                    SettingsNavigation.shared.selectedPane = .module(.weather)
+                    AppDelegate.showSettingsWindow(fromIsland: appState)
+                } label: {
+                    Label(WeatherData.shortLocation(name), systemImage: manager.selectedCity == nil ? "location.fill" : "mappin")
+                        .font(IslandTypography.heading).lineLimit(1)
+                        .padding(.horizontal, 6).frame(minHeight: 24)
+                }
+                .buttonStyle(IslandButtonStyle(.row))
+                .accessibilityLabel(name).accessibilityHint(Text("Weather settings"))
+                .help(name).hoverPointer()
+                Spacer(minLength: 0)
+                WeatherFreshnessView(manager: manager)
+                if manager.isLoading {
+                    ProgressView().controlSize(.small).frame(width: 24, height: 24)
+                } else {
+                    Button { manager.requestLocationAndFetch() } label: {
+                        if !needsLocation && !needsRetry {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .semibold))
+                        } else {
+                            Text(refreshTitle).padding(.horizontal, 5)
+                        }
+                    }
+                    .buttonStyle(IslandButtonStyle(.icon))
+                    .accessibilityIdentifier("weather-refresh")
+                    .accessibilityLabel(refreshTitle).help(refreshTitle)
+                }
+            }
+            if !readingWarnings {
+                if manager.hasWeatherData {
+                    conditions
+                } else if manager.isLoading {
+                    Text("Fetching weather")
+                } else if manager.errorMessage == nil {
+                    Text(manager.locationStatusDescription)
+                }
+                if let error = manager.errorMessage {
+                    IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
+                }
+            }
+            if let issue = manager.serviceIssue {
+                let fallback = manager.hasWeatherData && !weather.isEnhanced
+                Text(verbatim: fallback ? issue.message + " " + L10n.text("Using basic weather") : issue.message)
+                    .font(IslandTypography.metadata).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var needsLocation: Bool {
+        manager.selectedCity == nil && manager.authorizationStatus != .authorizedAlways
+    }
+
+    private var needsRetry: Bool {
+        manager.errorMessage != nil || manager.warningFailed || manager.serviceIssue != nil
+    }
+
+    private var refreshTitle: String {
+        if needsLocation {
+            return manager.authorizationStatus == .notDetermined ? L10n.text("Grant Access") : L10n.text("Open Settings")
+        }
+        return needsRetry ? L10n.text("Retry") : L10n.text("Refresh")
+    }
+
+    private var conditions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                readings
+                Spacer(minLength: 0)
+                sky
+                WeatherTemperatureRange(weather: weather, unit: unit)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                readings
+                HStack {
+                    sky
+                    Spacer()
+                    WeatherTemperatureRange(weather: weather, unit: unit)
                 }
             }
         }
     }
 
-    private var weatherDetailsGrid: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 16) {
-                weatherDetailCell(icon: "thermometer.medium", title: "Feels Like", value: temp(manager.weather.feelsLike))
-                weatherDetailCell(icon: "humidity.fill", title: "Humidity", value: "\(manager.weather.humidity)%")
-                weatherDetailCell(icon: "aqi.medium", title: "AQI", value: aqiLabel)
-            }
-            HStack(spacing: 16) {
-                weatherDetailCell(icon: "wind", title: "Wind", value: preferences.windUnit.formatted(milesPerHour: manager.weather.windSpeed))
-                weatherDetailCell(icon: "drop", title: "Rain chance", value: manager.weather.precipitationProbability.map { "\($0)%" } ?? "—")
-                weatherDetailCell(icon: "sun.max.trianglebadge.exclamationmark.fill", title: "UV Index", value: uvLabel)
-                Spacer()
-            }
-        }
+    private var readings: some View {
+        HStack(spacing: 14) {
+            Image(systemName: weather.conditionIcon).font(.system(size: 32))
+                .symbolRenderingMode(.multicolor).accessibilityHidden(true)
+            reading("Air temperature", value: weather.temperature, size: 30, emphasized: true)
+            reading("Feels like", value: weather.feelsLike, size: 25, emphasized: weather.emphasizeApparentTemperature)
+        }.fixedSize()
     }
 
-    private func weatherDetailCell(icon: String, title: String, value: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(IslandPalette.tertiary)
-                .frame(width: 16, alignment: .center)
+    private func reading(_ label: String, value: Double, size: CGFloat, emphasized: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(L10n.text(label)).font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+            Text(temp(value)).font(.system(size: size, weight: emphasized ? .semibold : .medium, design: .rounded))
+                .foregroundStyle(emphasized ? IslandPalette.primary : IslandPalette.label)
+        }
+        .help(unit.formatted(value, precise: true))
+        .accessibilityElement(children: .combine)
+    }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.text(title))
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.tertiary)
-                Text(value)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(IslandPalette.label)
+    private var sky: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(weather.condition).font(IslandTypography.heading)
+            if let wind = weather.windSummary {
+                Text(verbatim: wind).font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
             }
         }
     }
 
-    private var uvLabel: String {
-        let uv = manager.weather.uvIndex
-        let level: String
-        switch uv {
-        case ..<3: level = L10n.text("Low")
-        case ..<6: level = L10n.text("Mod")
-        case ..<8: level = L10n.text("High")
-        case ..<11: level = L10n.text("Very High")
-        default: level = L10n.text("Extreme")
+    @ViewBuilder private func advisory(at now: Date) -> some View {
+        if !manager.warnings.isEmpty {
+            IslandDisclosureButton(action: { readingWarnings = true }) {
+                HStack {
+                    WeatherAlertSummary(manager: manager, now: now)
+                    Spacer()
+                    if let first = manager.warnings.first, manager.warningsCurrent(at: now) {
+                        Text(verbatim: first.scope + " · " + first.issued)
+                            .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+                    }
+                }
+            }
+        } else if manager.warningFailed || (manager.warningTime != nil && !manager.warningsCurrent(at: now)) {
+            warningStatus(at: now)
+        } else if manager.hasWeatherData && !manager.isStale(at: now), let hint = weather.outlook(at: now, unit: unit) {
+            Label(hint, systemImage: "clock").foregroundStyle(IslandPalette.secondary)
         }
-        return "\(Int(uv)) \(level)"
     }
 
-    private var aqiLabel: String {
-        guard let aqi = manager.weather.aqi else { return "—" }
-        let level: String
-        switch aqi {
-        case ..<51: level = L10n.text("Good")
-        case ..<101: level = L10n.text("Moderate")
-        case ..<151: level = L10n.text("Unhealthy*")
-        case ..<201: level = L10n.text("Unhealthy")
-        case ..<301: level = L10n.text("Very Poor")
-        default: level = L10n.text("Hazardous")
+    private var metrics: some View {
+        let column = GridItem(.flexible(minimum: 116), spacing: 8, alignment: .leading)
+        return ViewThatFits(in: .horizontal) {
+            metricGrid(columns: Array(repeating: column, count: 4))
+            metricGrid(columns: [column, column])
         }
-        return "\(aqi) \(level)"
+    }
+
+    private typealias Metric = (text: String, tint: Color?)
+
+    private func metricGrid(columns: [GridItem]) -> some View {
+        let aqi = airQuality
+        let uv = ultraviolet
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            metric("aqi.medium", "US AQI", aqi.text, tint: aqi.tint)
+            metric("humidity.fill", "Humidity", "\(weather.humidity)%")
+            metric("wind", "Wind", preferences.windUnit.formatted(milesPerHour: weather.windSpeed))
+            metric("sun.max.fill", "Today's max UV", uv.text, tint: uv.tint)
+        }
+    }
+
+    private var airQuality: Metric {
+        guard let value = weather.aqi else { return ("—", nil) }
+        let level: (String, Color?) = switch value {
+        case 301...: ("Hazardous", .pink)
+        case 201...: ("Very Poor", .purple.mix(with: .white, by: 0.5))
+        case 151...: ("Unhealthy", .red.mix(with: .white, by: 0.35))
+        case 101...: ("Unhealthy*", .orange)
+        case 51...: ("Moderate", .yellow)
+        default: ("Good", nil)
+        }
+        return ("\(value) \(L10n.text(level.0))", level.1)
+    }
+
+    private var ultraviolet: Metric {
+        guard let value = weather.uvIndex else { return ("—", nil) }
+        let level: (String, Color?) = switch value {
+        case 11...: ("Extreme", .purple.mix(with: .white, by: 0.5))
+        case 8...: ("Very High", .red.mix(with: .white, by: 0.35))
+        case 6...: ("High", .orange)
+        case 3...: ("Mod", .yellow)
+        default: ("Low", nil)
+        }
+        return ("\(Int(value)) \(L10n.text(level.0))", level.1)
+    }
+
+    private func metric(_ icon: String, _ title: String, _ value: String, tint: Color? = nil) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).foregroundStyle(IslandPalette.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text(title)).font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+                Text(value).fontWeight(.medium).foregroundStyle(tint ?? .primary)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
+    private func warningUpdate(_ time: Date) -> String {
+        let zone = TimeZone(identifier: "Asia/Shanghai") ?? weather.timeZone
+        return L10n.format("Warnings updated %@", WeatherData.localTime(time, in: zone, template: "MMM d jm"))
+    }
+
+    @ViewBuilder private func warningStatus(at now: Date) -> some View {
+        if manager.enhanced && manager.showWarnings && (manager.warningTime != nil || manager.warningFailed) {
+            HStack {
+                if !manager.warningsCurrent(at: now) {
+                    Text("Warnings unverified").foregroundStyle(.orange)
+                } else if manager.warnings.isEmpty {
+                    Text("No active warnings")
+                } else {
+                    Text("Weather warnings")
+                }
+                if let time = manager.warningTime {
+                    Text(warningUpdate(time))
+                }
+            }.font(IslandTypography.metadata)
+        }
+    }
+
+    private func warningDetails(at now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            warningStatus(at: now)
+            ForEach(manager.warnings) { entry in
+                IslandDivider()
+                Label(entry.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(entry.tint)
+                Text(verbatim: [entry.scope, entry.issuer, entry.issued].joined(separator: " · "))
+                    .foregroundStyle(IslandPalette.secondary)
+                if let body = entry.description { Text(verbatim: body) }
+                if let guide = entry.defenseGuide, !guide.isEmpty {
+                    Text("Safety guidance").fontWeight(.semibold)
+                    Text(verbatim: guide)
+                }
+                if let url = entry.link {
+                    Button("View original") { appState.openExternalURL(url, for: .weather) }
+                        .buttonStyle(IslandButtonStyle(.secondary))
+                }
+            }
+        }
+    }
+
+}
+
+extension Qingchuan.Warning {
+    var tint: Color {
+        switch levelEn {
+        case "red": return .red
+        case "orange": return .orange
+        case "yellow": return .yellow
+        default: return .cyan
+        }
+    }
+}
+
+struct WeatherAlertSummary: View {
+    @ObservedObject var manager: WeatherManager
+    let now: Date
+
+    var body: some View {
+        if let first = manager.warnings.first {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                if manager.warningsCurrent(at: now) {
+                    Text(verbatim: first.title).lineLimit(2)
+                    if manager.warnings.count > 1 { Text(verbatim: "+\(manager.warnings.count - 1)") }
+                } else {
+                    Text("Warnings unverified")
+                }
+            }
+            .foregroundStyle(manager.warningsCurrent(at: now) ? first.tint : .orange)
+            .font(IslandTypography.secondary)
+            .accessibilityElement(children: .combine)
+        }
     }
 }

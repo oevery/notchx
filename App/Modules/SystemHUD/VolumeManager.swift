@@ -17,6 +17,9 @@ final class VolumeManager: ObservableObject {
     var onVolumeChanged: (() -> Void)?
 
     @Published var volume: Float = 0
+    @Published private(set) var volumeAvailable = false
+    @Published private(set) var muteAvailable = false
+    var volumeText: String { volumeAvailable ? "\(volumePercentage)%" : "—" }
     @Published var isMuted: Bool = false
     @Published var outputDeviceName: String = "Unknown"
     @Published private(set) var canSetVolume = false
@@ -31,6 +34,7 @@ final class VolumeManager: ObservableObject {
     private var volumeListenerBlock: AudioObjectPropertyListenerBlock?
     private var muteListenerBlock: AudioObjectPropertyListenerBlock?
     private var deviceListenerBlock: AudioObjectPropertyListenerBlock?
+    private var outputsListenerBlock: AudioObjectPropertyListenerBlock?
     private init() {}
 
     func setEnabled(_ enabled: Bool) {
@@ -45,6 +49,7 @@ final class VolumeManager: ObservableObject {
             startMonitoring()
         } else {
             onVolumeChanged = nil
+            outputDevices = []
             stopMonitoring()
         }
     }
@@ -56,6 +61,11 @@ final class VolumeManager: ObservableObject {
         if let block = volumeListenerBlock { AudioObjectRemovePropertyListenerBlock(defaultDeviceID, &volumeAddress, DispatchQueue.main, block) }
         if let block = muteListenerBlock { AudioObjectRemovePropertyListenerBlock(defaultDeviceID, &muteAddress, DispatchQueue.main, block) }
         if let block = deviceListenerBlock { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &deviceAddress, DispatchQueue.main, block) }
+        if let block = outputsListenerBlock {
+            deviceAddress.mSelector = kAudioHardwarePropertyDevices
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &deviceAddress, .main, block)
+        }
+        outputsListenerBlock = nil
         volumeListenerBlock = nil
         muteListenerBlock = nil
         deviceListenerBlock = nil
@@ -65,6 +75,8 @@ final class VolumeManager: ObservableObject {
 
     private func setupDefaultDevice() {
         defaultDeviceID = 0
+        volumeAvailable = false
+        muteAvailable = false
         volume = 0
         isMuted = false
         outputDeviceName = L10n.text("Unknown")
@@ -167,12 +179,25 @@ final class VolumeManager: ObservableObject {
             &deviceAddress,
             DispatchQueue.main, deviceBlock
         )
+
+        // Adding an output does not necessarily change the default device.
+        deviceAddress.mSelector = kAudioHardwarePropertyDevices
+        let outputsBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self, self.isEnabled, self.lifecycleGeneration == generation else { return }
+                self.refreshOutputDevices()
+            }
+        }
+        outputsListenerBlock = outputsBlock
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &deviceAddress, .main, outputsBlock)
     }
 
     // MARK: - State Updates
 
     private func updateVolume() {
-        if let value = readVolume() { volume = value }
+        let value = readVolume()
+        volumeAvailable = value != nil
+        if let value { volume = value }
     }
 
     private func readVolume() -> Float? {
@@ -207,9 +232,8 @@ final class VolumeManager: ObservableObject {
             defaultDeviceID, &address, 0, nil, &size, &muted
         )
 
-        if status == noErr {
-            isMuted = muted != 0
-        }
+        muteAvailable = status == noErr
+        isMuted = muteAvailable && muted != 0
     }
 
     private func updateDeviceName() {
@@ -295,9 +319,15 @@ final class VolumeManager: ObservableObject {
         return AutomationOutput(uid: uid, volume: readVolume(), writable: canSetVolume)
     }
 
-    func selectOutputDevice(_ id: AudioDeviceID) {
-        guard isEnabled, outputDevices.contains(where: { $0.id == id }) else { return }
-        var target = id
+    func selectOutputDevice(_ device: AudioOutputDevice) {
+        guard isEnabled else { return }
+        guard !device.uid.isEmpty, Self.uid(for: device.id) == device.uid,
+              outputDevices.contains(where: { $0.id == device.id && $0.uid == device.uid }) else {
+            controlError = L10n.text("Output device change failed.")
+            refreshOutputDevices()
+            return
+        }
+        var target = device.id
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         let status = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &target)
         guard status == noErr else { controlError = L10n.text("Output device change failed."); return }
@@ -328,7 +358,7 @@ final class VolumeManager: ObservableObject {
     }
 
     func toggleMute() {
-        guard isEnabled, canMute else { return }
+        guard isEnabled, canMute, muteAvailable else { return }
         var muted: UInt32 = isMuted ? 0 : 1
         let size = UInt32(MemoryLayout<UInt32>.size)
         var address = AudioObjectPropertyAddress(
@@ -345,8 +375,10 @@ final class VolumeManager: ObservableObject {
     }
 
     var volumeIconName: String {
-        if isMuted || volume == 0 {
+        if isMuted || (volumeAvailable && volume == 0) {
             return "speaker.slash.fill"
+        } else if !volumeAvailable {
+            return "speaker.badge.exclamationmark"
         } else if volume < 0.33 {
             return "speaker.wave.1.fill"
         } else if volume < 0.66 {

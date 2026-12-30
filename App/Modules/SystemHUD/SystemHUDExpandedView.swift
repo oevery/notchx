@@ -23,40 +23,52 @@ struct SystemHUDExpandedView: View {
                 defaultHUDView
             }
         }
-        .onChange(of: currentValue) { _, newValue in
-            if newValue <= 0 || newValue >= 1.0 {
+        .onChange(of: volumeManager.volume) { _, newValue in
+            if volumeManager.volumeAvailable && (newValue <= 0 || newValue >= 1.0) {
                 triggerOvershoot()
             }
         }
     }
 
     private var defaultHUDView: some View {
-        HStack(spacing: 16) {
-            Image(systemName: iconName)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(.white)
-                .scaleEffect(appState.shouldReduceMotion ? 1 : overshootScale)
-
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 12) {
+            speaker
+            VStack(spacing: 6) {
                 HStack {
-                    IslandSectionHeading(title: Text(L10n.text(label)))
-
+                    Text(volumeManager.outputDeviceName).lineLimit(1).truncationMode(.middle)
                     Spacer()
-
-                    Text("\(currentPercentage)%")
-                        .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(IslandPalette.secondary)
+                    percentage
                 }
-
-                SliderBar(value: currentBinding)
-                    .disabled(!volumeManager.canSetVolume)
-
-                if appState.activeBuiltInModule == .volumeHUD {
-                    Text(volumeManager.outputDeviceName)
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.tertiary)
-                }
+                systemSlider
             }
+        }
+    }
+
+    private var speaker: some View {
+        Image(systemName: volumeManager.volumeIconName)
+            .font(.system(size: 18, weight: .semibold))
+            .scaleEffect(appState.shouldReduceMotion ? 1 : overshootScale)
+            .frame(width: 24)
+    }
+
+    private var percentage: some View {
+        Text(verbatim: volumeManager.volumeText)
+            .font(IslandTypography.time)
+            .frame(minWidth: 40, alignment: .trailing)
+    }
+
+    @ViewBuilder private var systemSlider: some View {
+        if volumeManager.volumeAvailable {
+            let output = volumeManager.selectedOutputDeviceID
+            SliderBar(value: Binding(get: { volumeManager.volume }, set: { value in
+                guard output == volumeManager.selectedOutputDeviceID else { return }
+                volumeManager.setVolume(value)
+            }))
+            .id(output)
+            .disabled(!volumeManager.canSetVolume)
+        } else {
+            Text("Volume unavailable").font(IslandTypography.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -77,106 +89,80 @@ struct SystemHUDExpandedView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 let devices = volumeManager.outputDevices
-                IslandMenuButton(label: L10n.text("Output device"), identifier: "volume-output-device", module: .volumeHUD,
+                let selected = devices.firstIndex { $0.id == volumeManager.selectedOutputDeviceID }
+                IslandMenuButton(label: L10n.text("Output device"), title: volumeManager.outputDeviceName,
+                    identifier: "volume-output-device", module: .volumeHUD,
                     items: devices.map { device in
-                        IslandMenuItem(title: device.name, symbol: device.icon) { volumeManager.selectOutputDevice(device.id) }
-                    }, selectedIndex: devices.firstIndex { $0.id == volumeManager.selectedOutputDeviceID } ?? 0)
+                        IslandMenuItem(title: device.name, symbol: device.icon) { volumeManager.selectOutputDevice(device) }
+                    }, selectedIndex: selected, limitToAvailableWidth: true)
                     .islandInputChrome(insetsContent: false)
-                Button(volumeManager.isMuted ? L10n.text("Unmute") : L10n.text("Mute")) { volumeManager.toggleMute() }.disabled(!volumeManager.canMute)
+                    .help(volumeManager.outputDeviceName)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(volumeManager.isMuted ? L10n.text("Unmute") : L10n.text("Mute")) { volumeManager.toggleMute() }
+                    .disabled(!volumeManager.canMute || !volumeManager.muteAvailable)
                     .buttonStyle(IslandButtonStyle(.secondary))
+                    .fixedSize()
                     .accessibilityIdentifier("volume-mute")
             }
             .basicControlSize(.small)
-            HStack(spacing: 12) {
-                Image(systemName: volumeManager.volumeIconName)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(.white)
-                    .scaleEffect(appState.shouldReduceMotion ? 1 : overshootScale)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        IslandSectionHeading(title: Text("System Volume"))
-                        Spacer()
-                        Text("\(volumeManager.volumePercentage)%")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(IslandPalette.secondary)
+            HStack(spacing: 10) {
+                speaker
+                systemSlider
+                percentage
+            }
+            if !volumeManager.canSetVolume || !volumeManager.volumeAvailable {
+                HStack {
+                    if !volumeManager.canSetVolume {
+                        Text("This output device does not support system volume control.")
                     }
-                    SliderBar(value: currentBinding)
-                        .disabled(!volumeManager.canSetVolume)
-                }
+                    Button("Sound Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") {
+                            appState.openExternalURL(url, for: .volumeHUD)
+                        }
+                    }.buttonStyle(IslandButtonStyle(.secondary))
+                }.font(IslandTypography.metadata)
+            }
+            if let error = volumeManager.controlError {
+                IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
             }
         }
     }
 
     private var volumeDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(volumeManager.outputDeviceName)
-                .font(IslandTypography.metadata)
-                .foregroundStyle(IslandPalette.tertiary)
-            if !volumeManager.canSetVolume {
-                Text("This output device does not support system volume control.")
-                    .font(IslandTypography.secondary)
-                    .foregroundStyle(IslandPalette.secondary)
-            }
-            if let error = volumeManager.controlError {
-                IslandStatusLabel(title: Text(verbatim: error), icon: "exclamationmark.triangle", needsAttention: true)
-            }
-
             IslandDivider()
-            IslandSectionHeading(title: Text("Media Apps"))
-            Text("Media app sliders support selected players and browser media only. They are not a system-wide app mixer.")
-                .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
-
+            HStack {
+                IslandSectionHeading(title: Text("Media Apps"))
+                Image(systemName: "info.circle")
+                    .help(L10n.text("Media app sliders support selected players and browser media only. They are not a system-wide app mixer."))
+            }
             if media.mediaAppVolumes.isEmpty {
                 Text("No supported media apps are currently playing.")
                     .font(.system(size: 11))
                     .foregroundStyle(IslandPalette.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ForEach(media.mediaAppVolumes) { app in
-                    MediaAppVolumeRow(app: app) { newValue in
+                ForEach(displayedApps) { app in
+                    MediaAppVolumeRow(app: app, editing: { active in
+                        dragOrder = active ? media.mediaAppVolumes.map(\.id) : []
+                    }) { newValue in
                         media.setMediaAppVolume(appID: app.id, volume: newValue)
+                    }
+                    if media.failedAppIDs.contains(app.id) {
+                        IslandStatusLabel(title: Text(L10n.format("Could not adjust %@ volume.", app.appName)),
+                                          icon: "exclamationmark.triangle", needsAttention: true)
                     }
                 }
             }
         }
     }
 
-    private var iconName: String {
-        switch appState.activeBuiltInModule {
-        case .volumeHUD: return volumeManager.volumeIconName
-        default: return "speaker.wave.2.fill"
-        }
-    }
+    @State private var dragOrder: [String] = []
 
-    private var label: String {
-        switch appState.activeBuiltInModule {
-        case .volumeHUD: return "Volume"
-        default: return ""
-        }
-    }
-
-    private var currentValue: Float {
-        switch appState.activeBuiltInModule {
-        case .volumeHUD: return volumeManager.volume
-        default: return 0
-        }
-    }
-
-    private var currentPercentage: Int {
-        Int(currentValue * 100)
-    }
-
-    private var currentBinding: Binding<Float> {
-        switch appState.activeBuiltInModule {
-        case .volumeHUD:
-            return Binding(
-                get: { volumeManager.volume },
-                set: { volumeManager.setVolume($0) }
-            )
-        default:
-            return .constant(0)
-        }
+    private var displayedApps: [MediaAppVolume] {
+        guard !dragOrder.isEmpty else { return media.mediaAppVolumes }
+        return dragOrder.compactMap { id in media.mediaAppVolumes.first { $0.id == id } }
     }
 
     private func triggerOvershoot() {
@@ -194,47 +180,37 @@ struct SystemHUDExpandedView: View {
 
 private struct MediaAppVolumeRow: View {
     let app: MediaAppVolume
+    let editing: (Bool) -> Void
     let onChange: (Float) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                if let appIcon = appIconImage {
-                    Image(nsImage: appIcon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 14, height: 14)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                } else {
-                    Image(systemName: app.iconName)
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.label)
-                        .frame(width: 14)
-                }
-
-                Text(app.appName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white)
-
-                Spacer()
-
-                Text(app.statusText)
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(app.isPlaying ? AnyShapeStyle(Color.green) : AnyShapeStyle(IslandPalette.secondary))
-
-                Text("\(Int(app.volume * 100))%")
-                    .font(IslandTypography.time)
-                    .foregroundStyle(IslandPalette.secondary)
+        HStack(spacing: 10) {
+            if let appIcon = appIconImage {
+                Image(nsImage: appIcon).resizable().frame(width: 16, height: 16)
+            } else {
+                Image(systemName: app.iconName).frame(width: 16)
             }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Text(app.appName).frame(width: 104, alignment: .leading)
+                    status
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.appName).lineLimit(1).truncationMode(.middle)
+                    status
+                }
+            }.help(app.appName)
+            SliderBar(value: Binding(get: { app.volume }, set: onChange), label: app.appName, editingChanged: editing)
+                .frame(minWidth: 80)
+            Text("\(Int(app.volume * 100))%")
+                .font(IslandTypography.time).frame(width: 40, alignment: .trailing)
+        }.font(IslandTypography.secondary)
+    }
 
-            SliderBar(
-                value: Binding(
-                    get: { app.volume },
-                    set: { onChange($0) }
-                )
-            )
-            .accessibilityLabel(Text(app.appName))
-        }
+    private var status: some View {
+        Text(app.statusText)
+            .foregroundStyle(app.isPlaying ? AnyShapeStyle(Color.green) : AnyShapeStyle(IslandPalette.secondary))
+            .fixedSize()
     }
 
     private var appIconImage: NSImage? {
@@ -250,6 +226,8 @@ private struct MediaAppVolumeRow: View {
 struct SliderBar: View {
     @EnvironmentObject private var appState: AppState
     @Binding var value: Float
+    var label = L10n.text("Volume")
+    var editingChanged: (Bool) -> Void = { _ in }
     @State private var interaction: IslandInteractionToken?
     @Environment(\.islandContentActive) private var contentActive
 
@@ -257,10 +235,11 @@ struct SliderBar: View {
         Slider(value: $value, in: 0...1) { editing in
             if editing {
                 guard interaction == nil else { return }
+                editingChanged(true)
                 interaction = appState.beginControlInteraction(for: .volumeHUD)
             } else { endDragging() }
         }
-        .accessibilityLabel(Text("Volume"))
+        .accessibilityLabel(Text(verbatim: label))
         .islandLocalGestures()
         .onChange(of: contentActive) { _, active in if !active { endDragging() } }
         .onDisappear { endDragging() }
@@ -269,6 +248,7 @@ struct SliderBar: View {
     private func endDragging() {
         guard let interaction else { return }
         self.interaction = nil
+        editingChanged(false)
         appState.endControlInteraction(interaction)
     }
 }

@@ -105,17 +105,9 @@ struct HomePanelHeading: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text(title).font(IslandTypography.heading).lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.secondary).accessibilityHidden(true)
-            }
-            .frame(minHeight: 24)
-            .contentShape(Rectangle())
+        IslandDisclosureButton(action: action) {
+            Text(title).font(IslandTypography.heading).foregroundStyle(IslandPalette.primary).lineLimit(1)
         }
-        .buttonStyle(IslandButtonStyle(.row))
     }
 }
 
@@ -194,6 +186,7 @@ private struct HomeCalendarPanel: View {
 }
 
 private struct HomeWeatherPanel: View {
+    @Environment(\.islandContentActive) private var contentActive
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var manager = WeatherManager.shared
     @ObservedObject var preferences: WeatherPreferences
@@ -214,11 +207,12 @@ private struct HomeWeatherPanel: View {
                 layout {
                     conditions
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            extreme(L10n.text("High"), value: manager.weather.temperatureHigh, symbol: "arrow.up", tint: .orange)
-                            extreme(L10n.text("Low"), value: manager.weather.temperatureLow, symbol: "arrow.down", tint: .cyan)
+                        if manager.warnings.isEmpty {
+                            WeatherTemperatureRange(weather: manager.weather, unit: preferences.temperatureUnit, compact: true)
+                        } else {
+                            warningSummary
                         }
-                        WeatherFreshnessView(manager: manager)
+                        WeatherFreshnessView(manager: manager, onlyWhenNeeded: true)
                     }
                 }
                 if let error = manager.errorMessage {
@@ -230,7 +224,18 @@ private struct HomeWeatherPanel: View {
                     title: manager.isLoading ? Text("Fetching weather") : Text("Weather unavailable"),
                     subtitle: Text(weatherStatus)
                 )
+                if !manager.warnings.isEmpty { warningSummary }
             }
+        }
+    }
+
+    @ViewBuilder private var warningSummary: some View {
+        if contentActive {
+            TimelineView(.periodic(from: Date(), by: 60)) { context in
+                WeatherAlertSummary(manager: manager, now: context.date)
+            }
+        } else {
+            WeatherAlertSummary(manager: manager, now: Date())
         }
     }
 
@@ -244,25 +249,34 @@ private struct HomeWeatherPanel: View {
 
     private var conditions: some View {
         let weather = manager.weather
-        let description = [weather.locationName, weather.condition].filter { !$0.isEmpty }.joined(separator: " · ")
+        let updated = manager.lastUpdated.map {
+            L10n.text("Updated") + " " + WeatherData.localTime($0, in: weather.timeZone, template: "MMM d jm")
+        }
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+            let reading = HStack(spacing: 6) {
                 Image(systemName: weather.conditionIcon).font(.system(size: 22)).symbolRenderingMode(.multicolor)
                     .accessibilityHidden(true)
                 Text(temperature(weather.temperature)).font(.system(size: 24, weight: .semibold))
             }
-            Text(description).font(IslandTypography.secondary).lineLimit(2).help(description)
+            let apparent = Text(L10n.format("Feels like %@", temperature(weather.feelsLike)))
+                .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    reading
+                    apparent
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    reading
+                    apparent
+                }
+            }
+            .help(updated ?? weather.condition)
+            if !weather.locationName.isEmpty {
+                Text(verbatim: WeatherData.shortLocation(weather.locationName)).lineLimit(1)
+                    .help(weather.locationName).accessibilityLabel(weather.locationName)
+            }
+            Text(verbatim: weather.condition).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
         }
     }
 
-    private func extreme(_ title: String, value: Double, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 2) {
-            Image(systemName: symbol).foregroundStyle(tint)
-            Text(temperature(value))
-        }
-        .font(IslandTypography.secondary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(temperature(value))
-    }
 }

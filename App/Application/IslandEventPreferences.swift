@@ -73,6 +73,14 @@ struct IslandPresentationPreferences: Equatable {
     var ignoredBluetoothDeviceIDs: Set<String> = []
     var rules = Dictionary(uniqueKeysWithValues: IslandEventKind.allCases.map { ($0, IslandEventRule(duration: $0.defaultDuration)) })
 
+    subscript(ignoringBluetooth deviceID: String) -> Bool {
+        get { ignoredBluetoothDeviceIDs.contains(deviceID) }
+        set {
+            if newValue { ignoredBluetoothDeviceIDs.insert(deviceID) }
+            else { ignoredBluetoothDeviceIDs.remove(deviceID) }
+        }
+    }
+
     subscript(_ kind: IslandEventKind) -> IslandEventRule {
         get { rules[kind] ?? IslandEventRule(duration: kind.defaultDuration) }
         set { rules[kind] = IslandEventRule(enabled: newValue.enabled, duration: Self.duration(newValue.duration, fallback: kind.defaultDuration)) }

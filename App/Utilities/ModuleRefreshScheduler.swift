@@ -178,6 +178,15 @@ final class ModuleRefreshScheduler: ObservableObject {
         timers.removeValue(forKey: id)
     }
 
+    func scheduledInterval(for token: ModuleRefreshToken?) -> TimeInterval? {
+        guard let token, jobs[token.id]?.registrationID == token.registrationID else { return nil }
+        return timers[token.id]?.timeInterval
+    }
+
+    func isVisible(_ module: ActiveModule) -> Bool {
+        activityState.isVisible(module)
+    }
+
     func updateActivityState(_ nextState: IslandActivityState) {
         let nextEnergyMode = energyModeProvider()
         // System Low Power Mode can change without any island activity change.
@@ -217,20 +226,20 @@ final class ModuleRefreshScheduler: ObservableObject {
     private func reschedule(id: String, runIfNewlyVisible: Bool) {
         guard var job = jobs[id] else { return }
 
-        invalidateTimer(id: id)
-        job.nextFireDate = nil
-        job.scheduleID = UUID()
-
         let enabled = job.enabled()
-        guard jobs[id]?.registrationID == job.registrationID else { return }
-        guard enabled else {
-            job.status = "Disabled"
-            jobs[id] = job
+        guard jobs[id]?.scheduleID == job.scheduleID else { return }
+        let schedule = enabled ? effectiveSchedule(for: job) : nil
+        // Hover and focus changes can arrive much faster than a network or history timer.
+        if !runIfNewlyVisible, let schedule, let timer = timers[id],
+           timer.timeInterval == schedule.interval, timer.tolerance == schedule.tolerance {
             return
         }
 
-        guard let schedule = effectiveSchedule(for: job) else {
-            job.status = passiveStatus(for: job)
+        invalidateTimer(id: id)
+        job.nextFireDate = nil
+        job.scheduleID = UUID()
+        guard let schedule else {
+            job.status = enabled ? passiveStatus(for: job) : "Disabled"
             jobs[id] = job
             return
         }
@@ -345,9 +354,7 @@ final class ModuleRefreshScheduler: ObservableObject {
             return "Event driven"
         case .manual:
             return "Manual"
-        case .activeOnly, .visibleOnly, .presentationOnly:
-            return job.enabled() ? "Paused" : "Disabled"
-        case .interval:
+        case .activeOnly, .visibleOnly, .presentationOnly, .interval:
             return "Paused"
         }
     }

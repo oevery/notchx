@@ -4,11 +4,17 @@ import Combine
 enum TemperatureUnit: String {
     case celsius, fahrenheit
 
-    func formatted(_ celsius: Double, showsUnit: Bool = true) -> String {
+    func formattedDifference(_ celsius: Double) -> String {
+        let magnitude = abs(celsius) * (self == .celsius ? 1 : 1.8)
+        return String(format: "%.0f°", magnitude.rounded())
+    }
+
+    func formatted(_ celsius: Double, showsUnit: Bool = true, precise: Bool = false) -> String {
         guard celsius.isFinite else { return "—" }
         let value = self == .celsius ? celsius : celsius * 9 / 5 + 32
         guard value.isFinite else { return "—" }
         let suffix = showsUnit ? (self == .celsius ? "°C" : "°F") : "°"
+        if precise { return String(format: "%.1f", locale: L10n.locale, value) + suffix }
         let rounded = value.rounded()
         return String(format: "%.0f", rounded == 0 ? 0 : rounded) + suffix
     }
@@ -18,7 +24,9 @@ enum WeatherCondition {
     static func name(for code: Int) -> String {
         let key: String
         switch code {
-        case 1, 2, 3: key = "Partly Cloudy"
+        case 0: key = "Clear Sky"
+        case 1, 2: key = "Partly Cloudy"
+        case 3: key = "Overcast"
         case 45, 48: key = "Foggy"
         case 51, 53, 55: key = "Drizzle"
         case 61, 63, 65: key = "Rain"
@@ -29,7 +37,7 @@ enum WeatherCondition {
         case 85, 86: key = "Snow Showers"
         case 95: key = "Thunderstorm"
         case 96, 99: key = "Hailstorm"
-        default: key = "Clear Sky"
+        default: key = "Unknown"
         }
         return L10n.text(key)
     }

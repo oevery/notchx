@@ -6,6 +6,12 @@ struct BatteryHistorySample: Identifiable, Equatable {
     let id = UUID()
     let timestamp: Date
     let level: Int
+    let charging: Bool
+    let startsSegment: Bool
+
+    func hasGap(until next: Date, interval: TimeInterval) -> Bool {
+        next.timeIntervalSince(timestamp) > interval * 2
+    }
 }
 
 @MainActor
@@ -20,7 +26,14 @@ final class BatteryManager: ObservableObject {
     @Published var isCharging: Bool = false
     @Published var isPluggedIn: Bool = false
     @Published var timeRemaining: String = ""
-    @Published var powerSource: String = "Battery unavailable"
+    var powerSource: String {
+        if let snapshot = previousPowerSnapshot { return snapshot.status }
+        switch supply {
+        case "ac": return L10n.text("AC power · Battery unavailable")
+        case "ups": return L10n.text("UPS · Battery unavailable")
+        default: return L10n.text("Battery unavailable")
+        }
+    }
     var isLowBattery: Bool { hasLoadedInitialSnapshot && !isPluggedIn && batteryLevel <= lowBatteryThreshold() }
     @Published private(set) var supply = "unknown"
     @Published var batteryHistory: [BatteryHistorySample] = []
@@ -86,7 +99,7 @@ final class BatteryManager: ObservableObject {
             policy: .interval(historySampleInterval, tolerance: 60),
             enabled: { [weak self] in self?.isEnabled == true }
         ) { [weak self] in
-            self?.appendHistorySample()
+            self?.updateBatteryInfo()
         }
     }
 
@@ -118,12 +131,8 @@ final class BatteryManager: ObservableObject {
         batteryLevel = current.level
         isCharging = current.charging
         isPluggedIn = current.pluggedIn
-        powerSource = current.status
-        if let event = current.event(after: previousPowerSnapshot, lowThreshold: lowBatteryThreshold()) {
-            onPowerEvent?(event)
-        }
+        let event = current.event(after: previousPowerSnapshot, lowThreshold: lowBatteryThreshold())
         previousPowerSnapshot = current
-        if hasLoadedInitialSnapshot, wasPluggedIn, !isPluggedIn { onBatteryPower?() }
 
         if !isPluggedIn, let timeToEmpty = info[kIOPSTimeToEmptyKey] as? Int, timeToEmpty > 0 {
             let hours = timeToEmpty / 60
@@ -137,16 +146,24 @@ final class BatteryManager: ObservableObject {
             timeRemaining = isCharging ? L10n.text("Calculating...") : ""
         }
 
+        let startsSegment = !hasLoadedInitialSnapshot
         hasLoadedInitialSnapshot = true
-        appendHistorySample()
+        appendHistorySample(startsSegment: startsSegment)
+        if let event { onPowerEvent?(event) }
+        if !startsSegment, wasPluggedIn, !isPluggedIn { onBatteryPower?() }
     }
 
-    private func appendHistorySample() {
+    private func appendHistorySample(startsSegment: Bool = false) {
         guard isEnabled, hasLoadedInitialSnapshot else { return }
         let now = Date()
-        if let last = batteryHistory.last, now.timeIntervalSince(last.timestamp) < historySampleInterval,
-           last.level == batteryLevel { return }
-        batteryHistory.append(BatteryHistorySample(timestamp: now, level: batteryLevel))
+        if let last = batteryHistory.last, now <= last.timestamp { batteryHistory.removeAll() }
+        let interval = ModuleRefreshScheduler.shared.scheduledInterval(for: historyRefreshToken) ?? historySampleInterval
+        let last = batteryHistory.last
+        if let last, !startsSegment, now.timeIntervalSince(last.timestamp) < historySampleInterval,
+           last.level == batteryLevel, last.charging == isCharging { return }
+        let gap = last?.hasGap(until: now, interval: interval) ?? true
+        batteryHistory.append(BatteryHistorySample(timestamp: now, level: batteryLevel,
+            charging: isCharging, startsSegment: startsSegment || gap))
         if batteryHistory.count > maxHistorySamples {
             batteryHistory.removeFirst(batteryHistory.count - maxHistorySamples)
         }
@@ -159,7 +176,6 @@ final class BatteryManager: ObservableObject {
         isCharging = false
         isPluggedIn = false
         timeRemaining = ""
-        powerSource = "Battery unavailable"
     }
 
     var batteryIconName: String {

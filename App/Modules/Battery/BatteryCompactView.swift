@@ -36,8 +36,7 @@ struct BatteryCompactView: View {
     private var batteryColor: Color {
         guard manager.hasLoadedInitialSnapshot else { return .secondary }
         if manager.isCharging { return .green }
-        if manager.batteryLevel <= 10 { return .red }
-        if manager.batteryLevel <= 20 { return .yellow }
+        if manager.isLowBattery { return manager.batteryLevel <= 10 ? .red : .yellow }
         return .white
     }
 }

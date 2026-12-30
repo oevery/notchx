@@ -19,7 +19,7 @@ struct ModuleContent: View {
         case .builtIn(.calendar):
             scrollSummary { CalendarExpandedView() }
         case .builtIn(.weather):
-            IslandReadingArea(alignment: full ? .top : .center) {
+            scrollSummary {
                 WeatherExpandedView(preferences: appState.weatherPreferences)
             }
         case .builtIn(.notifications):

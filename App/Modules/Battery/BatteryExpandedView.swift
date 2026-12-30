@@ -17,20 +17,11 @@ struct BatteryExpandedView: View {
 
     private var defaultExpandedView: some View {
         HStack(spacing: 16) {
-            ZStack {
-                Image(systemName: manager.batteryIconName)
-                    .font(.system(size: 32))
-                    .foregroundColor(batteryColor)
-                    .symbolEffectsRemoved(appState.shouldReduceMotion)
-                    .symbolEffect(.bounce, value: manager.isCharging)
-
-                if manager.isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 14))
-                        .foregroundColor(.yellow)
-                        .offset(y: -1)
-                }
-            }
+            Image(systemName: manager.batteryIconName)
+                .font(.system(size: 32))
+                .foregroundColor(batteryColor)
+                .symbolEffectsRemoved(appState.shouldReduceMotion)
+                .symbolEffect(.bounce, value: manager.isCharging)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -40,12 +31,12 @@ struct BatteryExpandedView: View {
 
                     Spacer()
 
-                    Text(L10n.text(manager.powerSource))
+                    Text(manager.powerSource)
                         .font(.system(size: 11))
                         .foregroundStyle(IslandPalette.secondary)
                 }
 
-                batteryBar
+                if manager.hasLoadedInitialSnapshot { batteryBar }
 
                 if !manager.timeRemaining.isEmpty {
                     Text(manager.timeRemaining)
@@ -59,19 +50,11 @@ struct BatteryExpandedView: View {
     private var fullExpandedView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    Image(systemName: manager.batteryIconName)
-                        .font(.system(size: 24))
-                        .foregroundColor(batteryColor)
-                        .symbolEffectsRemoved(appState.shouldReduceMotion)
-                        .symbolEffect(.bounce, value: manager.isCharging)
-
-                    if manager.isCharging {
-                        Image(systemName: "bolt.fill")
-                            .font(IslandTypography.metadata)
-                            .foregroundColor(.yellow)
-                    }
-                }
+                Image(systemName: manager.batteryIconName)
+                    .font(.system(size: 24))
+                    .foregroundColor(batteryColor)
+                    .symbolEffectsRemoved(appState.shouldReduceMotion)
+                    .symbolEffect(.bounce, value: manager.isCharging)
 
                 Text(verbatim: manager.levelText)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
@@ -80,7 +63,7 @@ struct BatteryExpandedView: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(L10n.text(manager.powerSource))
+                    Text(manager.powerSource)
                         .font(IslandTypography.metadata)
                         .foregroundStyle(IslandPalette.secondary)
                     if !manager.timeRemaining.isEmpty {
@@ -94,15 +77,16 @@ struct BatteryExpandedView: View {
 
             Spacer(minLength: 12)
 
-            batteryBar
+            if manager.hasLoadedInitialSnapshot { batteryBar }
 
             Spacer(minLength: 12)
 
             VStack(alignment: .leading, spacing: 5) {
-                IslandSectionHeading(title: Text("Battery Trend"))
-
-                BatteryHistorySparkline(samples: manager.batteryHistory)
-                    .frame(height: 52)
+                if manager.batteryHistory.count >= 2 {
+                    BatteryHistorySparkline(samples: manager.batteryHistory)
+                } else if manager.hasLoadedInitialSnapshot {
+                    Text("Need more samples").font(IslandTypography.metadata)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -126,8 +110,7 @@ struct BatteryExpandedView: View {
     private var batteryColor: Color {
         guard manager.hasLoadedInitialSnapshot else { return .secondary }
         if manager.isCharging { return .green }
-        if manager.batteryLevel <= 10 { return .red }
-        if manager.batteryLevel <= 20 { return .yellow }
+        if manager.isLowBattery { return manager.batteryLevel <= 10 ? .red : .yellow }
         return .white
     }
 }
@@ -135,82 +118,62 @@ struct BatteryExpandedView: View {
 private struct BatteryHistorySparkline: View {
     let samples: [BatteryHistorySample]
 
+    @State private var hovered: Date?
+
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.white.opacity(0.08))
-
-                if samples.count >= 2 {
-                    areaPath(in: proxy.size)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.green.opacity(0.22), Color.green.opacity(0.04)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                    linePath(in: proxy.size)
-                        .stroke(Color.green.opacity(0.85), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 4, height: 4)
-                        .position(lastPoint(in: proxy.size))
+        if let first = samples.first, let last = samples.last, last.timestamp > first.timestamp {
+            let sameDay = Calendar.current.isDate(first.timestamp, inSameDayAs: last.timestamp)
+            let duration = last.timestamp.timeIntervalSince(first.timestamp)
+            HStack {
+                IslandSectionHeading(title: Text("Battery Trend"))
+                Spacer()
+                if let hovered, let sample = samples.first(where: { $0.timestamp == hovered }) {
+                    Text(sample.timestamp, style: .time)
+                    Text(verbatim: "\(sample.level)%")
+                    if sample.charging { Text("Charging") }
                 } else {
-                    Text("Need more samples")
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.tertiary)
+                    Text(first.timestamp.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened))
+                    Text(verbatim: "–")
+                    Text(last.timestamp.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened))
+                }
+            }.font(IslandTypography.metadata)
+            Canvas { context, size in
+                func point(_ sample: BatteryHistorySample) -> CGPoint {
+                    CGPoint(x: size.width * sample.timestamp.timeIntervalSince(first.timestamp) / duration,
+                            y: 3 + (size.height - 6) * (1 - CGFloat(sample.level) / 100))
+                }
+                var line = Path()
+                for (previous, current) in zip(samples, samples.dropFirst()) where !current.startsSegment {
+                    let a = point(previous)
+                    let b = point(current)
+                    if previous.charging {
+                        context.fill(Path(CGRect(x: a.x, y: 0, width: b.x - a.x, height: size.height)),
+                                     with: .color(.green.opacity(0.16)))
+                    }
+                    line.move(to: a)
+                    line.addLine(to: b)
+                }
+                context.stroke(line, with: .color(.white.opacity(0.8)), lineWidth: 1.5)
+                for sample in samples where sample.startsSegment || sample.timestamp == hovered || sample.id == last.id {
+                    let dot = CGRect(origin: point(sample), size: .zero).insetBy(dx: -2.5, dy: -2.5)
+                    context.fill(Path(ellipseIn: dot), with: .color(sample.charging ? .green : .white))
                 }
             }
-        }
-    }
-
-    private func linePath(in size: CGSize) -> Path {
-        Path { path in
-            for (index, sample) in samples.enumerated() {
-                let point = point(for: sample, at: index, in: size)
-                if index == 0 {
-                    path.move(to: point)
-                } else {
-                    path.addLine(to: point)
+            .frame(height: 52)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+            .overlay {
+                GeometryReader { proxy in
+                    Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
+                        guard case .active(let point) = phase, proxy.size.width > 0 else { hovered = nil; return }
+                        let date = first.timestamp.addingTimeInterval(duration * point.x / proxy.size.width)
+                        hovered = samples.min {
+                            abs($0.timestamp.timeIntervalSince(date)) < abs($1.timestamp.timeIntervalSince(date))
+                        }?.timestamp
+                    }
                 }
             }
+            .accessibilityLabel(Text("Battery Trend"))
+            .accessibilityValue(Text(verbatim: "\(first.level)% → \(last.level)%"))
         }
-    }
-
-    private func areaPath(in size: CGSize) -> Path {
-        Path { path in
-            guard !samples.isEmpty else { return }
-
-            let first = point(for: samples[0], at: 0, in: size)
-            path.move(to: CGPoint(x: first.x, y: size.height))
-
-            for (index, sample) in samples.enumerated() {
-                path.addLine(to: point(for: sample, at: index, in: size))
-            }
-
-            let last = point(for: samples[samples.count - 1], at: samples.count - 1, in: size)
-            path.addLine(to: CGPoint(x: last.x, y: size.height))
-            path.closeSubpath()
-        }
-    }
-
-    private func lastPoint(in size: CGSize) -> CGPoint {
-        guard let last = samples.last else { return .zero }
-        return point(for: last, at: samples.count - 1, in: size)
-    }
-
-    private func point(for sample: BatteryHistorySample, at index: Int, in size: CGSize) -> CGPoint {
-        let x: CGFloat
-        if samples.count <= 1 {
-            x = 0
-        } else {
-            x = size.width * CGFloat(index) / CGFloat(samples.count - 1)
-        }
-        let normalized = max(0, min(1, CGFloat(sample.level) / 100))
-        let y = size.height - (size.height * normalized)
-        return CGPoint(x: x, y: y)
     }
 }

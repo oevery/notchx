@@ -21,7 +21,7 @@ struct CompactView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .overlay(alignment: .trailing) {
             if reservesReminderSpace && !appState.pendingIslandEvents.isEmpty {
-                PendingIslandEventsMenu().frame(width: Constants.islandControlHeight).padding(.trailing, 4)
+                PendingIslandEventsMenu().basicControlSize(.small).padding(.trailing, 4)
             }
         }
         .animation(appState.contentSwapAnimation, value: module)

@@ -14,16 +14,7 @@ struct ConnectivityExpandedView: View {
         Group {
             if (presentationState ?? appState.currentState) == .fullExpanded {
                 IslandReadingPage {
-                    VStack(alignment: .leading, spacing: 8) {
-                        primaryStatus
-                        HStack {
-                            Button(L10n.text("Bluetooth Settings")) { PermissionsManager.shared.openBluetoothSettings(fromIsland: appState) }
-                            Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }
-                        }
-                        .buttonStyle(IslandButtonStyle(.secondary))
-                        .basicControlSize(.small)
-                    }
-                    .padding(.bottom, 8)
+                    networkSummary.padding(.bottom, 8)
                 } content: {
                     devices
                 }
@@ -37,52 +28,98 @@ struct ConnectivityExpandedView: View {
         }
         .onDisappear { bluetooth.setBatteryView(false, owner: batteryOwner) }
         .contextMenu {
-            Button(L10n.text("Bluetooth Settings")) { PermissionsManager.shared.openBluetoothSettings(fromIsland: appState) }
+            Button(L10n.text("Bluetooth Settings")) { openBluetoothSettings() }
             Button(L10n.text("Wi-Fi Settings")) { openWiFiSettings() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: (presentationState ?? appState.currentState) == .fullExpanded ? .topLeading : .center)
     }
 
+    @ObservedObject private var audio = VolumeManager.shared
+
+    private var networkSummary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Wi-Fi", systemImage: wifi.signalIconName)
+                VStack(alignment: .leading, spacing: 2) {
+                    switch wifi.identity {
+                    case .network(let name):
+                        Text(name).lineLimit(1).truncationMode(.middle).help(name)
+                    case .hidden:
+                        Text("Connected · Network name unavailable")
+                    case .disconnected:
+                        Text("Not connected")
+                    case .unavailable:
+                        Text("Wi-Fi unavailable")
+                    }
+                    if wifi.isConnected {
+                        Text(wifi.signalDescription).font(IslandTypography.metadata)
+                            .foregroundStyle(IslandPalette.secondary)
+                            .help(wifi.signalStrength == 0 ? wifi.signalDescription : "\(wifi.signalStrength) dBm")
+                    }
+                }
+                Spacer()
+                if wifi.identity == .hidden {
+                    Button("Location access") {
+                        SettingsNavigation.shared.selectedPane = .general
+                        AppDelegate.showSettingsWindow(fromIsland: appState)
+                    }
+                }
+                Button("Wi-Fi Settings") { openWiFiSettings() }
+            }
+            IslandDivider()
+            HStack {
+                Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right")
+                if PermissionsManager.shared.checkBluetooth() {
+                    Text(L10n.format("%d Bluetooth devices connected", bluetooth.connectedDevices.count))
+                        .foregroundStyle(IslandPalette.secondary)
+                } else {
+                    Text("Bluetooth access required").foregroundStyle(IslandPalette.secondary)
+                }
+                Spacer()
+                Button("Bluetooth Settings") { openBluetoothSettings() }
+            }
+        }
+        .font(IslandTypography.secondary)
+        .buttonStyle(IslandButtonStyle(.secondary))
+        .basicControlSize(.small)
+    }
+
     private var devices: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !bluetooth.connectedDevices.isEmpty || wifi.isConnected { IslandDivider() }
             ForEach(bluetooth.connectedDevices) { device in
                 HStack(spacing: 8) {
-                    Image(systemName: device.deviceType.iconName)
-                        .font(.system(size: 14))
-                        .foregroundStyle(IslandPalette.secondary)
-                        .frame(width: 20)
-
-                    Text(device.name)
-                        .font(IslandTypography.secondary)
-                        .foregroundStyle(IslandPalette.label)
-
+                    Image(systemName: device.deviceType.iconName).frame(width: 20)
+                    Text(device.name).lineLimit(2).truncationMode(.middle).help(device.name)
+                    if audio.outputDevices.contains(where: {
+                        $0.id == audio.selectedOutputDeviceID && $0.uid.lowercased()
+                            .replacingOccurrences(of: ":", with: "-").hasPrefix(device.addressKey + "-")
+                    }) {
+                        Text("Audio output").font(IslandTypography.metadata)
+                    }
                     Spacer()
-                    Text(device.batteryLevel.map { L10n.format("Battery %d%%", $0) } ?? L10n.text("Battery unavailable"))
-                        .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-
-                    Circle()
-                        .fill(.green)
-                        .frame(width: 6, height: 6)
+                    DeviceBatteryStatus(device: device, session: appState.automation.session).fixedSize()
+                    let ignored = appState.presentationPreferences[ignoringBluetooth: device.id]
+                    let action = ignored ? L10n.text("Resume connection alerts") : L10n.text("Ignore connection alerts")
+                    Button {
+                        appState.presentationPreferences[ignoringBluetooth: device.id].toggle()
+                    } label: {
+                        Image(systemName: ignored ? "bell.slash.fill" : "bell")
+                    }
+                    .buttonStyle(IslandButtonStyle(.secondary))
+                    .disabled(!device.hasAddress)
+                    .help(action)
+                    .accessibilityLabel(Text("\(action) · \(device.name)"))
                 }
             }
+        }.font(IslandTypography.secondary)
+    }
 
-            // WiFi info
-            if wifi.isConnected {
-                let ssid = wifi.ssid ?? L10n.text("Wi-Fi network")
-                HStack(spacing: 8) {
-                    Image(systemName: wifi.signalIconName)
-                        .font(.system(size: 14))
-                        .foregroundStyle(IslandPalette.secondary)
-                        .frame(width: 20)
-
-                    Text(ssid)
-                        .font(IslandTypography.secondary)
-                        .foregroundStyle(IslandPalette.label)
-
-                    Spacer()
-                }
-            }
+    private func openBluetoothSettings() {
+        if PermissionsManager.shared.checkBluetooth(),
+           let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+            appState.openExternalURL(url, for: .connectivity)
+        } else {
+            PermissionsManager.shared.openBluetoothSettings(fromIsland: appState)
         }
     }
 
@@ -159,6 +196,28 @@ struct ConnectivityExpandedView: View {
             }
 
             Spacer()
+        }
+    }
+}
+
+private struct DeviceBatteryStatus: View {
+    let device: BluetoothDeviceInfo
+    @ObservedObject var session: AutomationSession
+
+    var body: some View {
+        if session.status == .starting || session.status == .syncing {
+            Text("Reading battery…").foregroundStyle(IslandPalette.secondary)
+        } else if session.status == .ready, let level = device.batteryLevel {
+            HStack(spacing: 6) {
+                ProgressView(value: Double(level), total: 100)
+                    .progressViewStyle(.linear).frame(width: 54)
+                    .tint(level <= 20 ? .orange : .green)
+                    .accessibilityHidden(true)
+                Text(L10n.format("Battery %d%%", level)).monospacedDigit()
+            }
+        } else {
+            Text("Battery unavailable")
+                .foregroundStyle(IslandPalette.secondary)
         }
     }
 }

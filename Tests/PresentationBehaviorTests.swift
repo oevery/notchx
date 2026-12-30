@@ -410,6 +410,129 @@ final class PresentationBehaviorTests: XCTestCase {
         }
     }
 
+    func testShortWeatherPageReachesLastForecastHourAndBottomInBothLanguages() async throws {
+        let domain = "app.notchx.tests.weather-page.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        let state = AppState(preferenceStore: defaults)
+        defer {
+            state.endCompactControlInteraction()
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            defaults.removePersistentDomain(forName: domain)
+        }
+        state.presentFullExpandedModule(.weather)
+        let manager = WeatherManager(preferenceStore: defaults)
+        manager.selectCity(WeatherCity(name: "Shanghai", latitude: 31.2, longitude: 121.5))
+        let start = Date().timeIntervalSince1970
+        let times = (0..<25).map { start + Double($0 * 3600) }
+        let forecast: [String: Any] = [
+            "current": ["temperature_2m": -10.0, "apparent_temperature": -18.0, "relative_humidity_2m": 80,
+                        "weather_code": 71, "wind_speed_10m": 7.0] as [String: Any],
+            "daily": ["temperature_2m_max": [-2.0], "temperature_2m_min": [-15.0], "uv_index_max": [1.0],
+                      "time": [start], "weather_code": [71]] as [String: Any],
+            "hourly": ["time": times, "temperature_2m": Array(repeating: -10.0, count: 25),
+                       "weather_code": Array(repeating: 71, count: 25),
+                       "precipitation_probability": Array(repeating: 90, count: 25)] as [String: Any]
+        ]
+        XCTAssertTrue(manager.parseWeatherResponse(forecast))
+        manager.weather.locationName = String(repeating: "Long district name 很长的区县名称 ", count: 4)
+        for language in ["en", "zh-Hans"] {
+            UserDefaults.standard.setVolatileDomain(arguments.merging([L10n.preferenceKey: language]) { _, new in new },
+                                                   forName: UserDefaults.argumentDomain)
+            let view = WeatherExpandedView(manager: manager, preferences: state.weatherPreferences)
+                .environmentObject(state)
+                .environment(\.islandPresentationState, .fullExpanded)
+                .environment(\.locale, Locale(identifier: language))
+                .frame(width: 500, height: 125)
+            let host = NSHostingView(rootView: view)
+            let window = NativeUI.offscreenWindow(host, size: CGSize(width: 500, height: 125))
+            defer { window.close() }
+            try await NativeUI.waitFor("both forecast axes are reachable in \(language)", in: host) {
+                let scrolls = NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }
+                guard let horizontal = scrolls.first(where: { ($0.documentView?.bounds.width ?? 0) > $0.contentSize.width + 1 }),
+                      let vertical = scrolls.first(where: { ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height + 1 }),
+                      let row = horizontal.documentView, let page = vertical.documentView else { return false }
+                if horizontal.contentView.bounds.maxX < row.bounds.maxX - 1 {
+                    row.scroll(NSPoint(x: row.bounds.maxX - horizontal.contentSize.width, y: 0))
+                    return false
+                }
+                if vertical.contentView.bounds.maxY < page.bounds.maxY - 1 {
+                    page.scroll(NSPoint(x: 0, y: page.bounds.maxY - vertical.contentSize.height))
+                    return false
+                }
+                return horizontal.contentSize.height > 0 && horizontal.contentView.bounds.minX > 0
+                    && vertical.contentView.bounds.minY > 0
+            }
+        }
+    }
+
+    func testWeatherSegmentsReplaceScrolledWeekAndFallBackWhenIndicesDisappear() async throws {
+        let domain = "app.notchx.tests.weather-sections.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let state = AppState(preferenceStore: defaults)
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let manager = WeatherManager(preferenceStore: defaults)
+        manager.configure(enabled: true, warnings: false, indices: true)
+        manager.selectCity(WeatherCity(name: "湖北省 · 武汉市 · 洪山", latitude: 30.5, longitude: 114.4))
+        let start = Date().timeIntervalSince1970
+        let hours = (0..<25).map { start + Double($0 * 3600) }
+        let days = (0..<7).map { start + Double($0 * 86400) }
+        let forecast: [String: Any] = [
+            "current": ["temperature_2m": 13, "apparent_temperature": 11, "relative_humidity_2m": 48,
+                        "weather_code": 1, "wind_speed_10m": 1, "is_day": 1],
+            "daily": ["temperature_2m_min": [7, 4, -1, 2, 4, 3, 2], "temperature_2m_max": [14, 11, 5, 8, 10, 11, 12],
+                      "time": days, "weather_code": [3, 3, 3, 3, 2, 3, 0], "uv_index_max": [4],
+                      "apparent_temperature_min": [4, 1, -4, 0, 2, 1, 0], "apparent_temperature_max": [12, 9, 3, 6, 8, 9, 10]],
+            "hourly": ["time": hours, "temperature_2m": Array(repeating: 13, count: 25),
+                       "apparent_temperature": Array(repeating: 11, count: 25),
+                       "weather_code": Array(repeating: 1, count: 25),
+                       "precipitation_probability": Array(repeating: 0, count: 25)]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: forecast)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(manager.parseWeatherResponse(json))
+        manager.weather.indices = (0..<6).map {
+            Qingchuan.Index(id: String($0), name: "Index \($0)", level: "Moderate",
+                            advice: "Long advice for a small weather viewport. Check the hourly forecast.")
+        }
+        let view = WeatherExpandedView(manager: manager, preferences: state.weatherPreferences)
+            .environmentObject(state).environment(\.islandPresentationState, .fullExpanded)
+            .environment(\.colorScheme, .dark).background(Color(white: 0.22))
+        let host = NSHostingView(rootView: view)
+        let window = NativeUI.offscreenWindow(host, size: CGSize(width: 578, height: 250))
+        defer { window.close() }
+        func picker() -> NSSegmentedControl? {
+            NativeUI.nativeViews(in: host).compactMap { $0 as? NSSegmentedControl }.first
+        }
+        func scrollingBody() -> NSScrollView? {
+            NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first {
+                ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height + 10
+            }
+        }
+        try await NativeUI.waitFor("three weather sections", in: host) { picker()?.segmentCount == 3 }
+        let control = try XCTUnwrap(picker())
+        control.selectedSegment = 1
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        try await NativeUI.waitFor("bottom of week", in: host) {
+            guard manager.section == .week, let scroll = scrollingBody(), let page = scroll.documentView else { return false }
+            page.scroll(NSPoint(x: 0, y: page.bounds.maxY - scroll.contentSize.height))
+            return scroll.contentView.bounds.minY > 10
+        }
+        control.selectedSegment = 2
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        try await NativeUI.waitFor("indices at the top", in: host) {
+            guard manager.section == .indices, let scroll = scrollingBody() else { return false }
+            return scroll.contentView.bounds.minY < 1 && NativeUI.find(in: host, id: "weather-index-0") != nil
+        }
+        manager.configure(enabled: true, warnings: false, indices: false)
+        try await NativeUI.waitFor("overview selected", in: host) {
+            manager.section == .overview && picker()?.segmentCount == 2 && picker()?.selectedSegment == 0
+        }
+        manager.selectSection(.week)
+        manager.selectCity(nil)
+        XCTAssertEqual(manager.section, .overview)
+    }
+
     func testShortCalendarAndNotificationPagesScrollWithTheirControls() async throws {
         let domain = "app.notchx.tests.short-pages.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))

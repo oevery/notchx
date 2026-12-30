@@ -5,8 +5,11 @@ struct WeatherCity: Codable, Equatable, Identifiable {
     let latitude: Double
     let longitude: Double
     var country: String? = nil
+    var countryCode: String? = nil
+    var adcode: String? = nil
+    var admin1: String? = nil
     var id: String { "\(latitude),\(longitude)" }
-    var label: String { [name, country].compactMap { $0 }.joined(separator: ", ") }
+    var label: String { [name, admin1, country].compactMap { $0 }.joined(separator: ", ") }
     var isValid: Bool { !name.isEmpty && latitude.isFinite && longitude.isFinite && (-90...90).contains(latitude) && (-180...180).contains(longitude) }
     static let defaultsKey = "weather.selectedCity"
 }

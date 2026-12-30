@@ -23,7 +23,7 @@ extension VolumeManager: AutomationAudio {
         let matches = outputDevices.filter { $0.uid == uid }
         guard let target = matches.first else { return .missing }
         guard matches.count == 1 else { return .failed }
-        selectOutputDevice(target.id)
+        selectOutputDevice(target)
         return controlError == nil ? .requested : .failed
     }
 

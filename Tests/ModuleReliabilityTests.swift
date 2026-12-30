@@ -26,6 +26,9 @@ final class ModuleReliabilityTests: XCTestCase {
         XCTAssertEqual(TemperatureUnit.celsius.formatted(-0.1), "0°C")
         XCTAssertEqual(TemperatureUnit.celsius.formatted(25.6, showsUnit: false), "26°")
         XCTAssertEqual(TemperatureUnit.celsius.formatted(.nan), "—")
+        XCTAssertEqual(TemperatureUnit.fahrenheit.formattedDifference(-5), "9°")
+        XCTAssertEqual(WeatherData.shortLocation("湖北省 · 武汉市 · 洪山"), "武汉 · 洪山")
+        XCTAssertEqual(WeatherData.shortLocation("北京市 · 朝阳"), "北京 · 朝阳")
     }
 
     func testCalendarPresentationHonorsLanguageHourCycleAndTimezoneAcrossSurfaces() {
@@ -108,6 +111,49 @@ final class ModuleReliabilityTests: XCTestCase {
         XCTAssertEqual(manager.weather.conditionIcon, "moon.stars.fill")
         XCTAssertTrue(manager.weather.hourlyForecast.allSatisfy { $0.conditionIcon == "moon.stars.fill" })
         XCTAssertNil(manager.weather.aqi)
+    }
+
+    @MainActor
+    func testForecastUsesTheFollowingProbabilityAcrossMidnightAndKeeps24Hours() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-18T23:30:00+08:00"))
+        let start = now.timeIntervalSince1970 - 1800
+        var response = weatherResponse()
+        let hours = (0..<26).map { start + Double($0 * 3600) }
+        var temperatures: [Any] = Array(repeating: 16.0, count: 26)
+        temperatures[25] = NSNull()
+        response["hourly"] = [
+            "time": hours, "temperature_2m": temperatures,
+            "apparent_temperature": [-3, 0, NSNull(), 5] as [Any],
+            "weather_code": Array(repeating: 61, count: 26),
+            "precipitation_probability": [0, 80, 55, NSNull(), 0] as [Any]
+        ] as [String: Any]
+        response["daily"] = [
+            "time": ["2026-10-18", "2026-10-19", "2026-10-20"], "weather_code": [61, 0, 3],
+            "temperature_2m_min": [-1, 2, 0], "temperature_2m_max": [8, 12, 7],
+            "apparent_temperature_min": [-3, NSNull(), 4] as [Any],
+            "apparent_temperature_max": [6, 8, 3], "precipitation_probability_max": [90, 0, 101]
+        ] as [String: Any]
+        let data = try JSONSerialization.data(withJSONObject: response)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let manager = WeatherManager()
+        XCTAssertTrue(manager.parseWeatherResponse(json, now: now))
+        let result = manager.weather
+        XCTAssertEqual(result.hourlyForecast.prefix(5).map(\.feelsLike), [-3, 0, nil, 5, nil])
+        XCTAssertEqual(result.dailyForecast.map(\.apparentRange), [-3...6, nil, nil])
+        XCTAssertEqual(result.dailyForecast.map(\.precipitationProbability), [90, 0, nil])
+        XCTAssertEqual(result.hourlyForecast.count, 24)
+        XCTAssertEqual(result.hourlyForecast.prefix(4).map(\.precipitationProbability), [80, 55, nil, 0])
+        var conditions = result
+        conditions.aqi = 201
+        let startTime = WeatherData.localTime(Date(timeIntervalSince1970: start), in: result.timeZone, template: "jm")
+        let endTime = WeatherData.localTime(Date(timeIntervalSince1970: start + 7200), in: result.timeZone, template: "jm")
+        XCTAssertEqual(conditions.outlook(at: now), L10n.format("Precipitation likely %@–%@ · Bring an umbrella", startTime, endTime))
+        conditions.hourlyForecast = []
+        conditions.feelsLike = -5
+        XCTAssertEqual(conditions.outlook(at: now), L10n.format("Poor air quality · US AQI %d", 201))
+        conditions.aqi = nil
+        XCTAssertEqual(conditions.outlook(at: now, unit: .fahrenheit), L10n.format("Feels %@ colder", "9°"))
+        XCTAssertEqual(result.hourlyForecast.last?.id, Date(timeIntervalSince1970: hours[23]))
     }
 
     @MainActor

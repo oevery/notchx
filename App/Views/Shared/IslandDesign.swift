@@ -28,6 +28,7 @@ enum BasicControlSize: CaseIterable {
     var horizontalInset: CGFloat { self == .small ? 7 : 10 }
     var verticalInset: CGFloat { self == .small ? 3 : 5 }
     var islandRadius: CGFloat { self == .small ? 7 : 9 }
+    var islandShape: RoundedRectangle { RoundedRectangle(cornerRadius: islandRadius, style: .continuous) }
     var islandPointSize: CGFloat { self == .small ? 11 : 13 }
     var islandFont: Font { .system(size: islandPointSize, weight: .medium) }
 }
@@ -50,7 +51,7 @@ private struct IslandInputChrome: ViewModifier {
     func body(content: Content) -> some View {
         let paint = IslandActionPaint(isPrimary: false, isEnabled: isEnabled, isHovered: false,
                                      isPressed: false, appearance: appearance)
-        let shape = RoundedRectangle(cornerRadius: size.islandRadius, style: .continuous)
+        let shape = size.islandShape
         content
             .font(size.islandFont)
             .foregroundStyle(paint.foreground)
@@ -109,6 +110,7 @@ struct IslandMenuButton: NSViewRepresentable {
     var selectedIndex: Int? = nil
     var focusRequest: UUID? = nil
     var usesSharedBezel = true
+    var limitToAvailableWidth = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -167,7 +169,9 @@ struct IslandMenuButton: NSViewRepresentable {
             menu.removeAllItems()
             if pullsDown {
                 let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                header.image = Self.image(symbol)
+                let image = Self.image(symbol)
+                header.image = usesSharedBezel ? image : image?.withSymbolConfiguration(
+                    NSImage.SymbolConfiguration(pointSize: size.islandPointSize, weight: .semibold))
                 menu.addItem(header)
             }
             for (index, entry) in items.enumerated() {
@@ -189,10 +193,14 @@ struct IslandMenuButton: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSPopUpButton, context: Context) -> CGSize? {
-        guard usesSharedBezel else { return nil }
+        guard usesSharedBezel else {
+            guard let width = proposal.width, let height = proposal.height else { return nil }
+            return CGSize(width: width, height: height)
+        }
         let intrinsic = button.intrinsicContentSize
-        return CGSize(width: intrinsic.width + 2 * size.horizontalInset,
-                      height: max(intrinsic.height, size.islandHeight))
+        let ideal = intrinsic.width + 2 * size.horizontalInset
+        let width = limitToAvailableWidth ? min(ideal, proposal.width ?? ideal) : ideal
+        return CGSize(width: width, height: max(intrinsic.height, size.islandHeight))
     }
 
     static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
@@ -280,6 +288,28 @@ private final class IslandMenuButtonCell: NSPopUpButtonCell {
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         super.draw(withFrame: cellFrame.insetBy(dx: horizontalInset, dy: 0), in: controlView)
+    }
+}
+
+/// The native menu owns tracking and keyboard focus. The island owns its hit area and selection.
+struct IslandIconMenu: View {
+    @Environment(\.basicControlSize) private var size
+    let label: String
+    let symbol: String
+    var identifier = ""
+    let module: ModuleType?
+    let items: [IslandMenuItem]
+    var selected = false
+    var width: CGFloat = Constants.islandControlHeight
+
+    var body: some View {
+        IslandMenuButton(label: label, symbol: symbol, identifier: identifier, module: module,
+                         items: items, usesSharedBezel: false)
+            .basicControlSize(.small)
+            .frame(width: width, height: size.islandHeight)
+            .modifier(IslandButtonChrome(kind: .icon, selected: selected, pressed: false))
+            .disabled(items.isEmpty)
+            .islandLocalGestures()
     }
 }
 
@@ -456,15 +486,16 @@ struct IslandButtonStyle: ButtonStyle {
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        IslandButtonBody(configuration: configuration, kind: kind, selected: selected)
+        configuration.label
+            .modifier(IslandButtonChrome(kind: kind, selected: selected, pressed: configuration.isPressed))
             .islandLocalGestures()
     }
 }
 
-private struct IslandButtonBody: View {
-    let configuration: ButtonStyleConfiguration
+private struct IslandButtonChrome: ViewModifier {
     let kind: IslandButtonStyle.Kind
     let selected: Bool
+    let pressed: Bool
     @Environment(\.isFocused) private var focused
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -478,23 +509,23 @@ private struct IslandButtonBody: View {
     private var isSelected: Bool { isEnabled && selected && !isPrimary }
     private var actionPaint: IslandActionPaint {
         IslandActionPaint(isPrimary: isPrimary, isEnabled: isEnabled, isHovered: hovering,
-                          isPressed: configuration.isPressed, appearance: appearance)
+                          isPressed: pressed, appearance: appearance)
     }
     private var scale: CGFloat {
-        configuration.isPressed && isEnabled && !reduceMotion && !motion.reduced && !padded && kind != .row ? 0.97 : 1
+        pressed && isEnabled && !reduceMotion && !motion.reduced && !padded && kind != .row ? 0.97 : 1
     }
     private var feedbackAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.08) : motion.feedback
     }
     private var interactionFill: Color {
         if padded || !isEnabled { return .clear }
-        if configuration.isPressed { return IslandPalette.pressed }
+        if pressed { return IslandPalette.pressed }
         if hovering { return IslandPalette.hover }
         return .clear
     }
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size.islandRadius, style: .continuous)
-        configuration.label
+    func body(content: Content) -> some View {
+        let shape = size.islandShape
+        content
             .font(size.islandFont)
             .foregroundStyle(actionPaint.foreground)
             .padding(.horizontal, padded ? size.horizontalInset : 0)
@@ -514,9 +545,67 @@ private struct IslandButtonBody: View {
             .contentShape(shape)
             .scaleEffect(scale)
             .opacity(isEnabled || padded ? 1 : 0.55)
-            .animation(feedbackAnimation, value: configuration.isPressed)
+            .animation(feedbackAnimation, value: pressed)
             .animation(feedbackAnimation, value: hovering && isEnabled)
             .onHover { hovering = $0 }
+    }
+}
+
+struct IslandDisclosureButton<Label: View>: View {
+    var selected = false
+    let action: () -> Void
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                label
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(IslandTypography.metadata.weight(.semibold))
+                    .foregroundStyle(IslandPalette.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, BasicControlSize.small.horizontalInset)
+            .frame(minHeight: BasicControlSize.small.islandHeight)
+        }
+        .buttonStyle(IslandButtonStyle(.row, selected: selected))
+        .basicControlSize(.small)
+        .hoverPointer()
+    }
+}
+
+struct IslandSegmentedPicker<Selection: Hashable>: View {
+    let title: String
+    let options: [Selection]
+    @Binding private var selection: Selection
+    @State private var localSelection: Selection
+    let label: (Selection) -> String
+
+    init(title: String, options: [Selection], selection: Binding<Selection>, label: @escaping (Selection) -> String) {
+        self.title = title
+        self.options = options
+        _selection = selection
+        _localSelection = State(initialValue: selection.wrappedValue)
+        self.label = label
+    }
+
+    var body: some View {
+        Picker(title, selection: $localSelection) {
+            ForEach(options, id: \.self) { option in
+                Text(verbatim: label(option)).tag(option)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(minHeight: BasicControlSize.small.islandHeight)
+        .basicControlSize(.small)
+        .islandLocalGestures()
+        // AppKit can update its binding while SwiftUI reconciles the native control.
+        .onChange(of: localSelection) { _, value in
+            if options.contains(value), selection != value { selection = value }
+        }
+        .onChange(of: selection) { _, value in localSelection = value }
     }
 }
 

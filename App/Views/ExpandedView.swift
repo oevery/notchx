@@ -26,7 +26,7 @@ struct ExpandedView: View {
             }
         }
         .animation(appState.contentSwapAnimation, value: module)
-        .overlay(alignment: .bottomTrailing) { PendingIslandEventsMenu().padding(2) }
+        .overlay(alignment: .bottomTrailing) { PendingIslandEventsMenu().basicControlSize(.small).padding(2) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
