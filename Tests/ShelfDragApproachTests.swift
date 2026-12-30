@@ -186,6 +186,34 @@ final class ShelfDragApproachTests: XCTestCase {
         }
     }
 
+    func testAirDropCancellationAndWindowReactivationCannotPublishPartialBatch() async throws {
+        for cancel in [true, false] {
+            try await withMonitor { state, _, _, _, store in
+                let viewport = IslandViewport()
+                let gate = DeferredImport(requested: expectation(description: "second item held"))
+                let first = NSItemProvider(object: "first" as NSString)
+                XCTAssertTrue(store.handleAirDropDrop(providers: [first, gate.provider, NSItemProvider()], viewport: viewport))
+                await fulfillment(of: [gate.requested], timeout: 3)
+                let batch = try XCTUnwrap(store.importResults.first?.batchID)
+                XCTAssertEqual(store.importResults.first?.status, .ready)
+                if cancel {
+                    store.cancelImports()
+                    XCTAssertTrue(store.importResults.allSatisfy { $0.status == .cancelled })
+                } else {
+                    viewport.setActive(false, in: state)
+                    viewport.setActive(true, in: state)
+                }
+                gate.deliver()
+                try await NativeUI.waitFor("stale share releases its own hold") {
+                    !store.isImporting && !state.isControlInteractionActive
+                }
+                XCTAssertTrue(store.items.isEmpty)
+                XCTAssertFalse(store.hasPartialAirDrop(batch))
+                XCTAssertTrue(state.presentationHandoffs.isEmpty)
+            }
+        }
+    }
+
     func testOldImportCompletionKeepsNewDragHeldUntilBothTargetsLeave() async throws {
         for autoOpen in [false, true] {
             try await withMonitor { state, monitor, pasteboard, pointer, store in

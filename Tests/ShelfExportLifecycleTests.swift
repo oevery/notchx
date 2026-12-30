@@ -61,6 +61,45 @@ final class ShelfExportLifecycleTests: XCTestCase {
         }
     }
 
+    func testPartialAirDropWaitsForExplicitChoiceAndDiscardsUndeliveredCopies() async throws {
+        try await withFiles { root, source in
+            let domain = "app.notchx.tests.partial.\(UUID())"
+            let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
+            defer { preferences.removePersistentDomain(forName: domain) }
+            let state = AppState(preferenceStore: preferences)
+            let exportRoot = root.appendingPathComponent("exports")
+            let cache = ShelfExportCache(root: exportRoot)
+            let store = ShelfStore(preferences: preferences, managedRoot: root.appendingPathComponent("managed"),
+                                   exports: ShelfExportCoordinator(cache: cache), appState: state)
+            store.setEnabled(true)
+            defer { store.setEnabled(false) }
+            store.shareViaAirDrop(items: [.file(from: source), .file(from: root.appendingPathComponent("missing.txt"))])
+            try await NativeUI.waitFor("only readable files prepared") { !store.isImporting }
+            let batch = try XCTUnwrap(store.importResults.first?.batchID)
+            XCTAssertEqual(store.importResults.map(\.status), [.ready, .failed])
+            XCTAssertTrue(store.hasPartialAirDrop(batch))
+            XCTAssertTrue(state.presentationHandoffs.isEmpty)
+            XCTAssertFalse(state.isControlInteractionActive)
+            XCTAssertTrue(store.items.isEmpty)
+            let failed = try XCTUnwrap(store.importResults.last)
+            store.resolvePartialAirDrop(batch, share: false)
+            XCTAssertFalse(store.hasPartialAirDrop(batch))
+            XCTAssertEqual(store.importResults.map(\.status), [.cancelled, .failed])
+            try await NativeUI.waitFor("discarded partial export") {
+                (try? FileManager.default.contentsOfDirectory(atPath: cache.sessionRoot.path)) == []
+            }
+
+            try Data("recovered".utf8).write(to: root.appendingPathComponent("missing.txt"))
+            store.retryImport(failed)
+            state.expand() // Invalidate the system handoff before preparation completes.
+            try await NativeUI.waitFor("retry uses the original destination") { !store.isImporting }
+            XCTAssertEqual(store.importResults.last?.destination, .airDrop)
+            XCTAssertEqual(store.importResults.last?.status, .ready)
+            XCTAssertTrue(store.items.isEmpty)
+            XCTAssertTrue(state.presentationHandoffs.isEmpty)
+        }
+    }
+
     func testSlowDeletionDoesNotBlockLeaseAcquisitionReleaseOrAnotherCleanup() async throws {
         try await withFiles { root, source in
             let clock = ExportClock()

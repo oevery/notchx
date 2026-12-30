@@ -156,6 +156,48 @@ final class ShelfLayoutTests: XCTestCase {
         }
     }
 
+    func testSearchProtectsEditingAcrossPointerExitAndReleasesOnlyItsOwnHold() async throws {
+        try await withShelf(count: 3) { store, state, host, window, items in
+            state.expandedAutoDismissDelay = 0.05
+            state.isHovering = true
+            state.endCompactControlInteraction()
+            window.makeKeyAndOrderFront(nil)
+            try postKey(3, modifiers: .command, to: window)
+            try await NativeUI.waitFor("search owns focus and prevents dismissal", in: host) {
+                window.firstResponder is NSTextView && state.isControlInteractionActive
+            }
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            editor.insertText("sample-1", replacementRange: NSRange(location: 0, length: 0))
+            try await NativeUI.waitFor("only the matching item remains", in: host) {
+                NativeUI.find(in: host, id: "shelf-item-\(items[1].id)") != nil
+                    && NativeUI.find(in: host, id: "shelf-item-\(items[0].id)") == nil
+            }
+            state.handlePointerSample(hovering: false, moved: true, leftButtonDown: false)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(state.currentState, .fullExpanded)
+            XCTAssertTrue(window.firstResponder === editor)
+            state.handlePointerSample(hovering: true, moved: true)
+            store.requestRemoval([items[2]])
+            try postKey(6, modifiers: .command, to: window)
+            try postKey(53, to: window)
+            try await NativeUI.waitFor("Esc returns keyboard to grid") {
+                !state.isControlInteractionActive && !(window.firstResponder is NSTextView)
+            }
+            XCTAssertEqual(store.pendingRemoval?.itemIDs, [items[2].id])
+            try postKey(6, modifiers: .command, to: window)
+            try await NativeUI.waitFor("grid undo restores the file") { store.pendingRemoval == nil }
+            try postKey(3, modifiers: .command, to: window)
+            try await NativeUI.waitFor("search reacquires hold") { state.isControlInteractionActive }
+            let other = state.beginControlInteraction(for: .shelf)
+            let handoff = try XCTUnwrap(state.beginPresentationHandoff(.fileSelection, for: .shelf, returnsToSource: true))
+            try await NativeUI.waitFor("handoff ends search editing") { !(window.firstResponder is NSTextView) }
+            XCTAssertTrue(state.isControlInteractionActive)
+            state.endControlInteraction(other)
+            try await NativeUI.waitFor("no leaked edit hold") { !state.isControlInteractionActive }
+            state.finishPresentationHandoff(handoff, outcome: .cancelled)
+        }
+    }
+
     func testKeyboardSelectionAndRemovalStayInTheReceivingWindow() async throws {
         try await withShelf(count: 2) { first, _, firstHost, firstWindow, _ in
             try await withShelf(count: 2) { second, _, secondHost, secondWindow, _ in

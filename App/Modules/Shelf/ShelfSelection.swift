@@ -33,6 +33,10 @@ struct ShelfPendingRemoval: Codable {
     let itemIDs: Set<UUID>
     let pinnedIDs: Set<UUID>
     let deadline: Date
+
+    func secondsRemaining(at date: Date) -> Int {
+        max(0, Int(ceil(deadline.timeIntervalSince(date))))
+    }
 }
 
 /// Selection is scoped to the visible search result, in its displayed order.
@@ -51,6 +55,10 @@ struct ShelfSelection {
             anchor = id
         } else { ids = [id]; anchor = id }
         focusedID = id
+    }
+
+    func focusedItem(in selected: [ShelfItem]) -> ShelfItem? {
+        selected.first { $0.id == focusedID } ?? selected.first
     }
 
     mutating func selectAll(_ visibleIDs: [UUID]) {
@@ -75,4 +83,47 @@ struct ShelfSelection {
     }
 
     mutating func clear() { self = ShelfSelection() }
+}
+
+/// Freeze the displayed scope, including pins and ownership, while the user decides.
+struct ShelfClearRequest {
+    let candidates: [ShelfItem]
+    let includesPinned: Bool
+    let hiddenCount: Int
+
+    init(items: [ShelfItem], matches: [ShelfItem], includingPinned: Bool) {
+        includesPinned = includingPinned
+        candidates = includingPinned ? items : items.filter { !$0.isPinned }
+        let visible = Set(matches.map(\.id))
+        hiddenCount = candidates.filter { !visible.contains($0.id) }.count
+    }
+
+    var needsConfirmation: Bool { includesPinned || hiddenCount > 0 }
+
+    var message: String {
+        let pinned = candidates.filter(\.isPinned).count
+        let copies = candidates.filter { $0.isFileBacked && $0.ownership == .managedCopy }.count
+        var lines = [L10n.format("Remove %d items from the entire Shelf, including %d pinned?", candidates.count, pinned)]
+        if hiddenCount > 0 { lines.append(L10n.format("%d are hidden by your search.", hiddenCount)) }
+        if copies > 0 { lines.append(L10n.format("%d saved copies will be deleted after 10 seconds.", copies)) }
+        lines.append(L10n.text("Original files are kept. You can undo for 10 seconds."))
+        return lines.joined(separator: "\n")
+    }
+}
+
+struct ShelfPreview {
+    let urls: [URL]
+    let startIndex: Int
+    let itemIDs: Set<UUID>
+
+    init(items: [ShelfItem], focusedID: UUID?) {
+        let files = items.compactMap { item -> (UUID, URL)? in
+            guard item.isFileBacked, let url = item.resolvedFileURL,
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return (item.id, url)
+        }
+        urls = files.map { $0.1 }
+        startIndex = files.firstIndex { $0.0 == focusedID } ?? 0
+        itemIDs = Set(files.map { $0.0 })
+    }
 }

@@ -40,6 +40,57 @@ final class ShelfInteractionTests: XCTestCase {
         try await body(store, preferences, root)
     }
 
+    func testPreviewPreservesGridOrderAndFocusAcrossMixedSelections() async throws {
+        try await withStore { _, _, root in
+            let first = root.appendingPathComponent("first.txt")
+            let last = root.appendingPathComponent("last.txt")
+            try Data().write(to: first)
+            try Data().write(to: last)
+            let missing = ShelfItem.file(from: root.appendingPathComponent("missing.txt"))
+            let items: [ShelfItem] = [.file(from: first), .text("note"), missing, .file(from: last)]
+            let ids = items.map(\.id)
+            var selection = ShelfSelection()
+            selection.selectAll(ids)
+            let preview = ShelfPreview(items: items, focusedID: selection.focusedID)
+            XCTAssertEqual(preview.urls.map(\.lastPathComponent), ["first.txt", "last.txt"])
+            XCTAssertEqual(preview.startIndex, 1)
+            XCTAssertEqual(preview.itemIDs, [ids[0], ids[3]])
+            selection.select(ids[3], in: ids, toggling: true)
+            let remaining = items.filter { selection.ids.contains($0.id) }
+            XCTAssertEqual(selection.focusedItem(in: remaining)?.id, ids[0])
+            XCTAssertEqual(ShelfPreview(items: remaining, focusedID: missing.id).startIndex, 0)
+        }
+    }
+
+    func testFilteredClearFreezesScopeAndRechecksPinsBeforeStartingUndo() async throws {
+        try await withStore { store, _, _ in
+            let visible = ShelfItem.text("visible")
+            let hidden = ShelfItem.text("hidden")
+            let pinned = ShelfItem.text("pinned")
+            store.add([visible, hidden, pinned])
+            store.togglePinned(pinned)
+            let request = ShelfClearRequest(items: store.visibleItems, matches: [visible], includingPinned: false)
+            XCTAssertTrue(request.needsConfirmation)
+            XCTAssertEqual(request.hiddenCount, 1)
+            XCTAssertFalse(ShelfClearRequest(items: store.visibleItems, matches: [hidden, visible],
+                                             includingPinned: false).needsConfirmation)
+            let entire = ShelfClearRequest(items: store.visibleItems, matches: store.visibleItems, includingPinned: true)
+            XCTAssertTrue(entire.needsConfirmation)
+            let added = ShelfItem.text("arrived during confirmation")
+            store.add([added])
+            store.togglePinned(hidden)
+            store.clear(request)
+            let pending = try XCTUnwrap(store.pendingRemoval)
+            XCTAssertEqual(pending.itemIDs, [visible.id])
+            XCTAssertEqual(pending.secondsRemaining(at: pending.deadline.addingTimeInterval(-2.1)), 3)
+            XCTAssertEqual(pending.secondsRemaining(at: pending.deadline), 0)
+            store.undoRemoval()
+            store.clear(entire)
+            XCTAssertEqual(store.pendingRemoval?.itemIDs, [visible.id, pinned.id])
+            XCTAssertEqual(Set(store.visibleItems.map(\.id)), [hidden.id, added.id])
+        }
+    }
+
     func testShortDisplayKeepsFilesAccessibleWhenShelfControlsNoLongerFit() async throws {
         try await withStore { store, preferences, _ in
             let state = AppState(preferenceStore: preferences)
@@ -289,6 +340,8 @@ final class ShelfInteractionTests: XCTestCase {
             XCTAssertEqual(store.importResults.count, 2, "The explicit retry must start even when its source is an internal drag")
             try await NativeUI.waitFor("retry reports its actual read failure") { !store.isImporting }
             XCTAssertEqual(store.importResults.map(\.status), [.failed, .failed])
+            XCTAssertEqual(store.importResults.map(\.destination), [.airDrop, .airDrop])
+            XCTAssertFalse(store.canRetryImport(failed))
             XCTAssertTrue(store.items.isEmpty)
         }
     }

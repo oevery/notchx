@@ -72,7 +72,7 @@ struct ShelfExpandedView: View {
                         Text("Drop onto the island")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
-                        Text("Items stay here until you remove them.")
+                        Text("Pin items to keep them from expiring.")
                             .font(.system(size: 11))
                             .foregroundStyle(IslandPalette.secondary)
                     }
@@ -105,6 +105,11 @@ struct ShelfFullExpandedView: View {
     @State private var selection = ShelfSelection()
     @State private var keyMonitor: Any?
     @State private var gridColumns = 1
+    @State private var scrollTarget: UUID?
+    @State private var hiddenAdditions: Set<UUID> = []
+    @State private var hoveredItem: UUID?
+    @State private var showingResults = false
+    @State private var clearRequest: ShelfClearRequest?
     @FocusState private var searchFocused: Bool
 
     init(shelf: ShelfStore? = nil) {
@@ -121,7 +126,12 @@ struct ShelfFullExpandedView: View {
                     TrayDropPane(
                         layout: layout,
                         items: filteredItems,
-                        totalCount: orderedItems.count,
+                        allItems: orderedItems,
+                        selectedItems: selectedItems,
+                        scrollTarget: $scrollTarget,
+                        hoveredItem: $hoveredItem,
+                        clearRequest: $clearRequest,
+                        feedback: feedback,
                         searchText: $searchText,
                         selection: $selection,
                         searchFocused: $searchFocused,
@@ -130,17 +140,40 @@ struct ShelfFullExpandedView: View {
                     )
                 }
                 .frame(maxHeight: .infinity)
-                if !layout.scrollsControls { ShelfImportFeedbackView(shelf: shelf) }
+                if !layout.scrollsControls { feedback }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(appState.motion.content, value: shelf.pendingRemoval?.itemIDs)
-        .onAppear { if contentActive { installKeyMonitor() } }
-        .onChange(of: contentActive) { _, active in
-            if active { installKeyMonitor() } else { removeKeyMonitor() }
+        .islandTransientInteraction(isPresented: Binding(get: { searchFocused }, set: { searchFocused = $0 }), module: .shelf)
+        .islandTransientInteraction(isPresented: Binding(get: { clearRequest != nil }, set: { if !$0 { clearRequest = nil } }), module: .shelf)
+        .onChange(of: contentActive && viewport.isActive && appState.shelfEnabled, initial: true) { _, active in
+            if active { installKeyMonitor() } else { stopInput() }
         }
         .onChange(of: filteredItems.map(\.id)) { _, ids in selection.reconcile(ids) }
-        .onDisappear { removeKeyMonitor() }
+        .onChange(of: shelf.visibleItems.map(\.id)) { previous, current in
+            let added = Set(current).subtracting(previous)
+            hiddenAdditions.formIntersection(current)
+            if !trimmedSearchText.isEmpty, !added.isEmpty {
+                hiddenAdditions.formUnion(added.subtracting(filteredItems.map(\.id)))
+            }
+        }
+        .onChange(of: searchText) { _, _ in hiddenAdditions.removeAll() }
+        .onDisappear { stopInput() }
+    }
+
+    private var feedback: ShelfImportFeedbackView {
+        let hidden = orderedItems.first { hiddenAdditions.contains($0.id) }
+        return ShelfImportFeedbackView(shelf: shelf, viewport: viewport, showingResults: $showingResults,
+                                       hiddenCount: hiddenAdditions.count, scope: scope) {
+            scrollTarget = hidden?.id
+            searchText = ""
+        }
+    }
+
+    private var scope: String {
+        guard !trimmedSearchText.isEmpty, !selection.ids.isEmpty else { return "" }
+        return L10n.format("%d of %d match", filteredItems.count, orderedItems.count)
     }
 
     private var orderedItems: [ShelfItem] {
@@ -166,48 +199,91 @@ struct ShelfFullExpandedView: View {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var selectedItems: [ShelfItem] { filteredItems.filter { selection.ids.contains($0.id) } }
+    private var selectedItems: [ShelfItem] {
+        filteredItems.filter { selection.ids.contains($0.id) && !shelf.removingItemIDs.contains($0.id) }
+    }
 
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard contentActive, viewport.isActive,
-                  (event.window as? IslandPanel)?.viewport === viewport else { return event }
-            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-            if modifiers == .command, event.keyCode == 3 { searchFocused = true; return nil }
-            guard !(event.window?.firstResponder is NSTextView) else { return event }
-            if modifiers == .command {
-                switch event.keyCode {
-                case 0: selection.selectAll(filteredItems.map(\.id))
-                case 8: shelf.copy(selectedItems)
-                case 9: _ = shelf.paste()
-                case 6:
-                    guard shelf.pendingRemoval != nil else { return event }
-                    shelf.undoRemoval()
-                default: return event
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown, .leftMouseDown]) { event in
+            guard contentActive, viewport.isActive, appState.shelfEnabled, !showingResults, clearRequest == nil,
+                  let window = event.window as? IslandPanel, window.viewport === viewport,
+                  window.attachedSheet == nil else { return event }
+            if event.type != .keyDown {
+                if event.type == .rightMouseDown || event.modifierFlags.contains(.control),
+                   let hoveredItem, !selection.ids.contains(hoveredItem) {
+                    selection.select(hoveredItem, in: filteredItems.map(\.id))
                 }
-                return nil
+                return event
             }
-            guard modifiers.isEmpty || modifiers == .shift else { return event }
-            switch event.keyCode {
-            case 123, 124, 125, 126:
-                let step = event.keyCode == 125 || event.keyCode == 126 ? gridColumns : 1
-                selection.move(event.keyCode == 123 || event.keyCode == 126 ? -step : step,
-                               in: filteredItems.map(\.id), extending: modifiers == .shift)
-            case 49:
-                if let item = selectedItems.first { shelf.quickLook(item) }
-            case 36:
-                if let item = selectedItems.first { shelf.open(item) }
-            case 51, 117: shelf.requestRemoval(selectedItems)
-            case 53:
-                if !selection.ids.isEmpty { selection.clear() } else { appState.dismiss() }
-            default: return event
-            }
-            return nil
+            return handleKey(event, in: window) ? nil : event
         }
     }
 
-    private func removeKeyMonitor() {
+    private func handleKey(_ event: NSEvent, in window: IslandPanel) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let editor = window.firstResponder as? NSTextView
+        if editor?.hasMarkedText() == true { return false }
+        if modifiers == .command, event.keyCode == 3 {
+            searchFocused = true
+            DispatchQueue.main.async { [weak window] in
+                guard searchFocused, window?.viewport === viewport else { return }
+                (window?.firstResponder as? NSTextView)?.selectAll(nil)
+            }
+            return true
+        }
+        if searchFocused {
+            guard modifiers.isEmpty, [36, 76, 125, 53].contains(event.keyCode) else { return false }
+            searchFocused = false
+            window.makeFirstResponder(nil)
+            if event.keyCode != 53 {
+                if selection.ids.isEmpty { selection.move(1, in: filteredItems.map(\.id), extending: false) }
+                scrollTarget = selection.focusedItem(in: selectedItems)?.id
+            }
+            return true
+        }
+        guard editor == nil else { return false }
+        if modifiers == .command {
+            switch event.keyCode {
+            case 0: selection.selectAll(filteredItems.map(\.id))
+            case 8: shelf.copy(selectedItems)
+            case 9: _ = shelf.paste()
+            case 6:
+                guard shelf.pendingRemoval != nil else { return false }
+                shelf.undoRemoval()
+            default: return false
+            }
+            return true
+        }
+        guard modifiers.isEmpty || modifiers == .shift else { return false }
+        if window.firstResponder is NSControl, [36, 49, 76].contains(event.keyCode) { return false }
+        switch event.keyCode {
+        case 123, 124, 125, 126:
+            let step = event.keyCode == 125 || event.keyCode == 126 ? gridColumns : 1
+            selection.move(event.keyCode == 123 || event.keyCode == 126 ? -step : step,
+                           in: filteredItems.map(\.id), extending: modifiers == .shift)
+            scrollTarget = selection.focusedID
+        case 49:
+            guard !selectedItems.isEmpty else { return false }
+            shelf.quickLook(selectedItems, focusedID: selection.focusedID)
+        case 36, 76:
+            guard let item = selection.focusedItem(in: selectedItems) else { return false }
+            shelf.open(item)
+        case 51, 117: shelf.requestRemoval(selectedItems)
+        case 53:
+            if !selection.ids.isEmpty { selection.clear() }
+            else if !searchText.isEmpty { searchText = "" }
+            else { appState.dismiss() }
+        default: return false
+        }
+        return true
+    }
+
+    private func stopInput() {
+        searchFocused = false
+        hoveredItem = nil
+        clearRequest = nil
+        showingResults = false
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
     }
@@ -218,10 +294,10 @@ private struct ShelfDropTargetStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.04)))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.025)))
             .overlay {
                 RoundedRectangle(cornerRadius: 16).stroke(
-                    isTargeted ? Color.accentColor.opacity(0.9) : Color.white.opacity(0.08),
+                    isTargeted ? Color.accentColor.opacity(0.9) : Color.white.opacity(0.055),
                     style: StrokeStyle(lineWidth: isTargeted ? 2 : 1, dash: isTargeted ? [6] : []))
             }
             .contentShape(RoundedRectangle(cornerRadius: 16))
@@ -229,48 +305,60 @@ private struct ShelfDropTargetStyle: ViewModifier {
 }
 
 private struct AirDropDropPane: View {
+    @EnvironmentObject private var viewport: IslandViewport
     @ObservedObject var shelf: ShelfStore
     let selectedItems: [ShelfItem]
     @State private var isTargeted = false
 
+    private static let icon = NSSharingService(named: .sendViaAirDrop)?.image
+
+    private var hint: String {
+        if isTargeted { return L10n.text("Release to AirDrop") }
+        if selectedItems.isEmpty { return L10n.text("Drop to share") }
+        return L10n.format("Share %d selected", selectedItems.count)
+    }
+
     var body: some View {
         Button {
-            if selectedItems.isEmpty { shelf.openAirDropPicker() }
-            else { shelf.shareViaAirDrop(items: selectedItems) }
+            if selectedItems.isEmpty { shelf.openAirDropPicker(viewport: viewport) }
+            else { shelf.shareViaAirDrop(items: selectedItems, viewport: viewport) }
         } label: {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 8) {
-                    Image(systemName: "airplayaudio")
-                        .font(.system(size: 28))
-                        .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+                    if let icon = Self.icon {
+                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 32, height: 32)
+                    } else {
+                        Image(systemName: "dot.radiowaves.up.forward").font(.system(size: 28))
+                    }
                     Text("AirDrop").font(IslandTypography.heading)
-                    Text("Drop to share")
-                        .font(IslandTypography.metadata)
+                    Text(hint).font(IslandTypography.metadata)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(IslandPalette.secondary)
                 }
-                Label("AirDrop", systemImage: "airplayaudio")
-                    .font(IslandTypography.secondary)
+                Text(isTargeted ? hint : L10n.text("AirDrop")).font(IslandTypography.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .modifier(ShelfDropTargetStyle(isTargeted: isTargeted))
         }
         .buttonStyle(IslandButtonStyle())
         .accessibilityIdentifier("shelf-airdrop")
-        .help("Share via AirDrop")
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .help(selectedItems.isEmpty ? L10n.text("Choose files for AirDrop…") : hint)
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isTargeted) { providers in
-            shelf.handleAirDropDrop(providers: providers)
+            shelf.handleAirDropDrop(providers: providers, viewport: viewport)
         }
     }
-
 }
 
 private struct TrayDropPane: View {
     @EnvironmentObject private var viewport: IslandViewport
     let layout: ShelfGridLayout
     let items: [ShelfItem]
-    let totalCount: Int
+    let allItems: [ShelfItem]
+    let selectedItems: [ShelfItem]
+    @Binding var scrollTarget: UUID?
+    @Binding var hoveredItem: UUID?
+    @Binding var clearRequest: ShelfClearRequest?
+    let feedback: ShelfImportFeedbackView
     @Binding var searchText: String
     @Binding var selection: ShelfSelection
     var searchFocused: FocusState<Bool>.Binding
@@ -279,99 +367,45 @@ private struct TrayDropPane: View {
     @ObservedObject var shelf: ShelfStore
     @EnvironmentObject private var appState: AppState
     @State private var isTargeted = false
-    @State private var confirmClear = false
-    @State private var clearCandidates: [ShelfItem] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: ShelfGridLayout.sectionSpacing * layout.spacingScale) {
-            if totalCount == 0 && !layout.scrollsControls {
-                emptyTray
-            } else {
-                if !layout.scrollsControls { toolbar }
-                fileViewport
-            }
+            if !layout.scrollsControls { toolbar }
+            fileViewport
         }
         .padding(.horizontal, ShelfGridLayout.panelPadding)
         .padding(.vertical, ShelfGridLayout.panelPadding * layout.spacingScale)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .modifier(ShelfDropTargetStyle(isTargeted: isTargeted))
+        .overlay {
+            if isTargeted {
+                Label("Release to add to Shelf", systemImage: "tray.and.arrow.down")
+                    .font(IslandTypography.heading)
+                    .padding(10)
+                    .background(.black.opacity(0.9), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 16))
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shelf-tray")
-        .alert(L10n.text("Clear Shelf?"), isPresented: $confirmClear) {
-            Button(L10n.text("Clear All"), role: .destructive) { shelf.requestRemoval(clearCandidates) }
+        .alert(L10n.text("Clear Shelf?"), isPresented: Binding(get: { clearRequest != nil },
+            set: { if !$0 { clearRequest = nil } }), presenting: clearRequest) { request in
+            Button(L10n.text(request.includesPinned ? "Clear All" : "Clear Unpinned"), role: .destructive) {
+                shelf.clear(request)
+            }
             Button(L10n.text("Cancel"), role: .cancel) {}
-        } message: {
-            Text(L10n.format("Remove %d items, including %d pinned items? You can undo for 10 seconds. Original files are kept.", clearCandidates.count, clearCandidates.filter(\.isPinned).count))
-        }
+        } message: { request in Text(request.message) }
         .onDrop(of: ShelfStore.acceptedDropTypes, isTargeted: $isTargeted) { providers in
             viewport.handleShelfDrop(providers, into: shelf, in: appState)
         }
     }
 
-    private var emptyTray: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(IslandPalette.label)
-
-            Text("Drop files here")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(IslandPalette.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            if !selection.ids.isEmpty {
-                Text(L10n.format("%d selected", selectedItems.count))
-                    .font(.caption).fixedSize()
-                Button(L10n.text("Copy")) { shelf.copy(selectedItems) }
-                Button(L10n.text("Share...")) { shelf.share(items: selectedItems) }
-                Button(L10n.text("Remove")) { shelf.requestRemoval(selectedItems) }
-                    .accessibilityIdentifier("shelf-remove-selected")
-            } else {
-                Text("Shelf")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(IslandPalette.secondary)
-
-                Text(totalCount == 1 ? L10n.text("1 item") : L10n.format("%d items", totalCount))
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.tertiary)
-            }
-
-            Spacer(minLength: 8)
-
-            TextField("Search", text: $searchText)
-                .accessibilityIdentifier("shelf-search")
-                .focused(searchFocused)
-                .textFieldStyle(.plain)
-                .islandInputChrome(focused: searchFocused.wrappedValue)
-                .frame(minWidth: 60, idealWidth: 150, maxWidth: 150)
-
-            if selection.ids.isEmpty {
-                let clearTitle = L10n.text("Clear")
-                IslandMenuButton(label: clearTitle, title: clearTitle, module: .shelf, items: [
-                    IslandMenuItem(title: L10n.text("Clear Unpinned"), isEnabled: shelf.items.contains { !$0.isPinned }) {
-                        shelf.requestRemoval(shelf.visibleItems.filter { !$0.isPinned })
-                    },
-                    IslandMenuItem(title: L10n.text("Clear All")) {
-                        clearCandidates = shelf.visibleItems
-                        confirmClear = true
-                    }
-                ])
-                .islandInputChrome(insetsContent: false)
-                .fixedSize()
-                .hoverPointer()
-            }
-        }
-        .lineLimit(1)
-        .font(.system(size: 11, weight: .medium))
-        .buttonStyle(IslandButtonStyle(.secondary))
-        .basicControlSize(.small)
-        .frame(height: ShelfGridLayout.toolbarHeight)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("shelf-toolbar")
+        ShelfToolbar(shelf: shelf, allItems: allItems, matches: items, selected: selectedItems,
+                     searchText: $searchText, searchFocused: searchFocused,
+                     selection: $selection, clearRequest: $clearRequest)
     }
 
     private var fileViewport: some View {
@@ -381,17 +415,26 @@ private struct TrayDropPane: View {
                 StableScrollView {
                     VStack(spacing: 0) {
                         if layout.scrollsControls {
-                            if totalCount > 0 { toolbar }
-                            ShelfImportFeedbackView(shelf: shelf, reservesSpace: false)
+                            toolbar
+                            feedback
                         }
                         files(columns: columns)
+                            .frame(minHeight: items.isEmpty && !layout.scrollsControls ? geometry.size.height : 0)
                     }
-                    .frame(minHeight: geometry.size.height, alignment: items.isEmpty ? .center : .top)
+                    .frame(minHeight: geometry.size.height, alignment: .top)
+                    .background {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { selection.clear() }
+                    }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shelf-file-scroll")
-                .onChange(of: selection.focusedID) { _, id in
-                    if let id { proxy.scrollTo(id, anchor: .center) }
+                .onChange(of: scrollTarget) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                    scrollTarget = nil
+                }
+                .onChange(of: searchFocused.wrappedValue) { _, focused in
+                    if focused && layout.scrollsControls { proxy.scrollTo("shelf-toolbar", anchor: .top) }
                 }
             }
             .onChange(of: columns, initial: true) { _, count in gridColumns = count }
@@ -401,25 +444,29 @@ private struct TrayDropPane: View {
 
     @ViewBuilder
     private func files(columns: Int) -> some View {
-        if totalCount == 0 {
-            emptyTray
-        } else if items.isEmpty {
+        if items.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(IslandPalette.secondary)
-                Text("No matches")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(IslandPalette.secondary)
+                if allItems.isEmpty {
+                    Label("Drop files here", systemImage: "tray.and.arrow.down")
+                    Button(L10n.text("Paste (⌘V)")) { _ = shelf.paste() }
+                } else {
+                    Label("No matches", systemImage: "magnifyingglass")
+                    Button(L10n.text("Clear Search")) { searchText = "" }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .font(IslandTypography.secondary)
+            .buttonStyle(IslandButtonStyle(.secondary))
+            .frame(maxWidth: .infinity)
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ShelfGridLayout.spacing), count: columns),
                       spacing: ShelfGridLayout.spacing) {
                 ForEach(items) { item in
-                    TrayItemTile(item: item, isSelected: selection.ids.contains(item.id), batchItems: selectedItems, select: { modifiers in
+                    TrayItemTile(item: item,
+                                 isSelected: selection.ids.contains(item.id) && !shelf.removingItemIDs.contains(item.id),
+                                 batchItems: selectedItems,
+                                 focused: selection.focusedID == item.id && !searchFocused.wrappedValue,
+                                 hoveredItem: $hoveredItem, select: { modifiers in
                         searchFocused.wrappedValue = false
-                        NSApp.keyWindow?.makeFirstResponder(nil)
                         selection.select(item.id, in: items.map(\.id), extending: modifiers.contains(.shift), toggling: modifiers.contains(.command))
                     }, shelf: shelf)
                         .id(item.id)
@@ -430,7 +477,6 @@ private struct TrayDropPane: View {
         }
     }
 
-    private var selectedItems: [ShelfItem] { items.filter { selection.ids.contains($0.id) } }
 }
 
 private struct ExpandedShelfChip: View {
@@ -483,77 +529,68 @@ private struct ExpandedShelfChip: View {
 }
 
 private struct TrayItemTile: View {
+    @EnvironmentObject private var viewport: IslandViewport
     let item: ShelfItem
     let isSelected: Bool
     let batchItems: [ShelfItem]
+    let focused: Bool
+    @Binding var hoveredItem: UUID?
     let select: (NSEvent.ModifierFlags) -> Void
     @ObservedObject var shelf: ShelfStore
-    @State private var isHovering = false
+    private var isHovering: Bool { hoveredItem == item.id }
+    private var showsRemove: Bool { isHovering && batchItems.count < 2 }
+    private var subtitle: String {
+        if shelf.removalFailures.contains(item.id) { return L10n.text("Removal failed") }
+        if item.isMissing { return L10n.text(item.ownership == .reference ? "Original missing" : "Copy missing") }
+        if item.ownership == .managedCopy { return L10n.format("%@ · Copy", item.subtitle) }
+        return item.subtitle
+    }
 
-    var body: some View {
-        VStack(spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                ShelfItemArtworkView(item: item, size: 42, cornerRadius: 9)
+    private var helpText: String {
+        if shelf.removalFailures.contains(item.id) {
+            return L10n.text("Unable to remove this item. Check file access and retry.")
+        }
+        if item.isFileBacked {
+            return [item.displayName, item.ownershipDescription, item.path].compactMap { $0 }.joined(separator: "\n")
+        }
+        return item.displayName + "\n" + item.subtitle
+    }
 
-                if item.isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(IslandPalette.primary)
-                        .frame(width: 15, height: 15)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .background(
-                            Circle()
-                                .fill(Color.black.opacity(0.28))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.24), lineWidth: 1)
-                        )
-                        .offset(x: -34, y: -4)
+    private func badge(_ symbol: String, warning: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(warning ? Color.yellow : Color.white)
+            .frame(width: 15, height: 15)
+            .background(.black.opacity(0.65), in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.24)))
+    }
+
+    private var artwork: some View {
+        ShelfItemArtworkView(item: item, size: 46, cornerRadius: 9)
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 2) {
+                    if item.isPinned { badge("pin.fill").accessibilityLabel(L10n.text("Pinned")) }
+                    if item.isMissing || shelf.removalFailures.contains(item.id) {
+                        badge("exclamationmark.triangle.fill", warning: true).accessibilityHidden(true)
+                    }
                 }
-
-                if item.isMissing || shelf.removalFailures.contains(item.id) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.yellow.opacity(0.95))
-                        .frame(width: 15, height: 15)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .background(
-                            Circle()
-                                .fill(Color.black.opacity(0.28))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.24), lineWidth: 1)
-                        )
-                        .offset(x: -17, y: -4)
-                }
-
-                Button {
-                    shelf.requestRemoval([item])
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(IslandPalette.primary)
-                        .frame(width: 15, height: 15)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .background(
-                            Circle()
-                                .fill(Color.black.opacity(0.28))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.24), lineWidth: 1)
-                        )
-                        .shadow(color: .white.opacity(0.08), radius: 6)
-                }
-                .buttonStyle(IslandButtonStyle())
-                .offset(x: 4, y: -4)
-                .opacity(isHovering || isSelected ? 1 : 0)
-                .allowsHitTesting(isHovering || isSelected)
-                .accessibilityLabel(L10n.text("Remove"))
+                .offset(x: -5, y: -4)
             }
+            .overlay(alignment: .topTrailing) {
+                if showsRemove {
+                    Button { shelf.requestRemoval([item]) } label: {
+                        badge("xmark").frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(IslandButtonStyle())
+                    .offset(x: 12, y: -8)
+                    .accessibilityLabel(L10n.text("Remove"))
+                }
+            }
+    }
 
+    private var card: some View {
+        VStack(spacing: 6) {
+            artwork
             VStack(spacing: 2) {
                 Text(item.displayName)
                     .font(.system(size: 11, weight: .semibold))
@@ -563,7 +600,7 @@ private struct TrayItemTile: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
 
-                Text(item.subtitle)
+                Text(subtitle)
                     .font(IslandTypography.metadata)
                     .foregroundStyle(IslandPalette.tertiary)
                     .lineLimit(1)
@@ -574,48 +611,64 @@ private struct TrayItemTile: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
         .frame(height: ShelfGridLayout.itemHeight, alignment: .top)
-        .background(isSelected ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.5) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { shelf.open(item) }
-        .islandLocalGestures()
-        .onTapGesture { select(NSEvent.modifierFlags) }
-        .onHover { hovering in
-            isHovering = hovering
-        }
-        .onDrag {
-            shelf.dragProvider(for: item)
-        }
-        .overlay(alignment: .top) {
-            if isSelected, batchItems.count > 1 {
-                ShelfBatchDragSource(items: batchItems, select: select, open: { shelf.open(item) })
-                    .frame(maxWidth: .infinity)
-                    .frame(height: ShelfGridLayout.itemHeight)
+        .background(isSelected ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.5)
+                    : Color.white.opacity(isHovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(alignment: .topTrailing) {
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill").padding(3).allowsHitTesting(false)
             }
         }
-        .contextMenu {
-            if isSelected, batchItems.count > 1 {
-                Button(L10n.text("Copy")) { shelf.copy(batchItems) }
-                Button(L10n.text("Share...")) { shelf.share(items: batchItems) }
-                Button(L10n.text("Remove")) { shelf.requestRemoval(batchItems) }
-            } else { ShelfItemActionsMenu(item: item, shelf: shelf) }
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(IslandPalette.primary, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("shelf-item-\(item.id)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .disabled(shelf.isRemoving(item) || isPendingRemoval)
-        .allowsHitTesting(!shelf.isRemoving(item) && !isPendingRemoval)
-        .accessibilityHidden(isPendingRemoval)
-        .opacity(shelf.isRemoving(item) ? 0.5 : 1)
-        .help(shelf.removalFailures.contains(item.id)
-              ? L10n.text("Unable to remove this item. Check file access and retry.")
-              : item.displayName + "\n" + (item.isFileBacked ? item.ownershipDescription : item.subtitle))
+    }
+
+    var body: some View {
+        card
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { shelf.open(item) }
+            .islandLocalGestures()
+            .onTapGesture { select(NSEvent.modifierFlags) }
+            .onHover { hovering in
+                if hovering { hoveredItem = item.id }
+                else if hoveredItem == item.id { hoveredItem = nil }
+            }
+            .onDrag {
+                shelf.dragProvider(for: item)
+            }
+            .overlay(alignment: .top) {
+                if isSelected, batchItems.count > 1 {
+                    ShelfBatchDragSource(items: batchItems, select: select, open: { shelf.open(item) })
+                        .frame(maxWidth: .infinity)
+                        .frame(height: ShelfGridLayout.itemHeight)
+                }
+            }
+            .contextMenu {
+                if isSelected, batchItems.count > 1 {
+                    Button("Quick Look") { shelf.quickLook(batchItems, focusedID: item.id) }
+                    Button(L10n.text("Copy")) { shelf.copy(batchItems) }
+                    Button(L10n.text("Share...")) { shelf.share(items: batchItems, viewport: viewport) }
+                    Button(L10n.text("Remove")) { shelf.requestRemoval(batchItems) }
+                } else { ShelfItemActionsMenu(item: item, shelf: shelf) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("shelf-item-\(item.id)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .disabled(shelf.isRemoving(item) || isPendingRemoval)
+            .allowsHitTesting(!shelf.isRemoving(item) && !isPendingRemoval)
+            .accessibilityHidden(isPendingRemoval)
+            .opacity(shelf.isRemoving(item) ? 0.5 : 1)
+            .help(helpText)
     }
 
     private var isPendingRemoval: Bool { shelf.pendingRemoval?.itemIDs.contains(item.id) == true }
 }
 
 private struct ShelfItemActionsMenu: View {
+    @EnvironmentObject private var viewport: IslandViewport
     let item: ShelfItem
     @ObservedObject var shelf: ShelfStore
 
@@ -632,7 +685,7 @@ private struct ShelfItemActionsMenu: View {
 
         if item.canQuickLook {
             Button("Quick Look") {
-                shelf.quickLook(item)
+                shelf.quickLook([item], focusedID: item.id)
             }
         }
 
@@ -666,16 +719,19 @@ private struct ShelfItemActionsMenu: View {
             Divider()
 
             Button("Share...") {
-                shelf.share(items: [item])
+                shelf.share(items: [item], viewport: viewport)
             }
 
             Button("Share via AirDrop") {
-                shelf.shareViaAirDrop(items: [item])
+                shelf.shareViaAirDrop(items: [item], viewport: viewport)
             }
         }
 
         Divider()
 
+        if shelf.removalFailures.contains(item.id) {
+            Button(L10n.text("Retry Removal")) { shelf.retryFailedRemovals(only: item) }
+        }
         Button("Remove") {
             shelf.requestRemoval([item])
         }

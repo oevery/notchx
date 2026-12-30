@@ -88,9 +88,10 @@ final class ShelfBatchDragView: NSView, NSDraggingSource {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        // Leave the item's remove button and SwiftUI context menu interactive.
-        if local.y > bounds.maxY - 20, (bounds.midX + 4...bounds.midX + 31).contains(local.x) { return nil }
-        if NSApp.currentEvent?.type == .rightMouseDown { return nil }
+        guard bounds.contains(local) else { return nil }
+        if let event = NSApp.currentEvent, event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
+            return nil
+        }
         return super.hitTest(point)
     }
 
@@ -109,13 +110,35 @@ final class ShelfBatchDragView: NSView, NSDraggingSource {
         guard !writers.isEmpty else { return }
         didDrag = true
         let point = convert(event.locationInWindow, from: nil)
-        let icon = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil) ?? NSImage()
+        let preview = dragPreview(count: writers.count)
+        let frame = NSRect(origin: point, size: preview.size)
         let draggingItems = writers.enumerated().map { index, writer in
             let item = NSDraggingItem(pasteboardWriter: writer)
-            item.setDraggingFrame(NSRect(x: point.x + CGFloat(index * 3), y: point.y, width: 32, height: 32), contents: icon)
+            item.setDraggingFrame(frame, contents: index == 0 ? preview : nil)
             return item
         }
-        beginDraggingSession(with: draggingItems, event: event, source: self)
+        let session = beginDraggingSession(with: draggingItems, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
+    private func dragPreview(count: Int) -> NSImage {
+        let icons = items.prefix(3).map(\.icon)
+        let label = NSAttributedString(string: String(count), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ])
+        let width = max(18, label.size().width + 10)
+        return NSImage(size: NSSize(width: 36 + width, height: 54), flipped: false) { _ in
+            for index in icons.indices.reversed() {
+                let offset = CGFloat(index) * 4
+                icons[index].draw(in: NSRect(x: offset, y: offset, width: 40, height: 40))
+            }
+            let badge = NSRect(x: 36, y: 36, width: width, height: 18)
+            NSColor.systemBlue.setFill()
+            NSBezierPath(roundedRect: badge, xRadius: 9, yRadius: 9).fill()
+            label.draw(at: NSPoint(x: badge.midX - label.size().width / 2, y: badge.midY - label.size().height / 2))
+            return true
+        }
     }
 
     static func pasteboardWriters(for items: [ShelfItem]) -> [NSPasteboardWriting] {

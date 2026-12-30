@@ -32,7 +32,7 @@ final class IslandViewport: ObservableObject {
     @Published private(set) var screen: IslandScreenGeometry
     @Published private var readingMeasurement: (selection: IslandContentSelection, size: CGSize)?
     @Published private(set) var isActive = true
-    private var activationID = UUID()
+    private(set) var activationID = UUID()
     private var hoverFrame: NSRect?
     private(set) var settledSize: CGSize?
     // A different window may finish before SwiftUI receives this window's new target.

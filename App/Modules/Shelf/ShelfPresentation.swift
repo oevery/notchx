@@ -101,19 +101,19 @@ final class ShelfPresentation {
         return session
     }
 
-    func shareViaAirDrop(rawItems: [Any], export: ShelfExportSession) {
+    func shareViaAirDrop(rawItems: [Any], export: ShelfExportSession) -> Bool {
         guard !rawItems.isEmpty,
               let service = NSSharingService(named: .sendViaAirDrop),
               service.canPerform(withItems: rawItems) else {
             export.finish()
-            NSSound.beep()
-            return
+            return false
         }
 
         let session = sharingSession(export: export, opensWindow: true)
         session.service = service
         service.delegate = session
         service.perform(withItems: rawItems)
+        return true
     }
 }
 
@@ -124,6 +124,7 @@ final class ShelfQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrev
 
     init(appState: AppState) { self.appState = appState }
 
+    private(set) var previewIDs: Set<UUID> = []
     private var previewURLs: [URL] = []
     private var scopedURLs: [URL] = []
 
@@ -137,27 +138,24 @@ final class ShelfQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrev
         }
         if let handoff { appState.finishPresentationHandoff(handoff, outcome: .cancelled) }
         handoff = nil
+        previewIDs.removeAll()
         previewURLs.removeAll()
         closeScopedURLs()
     }
 
     func preview(_ url: URL) {
+        preview(ShelfPreview(items: [.file(from: url)], focusedID: nil))
+    }
+
+    func preview(_ selection: ShelfPreview) {
+        guard !selection.urls.isEmpty, let panel = QLPreviewPanel.shared(),
+              let session = appState.beginPresentationHandoff(.window, for: .shelf, replacing: handoff) else { return }
         let context = IslandWindowContext(sourceWindow: NSApp.currentEvent?.window, appState: appState)
-        closeScopedURLs()
-
-        let didAccess = url.startAccessingSecurityScopedResource()
-        if didAccess {
-            scopedURLs = [url]
-        }
-
-        previewURLs = [url]
-        guard let panel = QLPreviewPanel.shared() else {
-            closeScopedURLs()
-            NSSound.beep()
-            return
-        }
-        guard let session = appState.beginPresentationHandoff(.window, for: .shelf, replacing: handoff) else { closeScopedURLs(); return }
         handoff = session
+        closeScopedURLs()
+        previewIDs = selection.itemIDs
+        previewURLs = selection.urls
+        scopedURLs = previewURLs.filter { $0.startAccessingSecurityScopedResource() }
         if let context {
             let frame = IslandWindowPlacement.frame(size: panel.frame.size, savedFrame: panel.frame,
                 visibleFrame: context.screen.visibleFrame, islandFrame: context.islandFrame,
@@ -168,6 +166,7 @@ final class ShelfQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrev
         panel.dataSource = self
         panel.delegate = self
         panel.reloadData()
+        panel.currentPreviewItemIndex = selection.startIndex
         panel.makeKeyAndOrderFront(nil)
     }
 

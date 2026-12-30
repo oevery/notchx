@@ -130,6 +130,12 @@ final class ShelfRemovalTests: XCTestCase {
             let reopened = ShelfStore(preferences: preferences, managedRoot: root.appendingPathComponent("managed"))
             XCTAssertEqual(reopened.items.map(\.id), [failed.id])
             probe.fail(failed.path!, enabled: false)
+            store.requestRemoval([failed])
+            await store.retryFailedRemovals()?.value
+            XCTAssertTrue(FileManager.default.fileExists(atPath: failed.path!), "Retry must respect a new undo window")
+            XCTAssertTrue(store.retryableRemovals.isEmpty)
+            store.undoRemoval()
+            XCTAssertEqual(store.retryableRemovals, [failed.id])
             await store.retryFailedRemovals()?.value
             XCTAssertTrue(store.items.isEmpty)
             XCTAssertTrue(store.removalFailures.isEmpty)

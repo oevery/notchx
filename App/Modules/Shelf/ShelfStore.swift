@@ -353,7 +353,24 @@ final class ShelfStore: ObservableObject {
     private let fileStorage: ShelfFileStorage
     private let appState: AppState
     private let presentation: ShelfPresentation
-    private var retryProviders: [UUID: NSItemProvider] = [:]
+    private enum DropSource {
+        case provider(NSItemProvider)
+        case item(ShelfItem)
+
+        var name: String? {
+            switch self {
+            case .provider(let provider): return provider.suggestedName
+            case .item(let item): return item.displayName
+            }
+        }
+    }
+
+    private var retrySources: [UUID: DropSource] = [:]
+    private struct PreparedAirDrop {
+        let payload: [Any]
+        let export: ShelfExportSession
+    }
+    @Published private var partialAirDrops: [UUID: PreparedAirDrop] = [:]
     private var transferTasks: [UUID: Task<Void, Never>] = [:]
     private let storageKey = "module.shelf.items"
     private let retentionKey = "module.shelf.retentionDays"
@@ -399,7 +416,8 @@ final class ShelfStore: ObservableObject {
             undoRemoval()
             cancelQueuedRemovals()
             cancelImports()
-            retryProviders.removeAll()
+            retrySources.removeAll()
+            partialAirDrops.removeAll()
             transferTasks.values.forEach { $0.cancel() }
             transferTasks.removeAll()
             presentation.close()
@@ -414,6 +432,14 @@ final class ShelfStore: ObservableObject {
         items.filter { !(pendingRemoval?.itemIDs.contains($0.id) ?? false) }
     }
 
+    func clear(_ request: ShelfClearRequest) {
+        let current = Dictionary(uniqueKeysWithValues: visibleItems.map { ($0.id, $0) })
+        requestRemoval(request.candidates.filter { candidate in
+            guard let item = current[candidate.id] else { return false }
+            return item.isPinned == candidate.isPinned && item.ownership == candidate.ownership && item.path == candidate.path
+        })
+    }
+
     /// Keep model and files intact during the undo window, including across
     /// process restarts. Expiry uses the existing ownership-safe removal queue.
     func requestRemoval(_ candidates: [ShelfItem], now: Date = Date()) {
@@ -421,6 +447,7 @@ final class ShelfStore: ObservableObject {
         let requested = Set(candidates.map(\.id))
         let ids = Set(items.filter { requested.contains($0.id) && !removingItemIDs.contains($0.id) }.map(\.id))
         guard !ids.isEmpty else { return }
+        if !presentation.quickLook.previewIDs.isDisjoint(with: ids) { presentation.quickLook.close() }
         let previousIDs = pendingRemoval?.itemIDs ?? []
         let newPins = Set(items.filter { ids.contains($0.id) && !previousIDs.contains($0.id) && $0.isPinned }.map(\.id))
         pendingRemoval = ShelfPendingRemoval(itemIDs: previousIDs.union(ids),
@@ -468,37 +495,48 @@ final class ShelfStore: ObservableObject {
     func handleDrop(providers: [NSItemProvider], completion: (@MainActor (_ addedCount: Int) -> Void)? = nil) -> Bool {
         guard isEnabled, !providers.isEmpty,
               !providers.contains(where: { $0.registeredTypeIdentifiers.contains(ShelfDragOrigin.typeIdentifier) }) else { return false }
-        beginDrop(providers: providers, forSharing: false, completion: completion)
+        beginDrop(providers.map(DropSource.provider), destination: .shelf, completion: completion)
         return true
     }
 
     var isImporting: Bool { !dropTasks.isEmpty }
+    func isActiveBatch(_ id: UUID) -> Bool { dropTasks[id] != nil }
 
     func cancelImports() {
+        let active = Set(dropTasks.keys)
         dropSessions.values.forEach { $0.cancel() }
         dropSessions.removeAll()
         dropTasks.values.forEach { $0.cancel() }
         dropTasks.removeAll()
-        for index in importResults.indices where importResults[index].status == .waiting || importResults[index].status == .importing {
-            importResults[index].status = .cancelled
+        for index in importResults.indices where active.contains(importResults[index].batchID) {
+            switch importResults[index].status {
+            case .waiting, .importing, .ready: importResults[index].status = .cancelled
+            case .added, .duplicate, .failed, .cancelled: break
+            }
         }
     }
 
     func canRetryImport(_ result: ShelfImportResult) -> Bool {
-        isEnabled && (result.status == .failed || result.status == .cancelled) && retryProviders[result.id] != nil
+        isEnabled && (result.status == .failed || result.status == .cancelled) && retrySources[result.id] != nil
     }
 
-    func retryImport(_ result: ShelfImportResult) {
-        guard canRetryImport(result), let provider = retryProviders.removeValue(forKey: result.id) else { return }
+    func retryImport(_ result: ShelfImportResult, viewport: IslandViewport? = nil) {
+        guard canRetryImport(result), let source = retrySources.removeValue(forKey: result.id) else { return }
         // Retry is an explicit action on an existing result, not a new drop
         // back into Shelf. Keep it independent of outgoing-drag rejection.
-        beginDrop(providers: [provider], forSharing: false)
+        if case .item(let item) = source, let current = items.first(where: { $0.id == item.id }) {
+            beginDrop([.item(current)], destination: result.destination, viewport: viewport)
+        } else {
+            beginDrop([source], destination: result.destination, viewport: viewport)
+        }
     }
 
     func clearImportResults() {
         guard !isImporting else { return }
         importResults.removeAll()
-        retryProviders.removeAll()
+        retrySources.removeAll()
+        partialAirDrops.removeAll()
+        operationMessage = ""
     }
 
     @discardableResult
@@ -548,9 +586,15 @@ final class ShelfStore: ObservableObject {
         enqueueRemovals(items.filter { !$0.isPinned }, reason: .unpinned)
     }
 
+    var retryableRemovals: Set<UUID> {
+        removalFailures.subtracting(pendingRemoval?.itemIDs ?? [])
+    }
+
     @discardableResult
-    func retryFailedRemovals() -> Task<Void, Never>? {
-        enqueueRemovals(items.filter { removalFailures.contains($0.id) }, reason: .explicit)
+    func retryFailedRemovals(only item: ShelfItem? = nil) -> Task<Void, Never>? {
+        let retryable = retryableRemovals
+        let candidates = items.filter { retryable.contains($0.id) && (item == nil || item?.id == $0.id) }
+        return enqueueRemovals(candidates, reason: .explicit)
     }
 
     func isRemoving(_ item: ShelfItem) -> Bool { activeRemovalID == item.id }
@@ -572,7 +616,7 @@ final class ShelfStore: ObservableObject {
         case .link:
             if let url = item.resolvedURL {
                 appState.openExternalURL(url, for: .shelf)
-                touch(item)
+                touch([item])
             }
         case .text:
             copy(item)
@@ -589,30 +633,29 @@ final class ShelfStore: ObservableObject {
         }
     }
 
-    func quickLook(_ item: ShelfItem) {
-        guard item.canQuickLook else {
-            NSSound.beep()
-            return
+    func quickLook(_ candidates: [ShelfItem], focusedID: UUID?) {
+        let preview = ShelfPreview(items: candidates, focusedID: focusedID)
+        operationMessage = L10n.format("%d of %d available for Quick Look", preview.urls.count, candidates.count)
+        guard !preview.urls.isEmpty else { return }
+        presentation.quickLook.preview(preview)
+        for item in candidates where preview.itemIDs.contains(item.id) {
+            if let url = item.resolvedFileURL { refreshReferenceBookmark(item, url: url) }
         }
-        withResolvedFileURL(for: item) { url in
-            self.presentation.quickLook.preview(url)
-        }
+        touch(candidates.filter { preview.itemIDs.contains($0.id) })
     }
 
     func copy(_ item: ShelfItem) {
-        if item.isFileBacked {
-            performExport([item]) { [weak self] payload, export in
-                guard let url = payload.first as? URL else { return }
-                NSPasteboard.general.clearContents()
-                if NSPasteboard.general.writeObjects([url as NSURL]) {
-                    self?.exports.keepOnClipboard(export)
-                }
-            }
-        } else if let value = item.urlString ?? item.textValue {
+        if let value = item.urlString ?? item.textValue {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(value, forType: .string)
-            touch(item)
+            reportCopy(NSPasteboard.general.setString(value, forType: .string), count: 1)
+            touch([item])
+        } else {
+            copy([item])
         }
+    }
+
+    private func reportCopy(_ success: Bool, count: Int) {
+        operationMessage = success ? L10n.format("Copied %d items", count) : L10n.text("Could not copy to the clipboard.")
     }
 
     func copy(_ candidates: [ShelfItem], to pasteboard: NSPasteboard = .general) {
@@ -625,7 +668,9 @@ final class ShelfStore: ObservableObject {
             }
             guard !writers.isEmpty else { export.finish(); return }
             pasteboard.clearContents()
-            if pasteboard.writeObjects(writers) { self?.exports.keepOnClipboard(export) }
+            let success = pasteboard.writeObjects(writers)
+            self?.reportCopy(success, count: writers.count)
+            if success { self?.exports.keepOnClipboard(export) }
             else { export.finish() }
         }
     }
@@ -652,7 +697,9 @@ final class ShelfStore: ObservableObject {
             }
             return provider
         }
-        return handleDrop(providers: providers, completion: completion)
+        let accepted = handleDrop(providers: providers, completion: completion)
+        if !accepted { operationMessage = L10n.text("No supported items on the clipboard.") }
+        return accepted
     }
 
     func copyPath(_ item: ShelfItem) {
@@ -660,8 +707,8 @@ final class ShelfStore: ObservableObject {
               let path = item.resolvedFileURL?.path ?? item.path else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(path, forType: .string)
-        touch(item)
+        reportCopy(pasteboard.setString(path, forType: .string), count: 1)
+        touch([item])
     }
 
     func dragProvider(for item: ShelfItem) -> NSItemProvider {
@@ -742,112 +789,168 @@ final class ShelfStore: ObservableObject {
         }
     }
 
-    func handleAirDropDrop(providers: [NSItemProvider]) -> Bool {
+    func handleAirDropDrop(providers: [NSItemProvider], viewport: IslandViewport? = nil) -> Bool {
         guard isEnabled, !providers.isEmpty else { return false }
-        beginDrop(providers: providers, forSharing: true)
+        beginDrop(providers.map(DropSource.provider), destination: .airDrop, viewport: viewport)
         return true
     }
 
-    private func beginDrop(providers: [NSItemProvider], forSharing: Bool,
-                           completion: (@MainActor (Int) -> Void)? = nil) {
+    func hasPartialAirDrop(_ batch: UUID) -> Bool { partialAirDrops[batch] != nil }
+
+    func resolvePartialAirDrop(_ batch: UUID, share: Bool) {
+        guard let prepared = partialAirDrops.removeValue(forKey: batch) else { return }
+        if share {
+            sendAirDrop(prepared, batch: batch)
+        } else {
+            prepared.export.finish()
+            for index in importResults.indices where importResults[index].batchID == batch && importResults[index].status == .ready {
+                importResults[index].status = .cancelled
+            }
+        }
+    }
+
+    private func sendAirDrop(_ prepared: PreparedAirDrop, batch: UUID) {
+        let started = presentation.shareViaAirDrop(rawItems: prepared.payload, export: prepared.export)
+        var accessed: [ShelfItem] = []
+        for index in importResults.indices where importResults[index].batchID == batch && importResults[index].status == .ready {
+            if started {
+                if case .item(let item) = retrySources.removeValue(forKey: importResults[index].id) { accessed.append(item) }
+            } else {
+                importResults[index].status = .failed
+                importResults[index].failure = L10n.text("AirDrop unavailable")
+            }
+        }
+        if !accessed.isEmpty { touch(accessed) }
+        operationMessage = started ? L10n.format("Prepared %d items for AirDrop", prepared.payload.count)
+            : L10n.text("AirDrop is unavailable. Check the selected items and try again.")
+    }
+
+    private func beginDrop(_ sources: [DropSource], destination: ShelfDropDestination,
+                           viewport: IslandViewport? = nil, completion: (@MainActor (Int) -> Void)? = nil) {
         let id = UUID()
         let generation = lifecycleGeneration
         let state = appState
         let revision = state.presentationRevision
-        let interaction = forSharing ? state.beginControlInteraction(for: .shelf) : nil
+        let sourceWindow = viewport ?? (NSApp.currentEvent?.window as? IslandPanel)?.viewport
+        let activation = sourceWindow?.activationID
+        let interaction = destination == .airDrop ? state.beginControlInteraction(for: .shelf) : nil
         let session = ShelfDropSession(storage: fileStorage)
-        let entries = providers.enumerated().map { index, provider in
-            ShelfImportResult(id: UUID(), batchID: id,
-                              name: provider.suggestedName ?? L10n.format("Item %d", index + 1), status: .waiting)
+        let entries = sources.enumerated().map { index, source in
+            ShelfImportResult(destination: destination, id: UUID(), batchID: id,
+                              name: source.name ?? L10n.format("Item %d", index + 1), status: .waiting)
         }
-        if !isImporting, importResults.count > 100 { clearImportResults() }
+        if !isImporting, importResults.count > 100, partialAirDrops.isEmpty { clearImportResults() }
+        operationMessage = ""
         importResults.append(contentsOf: entries)
-        for (entry, provider) in zip(entries, providers) { retryProviders[entry.id] = provider }
+        for (entry, source) in zip(entries, sources) { retrySources[entry.id] = source }
         dropSessions[id] = session
         dropTasks[id] = Task { [weak self] in
             defer { if let interaction { state.endControlInteraction(interaction) } }
             guard let self else { return }
-            var added = 0
-            var sharingItems: [ShelfItem] = []
             defer {
                 session.cancel()
                 self.dropTasks.removeValue(forKey: id)
                 self.dropSessions.removeValue(forKey: id)
                 self.objectWillChange.send()
             }
-            for (entry, provider) in zip(entries, providers) {
-                guard self.isEnabled, self.lifecycleGeneration == generation, session.isActive, !Task.isCancelled else { return }
+            var added = 0
+            var payload: [Any] = []
+            let export = destination == .airDrop ? self.exports.makeSession() : nil
+            for (entry, source) in zip(entries, sources) {
+                guard session.isActive, !Task.isCancelled else { return }
                 self.setImportStatus(entry.id, .importing)
-                let item = await session.extractItem(from: provider)
+                let extracted: ShelfItem?
+                switch source {
+                case .provider(let provider): extracted = await session.extractItem(from: provider)
+                case .item(let item): extracted = item
+                }
                 guard self.isEnabled, self.lifecycleGeneration == generation, session.isActive, !Task.isCancelled else { return }
-                guard let item else {
-                    // Sharing keeps earlier items alive until the batch export has copied them.
-                    if !forSharing { session.discardCreatedFiles() }
+                guard let item = extracted else {
+                    session.discardCreatedFiles()
                     self.setImportStatus(entry.id, .failed)
                     continue
                 }
-                if forSharing {
-                    sharingItems.append(item)
-                    self.setImportStatus(entry.id, .ready)
+                if let export {
+                    // Copy each promise before discarding this provider's temporary files.
+                    defer { session.discardCreatedFiles() }
+                    do {
+                        let values = try await export.prepare([item], refreshBookmark: self.refreshReferenceBookmark)
+                        guard session.isActive, !Task.isCancelled else { return }
+                        payload.append(contentsOf: values)
+                        self.setImportStatus(entry.id, values.isEmpty ? .failed : .ready, item: item)
+                    } catch {
+                        guard session.isActive, !Task.isCancelled else { return }
+                        self.setImportStatus(entry.id, .failed, item: item, failure: L10n.text("Unable to export item"))
+                    }
                 } else if self.add([item]) > 0 {
                     session.commitCreatedFiles()
                     added += 1
-                    self.setImportStatus(entry.id, .added)
+                    self.setImportStatus(entry.id, .added, item: item)
                 } else {
                     session.discardCreatedFiles()
-                    self.setImportStatus(entry.id, .duplicate)
+                    self.setImportStatus(entry.id, .duplicate, item: item)
                 }
             }
-            if forSharing, let payload = await self.prepareSharingPayload(sharingItems),
-               self.isEnabled, self.lifecycleGeneration == generation, !Task.isCancelled {
-                if state.presentationRevision == revision {
-                    self.presentation.shareViaAirDrop(rawItems: payload.items, export: payload.export)
-                } else { payload.export.finish() }
+            if let export, !payload.isEmpty {
+                guard state.presentationRevision == revision, sourceWindow?.isActive != false, sourceWindow?.activationID == activation else {
+                    export.finish()
+                    return
+                }
+                let prepared = PreparedAirDrop(payload: payload, export: export)
+                if payload.count < entries.count {
+                    self.partialAirDrops[id] = prepared
+                } else {
+                    self.sendAirDrop(prepared, batch: id)
+                }
             }
             completion?(added)
         }
     }
 
-    private func setImportStatus(_ id: UUID, _ status: ShelfImportStatus) {
+    private func setImportStatus(_ id: UUID, _ status: ShelfImportStatus, item: ShelfItem? = nil, failure: String? = nil) {
         guard let index = importResults.firstIndex(where: { $0.id == id }) else { return }
-        importResults[index].status = status
-        if status == .added || status == .duplicate { retryProviders.removeValue(forKey: id) }
+        var result = importResults[index]
+        result.status = status
+        result.failure = failure
+        if let item { result.name = item.displayName }
+        importResults[index] = result
+        if status == .added || status == .duplicate { retrySources.removeValue(forKey: id) }
     }
 
-    func openAirDropPicker() {
+    func openAirDropPicker(viewport: IslandViewport? = nil) {
         guard isEnabled else { return }
-        presentation.chooseAirDropItems { [weak self] items in
-            self?.shareViaAirDrop(items: items)
+        let activation = viewport?.activationID
+        presentation.chooseAirDropItems { [weak self, weak viewport] items in
+            guard viewport?.activationID == activation else { return }
+            self?.shareViaAirDrop(items: items, viewport: viewport)
         }
     }
 
-    func shareViaAirDrop(items: [ShelfItem]) {
-        let state = appState
-        performPresentationExport(items) { [weak self] payload, export, interaction in
-            defer { state.endControlInteraction(interaction) }
-            self?.presentation.shareViaAirDrop(rawItems: payload, export: export)
-        }
+    func shareViaAirDrop(items: [ShelfItem], viewport: IslandViewport? = nil) {
+        guard isEnabled, !items.isEmpty else { return }
+        beginDrop(items.map(DropSource.item), destination: .airDrop, viewport: viewport)
     }
 
-    func share(items: [ShelfItem], from sourceView: NSView? = nil) {
-        guard isEnabled, let view = sourceView ?? (NSApp.currentEvent?.window as? IslandPanel)?.contentView
-            ?? NSApp.windows.first(where: { $0 is IslandPanel && $0.isVisible })?.contentView else { return }
-        performPresentationExport(items) { [presentation, weak view] payload, export, interaction in
-            presentation.showPicker(payload, export: export, from: view, interaction: interaction)
+    func share(items: [ShelfItem], from sourceView: NSView? = nil, viewport: IslandViewport? = nil) {
+        guard isEnabled else { return }
+        let view: NSView?
+        if let viewport {
+            view = NSApp.windows.first { ($0 as? IslandPanel)?.viewport === viewport && $0.isVisible }?.contentView
+        } else {
+            view = sourceView ?? (NSApp.currentEvent?.window as? IslandPanel)?.contentView
         }
-    }
-
-    private func performPresentationExport(_ items: [ShelfItem], action: @escaping ([Any], ShelfExportSession, IslandInteractionToken) -> Void) {
+        guard let view else { return }
+        let activation = viewport?.activationID
         let state = appState
         let revision = state.presentationRevision
         let interaction = state.beginControlInteraction(for: .shelf)
-        performExport(items, onFailure: { state.endControlInteraction(interaction) }) { payload, export in
-            guard state.presentationRevision == revision else {
+        performExport(items, onFailure: { state.endControlInteraction(interaction) }) { [presentation, weak view] payload, export in
+            guard state.presentationRevision == revision, viewport?.activationID == activation else {
                 state.endControlInteraction(interaction)
                 export.finish()
                 return
             }
-            action(payload, export, interaction)
+            presentation.showPicker(payload, export: export, from: view, interaction: interaction)
         }
     }
 
@@ -863,7 +966,7 @@ final class ShelfStore: ObservableObject {
                   self.lifecycleGeneration == generation, !Task.isCancelled else { return }
             action(payload.items, payload.export)
             delivered = true
-            items.forEach(self.touch)
+            self.touch(items)
         }
     }
 
@@ -916,12 +1019,17 @@ final class ShelfStore: ObservableObject {
         if didAccess {
             url.stopAccessingSecurityScopedResource()
         }
-        touch(item)
+        touch([item])
     }
 
-    private func touch(_ item: ShelfItem) {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        items[index].lastAccessedAt = Date()
+    private func touch(_ accessed: [ShelfItem]) {
+        let ids = Set(accessed.map(\.id))
+        let now = Date()
+        var updated = items
+        for index in updated.indices where ids.contains(updated[index].id) {
+            updated[index].lastAccessedAt = now
+        }
+        items = updated
         persist()
     }
 
@@ -934,6 +1042,7 @@ final class ShelfStore: ObservableObject {
     @discardableResult
     private func enqueueRemovals(_ candidates: [ShelfItem], reason: RemovalReason) -> Task<Void, Never>? {
         guard isEnabled else { return nil }
+        if candidates.contains(where: { presentation.quickLook.previewIDs.contains($0.id) }) { presentation.quickLook.close() }
         var references: Set<UUID> = []
         for item in candidates where !removingItemIDs.contains(item.id) {
             removalFailures.remove(item.id)

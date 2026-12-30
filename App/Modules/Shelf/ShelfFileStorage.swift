@@ -248,9 +248,15 @@ enum ShelfImportStatus: Equatable {
     case waiting, importing, added, duplicate, failed, cancelled, ready
 }
 
+enum ShelfDropDestination {
+    case shelf, airDrop
+}
+
 struct ShelfImportResult: Identifiable {
+    let destination: ShelfDropDestination
     let id: UUID
     let batchID: UUID
-    let name: String
+    var name: String
     var status: ShelfImportStatus
+    var failure: String?
 }

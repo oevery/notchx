@@ -141,6 +141,7 @@
         "ShelfLayoutTests/testKeyboardSelectionAndRemovalStayInTheReceivingWindow()",
         "ShelfLayoutTests/testRemovingLastItemKeepsBothDropPanesAndUndoAvailable()",
         "ShelfLayoutTests/testResizeUpdatesKeyboardRowsAndRetainsSelection()",
+        "ShelfLayoutTests/testSearchProtectsEditingAcrossPointerExitAndReleasesOnlyItsOwnHold()",
         "ShelfLayoutTests/testSearchRetainsMatchingSelectionAndFeedbackDoesNotShrinkViewport()",
         "ShelfLayoutTests/testShortShelfScrollsToTheCompleteUndoAction()",
         "ShelfLayoutTests/testUndoInterruptsRenderedRemovalAndRestoresCardsAfterBothAnimationsFinish()",

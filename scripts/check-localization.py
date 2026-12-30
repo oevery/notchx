@@ -155,11 +155,17 @@ class HomeLocalizationTests(unittest.TestCase):
             'Show today’s events', 'Tomorrow',
             'Fetching weather', 'Weather unavailable',
             'Getting your local conditions.', 'Allow location access to fetch local weather.',
-            'High', 'Low', 'Media',
+            'Feels like %@', 'Media',
         }
         self.assertFalse(expected - keys, 'Home copy bypasses localization: ' + repr(sorted(expected - keys)))
+        # Only the shared range used on Home counts, not the seven-day forecast.
+        self.assertIn('WeatherTemperatureRange(', self.source)
+        forecast = (ROOT / 'Modules/Weather/WeatherForecastViews.swift').read_text()
+        temperature_range = forecast.partition('struct WeatherTemperatureRange: View {')[2].partition('\n}')[0]
+        range_key = 'Low %@ · High %@'
+        self.assertIn(f'L10n.format("{range_key}"', temperature_range)
         chinese = parse_catalog((ROOT / 'Resources/zh-Hans.lproj/Localizable.strings').read_text())
-        for key in expected:
+        for key in expected | {range_key}:
             self.assertNotEqual(chinese[key], key, key)
 
     def test_provider_and_user_content_remain_verbatim(self):
@@ -169,8 +175,11 @@ class HomeLocalizationTests(unittest.TestCase):
                       'data.subtitle', 'data.album', 'weather.condition', 'weather.locationName'):
             self.assertIn(value, self.source)
             self.assertNotIn('L10n.text(' + value, self.source)
-        for value in ('data.emptyTitle', 'data.emptySubtitle', 'data.title', 'secondary', 'description'):
+        for value in ('data.emptyTitle', 'data.emptySubtitle', 'data.title', 'secondary', 'weatherStatus', 'error'):
             self.assertIn('Text(' + value + ')', self.source)
+        self.assertIn('Text(verbatim: weather.condition)', self.source)
+        self.assertIn('Text(verbatim: WeatherData.shortLocation(weather.locationName))', self.source)
+        self.assertNotIn('L10n.text(manager.errorMessage', self.source)
         self.assertIn("Text(event.displayTitle)", self.source)
 
 
@@ -237,7 +246,10 @@ class IslandPresentationTests(unittest.TestCase):
             self.assertIn('Text(' + value + ')', shelf)
             self.assertNotIn('L10n.text(' + value, shelf)
         connectivity = self.source('Modules/Connectivity/ConnectivityExpandedView.swift')
-        for value in ('device.name', 'ssid', 'title', 'detail'):
+        self.assertRegex(connectivity, r'case \.network\(let (\w+)\):\s*Text\(\1\)')
+        self.assertIn('title: wifi.ssid ?? L10n.text("Wi-Fi network")', connectivity)
+        self.assertNotIn('L10n.text(wifi.ssid', connectivity)
+        for value in ('device.name', 'wifi.signalDescription', 'title', 'detail'):
             self.assertIn('Text(' + value + ')', connectivity)
             self.assertNotIn('L10n.text(' + value + ')', connectivity)
 
