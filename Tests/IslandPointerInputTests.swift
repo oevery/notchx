@@ -40,6 +40,165 @@ final class IslandPointerInputTests: XCTestCase {
         }
     }
 
+    func testFloatingNotificationWindowExpiresAndReleasesOnlyTheBanner() async throws {
+        try await withController { state, controller, _ in
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            state.presentationPreferences[.notification].duration = 1
+            let island = try XCTUnwrap(controller.windows.first)
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            feed.post(.awake, action: .module(.tools))
+            let banner = try XCTUnwrap(NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) && $0.isVisible })
+            XCTAssertTrue(banner.styleMask.contains(.nonactivatingPanel))
+            XCTAssertFalse(banner.isKeyWindow)
+            XCTAssertEqual(state.currentState, .compact)
+            XCTAssertGreaterThan(banner.frame.width, 300)
+            XCTAssertGreaterThan(banner.frame.height, 48)
+            XCTAssertLessThan(banner.frame.maxY, island.viewport.screen.frame.maxY)
+            try await NativeUI.waitFor("automatic dismissal") { !banner.isVisible }
+            XCTAssertNil(feed.presented)
+            XCTAssertEqual(feed.recentNotifications.map(\.kind), [.awake])
+
+            feed.configure { $0.style = .native }
+            feed.post(.battery, action: .module(.battery))
+            XCTAssertTrue(state.notificationPanel?.visible == true)
+            state.presentFullExpandedModule(.weather)
+            XCTAssertNil(feed.presented)
+            XCTAssertFalse(state.notificationPanel?.visible == true)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.weather)))
+        }
+    }
+
+    func testVisibleBannerFollowsScreenPrivacyAndSpacePreferences() async throws {
+        try await withController { state, controller, _ in
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            feed.post(.awake, action: .module(.tools))
+            let banner = try XCTUnwrap(NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) && $0.isVisible })
+            let island = try XCTUnwrap(controller.windows.first)
+            state.showInScreenRecordings = true
+            state.showOnAllSpaces = false
+            try await NativeUI.waitFor("banner leaves all Spaces with island") {
+                !island.collectionBehavior.contains(.canJoinAllSpaces) &&
+                    banner.collectionBehavior == island.collectionBehavior
+            }
+            XCTAssertEqual(banner.sharingType, island.sharingType)
+            state.showInScreenRecordings = false
+            state.showOnAllSpaces = true
+            try await NativeUI.waitFor("banner follows island back to all Spaces") {
+                island.collectionBehavior.contains(.canJoinAllSpaces) &&
+                    banner.collectionBehavior == island.collectionBehavior
+            }
+            XCTAssertEqual(banner.sharingType, island.sharingType)
+        }
+    }
+
+    func testIntegratedBannerUsesOneViewportAndCannotReappearAfterHiding() async throws {
+        try await withController { state, controller, _ in
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            feed.configure { $0.style = .integrated }
+            feed.post(.awake, action: .module(.tools))
+            let active = try XCTUnwrap(controller.windows.first?.viewport)
+            let other = IslandViewport(screen: active.screen)
+            XCTAssertEqual(active.layout(for: state).currentState, .expanded)
+            XCTAssertEqual(other.layout(for: state).currentState, .compact)
+            controller.hideIsland()
+            XCTAssertNil(feed.presented)
+            feed.post(.automation, action: .automation)
+            controller.showIsland()
+            XCTAssertEqual(state.currentState, .compact)
+            XCTAssertEqual(feed.recentNotifications.count, 2)
+            state.presentNotificationsFullExpanded()
+            XCTAssertEqual(other.layout(for: state).currentState, .fullExpanded)
+        }
+    }
+
+    func testPressedBannerEvictionCannotOpenTheNextNotification() async throws {
+        try await withController { state, _, _ in
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            state.notificationMaxRetainedItems = 1
+            let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
+            feed.post(.awake, action: .module(.tools))
+            let banner = try XCTUnwrap(NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) && $0.isVisible })
+            let center = NSPoint(x: banner.frame.width / 2, y: banner.frame.height / 2)
+            let events = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { type in
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: center, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: banner.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            NSApp.sendEvent(events[0])
+            feed.post(.battery, action: .module(.battery))
+            NSApp.sendEvent(events[1])
+            await NativeUI.drainMainQueue()
+            XCTAssertEqual(state.currentState, .compact)
+            XCTAssertNil(feed.presented)
+            XCTAssertFalse(state.notificationPanel?.visible == true)
+            XCTAssertEqual(feed.recentNotifications.map(\.kind), [.battery])
+        }
+    }
+
+    func testIntegratedCalendarBannerUsesLivePrivacySetting() async throws {
+        try await withController { state, controller, _ in
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            feed.configure { $0.style = .integrated }
+            let content = try XCTUnwrap(controller.windows.first?.contentView)
+            let detail = "Private meeting title"
+            feed.post(.calendar, detail: detail, action: .module(.calendar))
+            @MainActor func bannerLabel() -> String {
+                NativeUI.find(in: content, id: "notification-banner-primary")?.accessibilityLabel?() ?? ""
+            }
+            try await NativeUI.waitFor("calendar preview", in: content) {
+                bannerLabel().contains(detail)
+            }
+            state.notificationPreviewsEnabled = false
+            try await NativeUI.waitFor("redacted calendar preview", in: content) {
+                bannerLabel().contains(L10n.text("Preview hidden"))
+            }
+            XCTAssertFalse(bannerLabel().contains(detail))
+            XCTAssertFalse(bannerLabel().contains(NoticeEvent.Kind.calendar.title))
+            XCTAssertEqual(feed.latestNotification?.detail, detail)
+        }
+    }
+
+    func testIntegratedBannerCloseAndPrimaryActionHaveDistinctResults() async throws {
+        try await withController { state, controller, _ in
+            state.toolsEnabled = true
+            let feed = NotificationManager(state: state)
+            feed.setEnabled(true)
+            defer { feed.setEnabled(false) }
+            feed.configure { $0.style = .integrated }
+            let panel = try XCTUnwrap(controller.windows.first)
+            let content = try XCTUnwrap(panel.contentView)
+            for button in ["notification-banner-dismiss", "notification-banner-primary"] {
+                feed.post(.failed, action: .module(.tools))
+                try await NativeUI.waitFor("settled integrated banner", in: content) {
+                    !state.isSurfaceMotionActive && NativeUI.find(in: content, id: button) != nil
+                }
+                let rect = try NativeUI.frame(in: content, id: button)
+                try NativeUI.click(at: NSPoint(x: rect.midX, y: rect.midY), in: panel)
+                try await NativeUI.waitFor("action releases the notification", in: content) {
+                    feed.presented == nil && !state.isSurfaceMotionActive
+                }
+                if button == "notification-banner-dismiss" {
+                    XCTAssertEqual(state.currentState, .compact)
+                    XCTAssertEqual(feed.recentNotifications.count, 1)
+                } else {
+                    XCTAssertEqual(state.currentState, .fullExpanded)
+                    XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.tools)))
+                }
+            }
+        }
+    }
+
     func testLogicalRegionsKeepApproachMarginHysteresisAndInclusiveScreenEdge() {
         let screen = NSRect(x: -1000, y: -600, width: 1000, height: 600)
         let region = IslandPointerRegion(frame: NSRect(x: -600, y: -36, width: 200, height: 36), screenFrame: screen)
@@ -156,19 +315,16 @@ final class IslandPointerInputTests: XCTestCase {
             await NativeUI.drainMainQueue()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
 
-            let manager = NotificationManager.shared
-            let saved = manager.recentNotifications
-            defer { manager.recentNotifications = saved }
-            let notification = IslandNotification(sourceID: UUID().uuidString, appName: "Calendar",
-                bundleIdentifier: nil, appIcon: "bell", appIconURL: nil, title: "Fixture meeting", body: "Room",
-                senderName: nil, previewText: nil, avatarURL: nil, timestamp: Date(), tapAction: nil)
-            manager.recentNotifications = [notification]
+            let manager = NotificationManager(state: state)
+            manager.setEnabled(true)
+            defer { manager.setEnabled(false) }
+            manager.post(.calendar, detail: "Fixture meeting", action: .module(.calendar), silent: true)
             state.selectFullExpandedTab(.module(.builtIn(.notifications)))
             var row: NSRect?
             try await NativeUI.waitFor("notification in the active page", in: content) {
                 row = NativeUI.elements(in: content).first {
                     let value: (() -> Any?)? = $0.accessibilityValue
-                    return value?() as? String == notification.title
+                    return value?() as? String == NoticeEvent.Kind.calendar.title
                 }?.accessibilityFrame?()
                 return row != nil && !state.isSurfaceMotionActive
             }

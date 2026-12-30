@@ -6,6 +6,7 @@ struct IslandNavigation: Equatable {
     struct HUD: Equatable {
         let module: ActiveModule
         let duration: TimeInterval
+        let viewportID: UUID?
     }
 
     private(set) var selection: ActiveModule?
@@ -68,8 +69,8 @@ extension AppState {
     func handleSurfaceTap() {
         guard canHandleIslandSurfaceGesture, currentState != .fullExpanded else { return }
         if currentState == .expanded, activeBuiltInModule == .notifications,
-           let notification = NotificationManager.shared.latestNotification, notification.tapAction != nil {
-            NotificationManager.shared.activateNotification(notification)
+           let notificationFeed, let notification = notificationFeed.presented {
+            notificationFeed.activateNotification(notification.id)
             return
         }
         activateIslandEntry()

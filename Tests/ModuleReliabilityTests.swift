@@ -171,82 +171,97 @@ final class ModuleReliabilityTests: XCTestCase {
         XCTAssertTrue(manager.hasWeatherData)
     }
 
-    private func notification(_ id: String, body: String? = nil, sender: String = "Sender", timestamp: Date = Date()) -> IslandNotification {
-        let body = body ?? "Body \(id)"
-        return IslandNotification(sourceID: id, appName: "Example", bundleIdentifier: "app.example", appIcon: "bell",
-                                  appIconURL: nil, title: id, body: body, senderName: sender, previewText: body,
-                                  avatarURL: nil, timestamp: timestamp, tapAction: nil)
+    @MainActor
+    func testOlderNotificationPreferencesKeepStyleAndExplicitInternalDelivery() throws {
+        let domain = "app.notchx.tests.banner-pref.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let old = #"{"style":"native","mirror":true,"hideOriginal":true,"expand":false,"delivery":{"completed":"automatic"}}"#
+        defaults.set(Data(old.utf8), forKey: NoticePreferences.key)
+        let state = AppState(preferenceStore: defaults)
+        let manager = NotificationManager(state: state)
+        manager.setEnabled(true)
+        defer { manager.setEnabled(false) }
+        XCTAssertEqual(manager.preferences.style, .native)
+        XCTAssertFalse(manager.preferences.expand)
+        manager.post(.completed, action: .module(.agent))
+        XCTAssertEqual(manager.presented?.kind, .completed)
+        manager.configure { $0.expand = true }
+        let data = try XCTUnwrap(defaults.data(forKey: NoticePreferences.key))
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(fields["mirror"])
+        XCTAssertNil(fields["hideOriginal"])
+        XCTAssertEqual(NoticePreferences.read(defaults).delivery(for: .completed), .automatic)
     }
 
     @MainActor
-    func testDismissalDoesNotSuppressOtherSendersOrLaterMessagesWithTheSameText() {
-        let domain = "app.notchx.tests.notifications.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: domain)!
+    func testNotificationEventScopeAndQuietDelivery() throws {
+        let domain = "app.notchx.tests.notice-events.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let manager = NotificationManager(state: state, observesSystemEvents: false, presentNotification: {})
+        let manager = NotificationManager(state: state)
         manager.setEnabled(true)
-        let timestamp = Date()
-        manager.addNotification(notification("first", body: "Shared text", sender: "A", timestamp: timestamp))
-        manager.clearAll()
-        manager.addNotification(notification("other-sender", body: "Shared text", sender: "B", timestamp: timestamp))
-        XCTAssertEqual(manager.latestNotification?.id, "other-sender")
-        manager.addNotification(notification("later", body: "Shared text", sender: "A", timestamp: timestamp.addingTimeInterval(30)))
-        XCTAssertEqual(manager.latestNotification?.id, "later")
-        manager.addNotification(notification("replayed", body: "Shared text", sender: "A", timestamp: timestamp.addingTimeInterval(1)))
-        XCTAssertEqual(manager.recentNotifications.map(\.id), ["later", "other-sender"])
-        manager.setEnabled(false)
+        defer { manager.setEnabled(false) }
+        manager.configure { options in
+            options.delivery[NoticeEvent.Kind.battery.rawValue] = .history
+            options.delivery[NoticeEvent.Kind.engine.rawValue] = .off
+            options.style = .native
+        }
+        manager.post(.battery, id: "one", action: .module(.battery))
+        manager.post(.engine, id: "one", action: .automation)
+        XCTAssertNil(manager.presented)
+        manager.post(.automation, id: "one", detail: "Private rule", action: .automation)
+        manager.post(.automation, id: "one", detail: "Private rule", action: .automation)
+        XCTAssertEqual(manager.presented?.kind, .automation)
+        XCTAssertEqual(manager.recentNotifications.map(\.category), [.automation, .notch])
+        let original = try XCTUnwrap(manager.latestNotification)
+        state.notificationPreviewsEnabled = false
+        let display = manager.displayNotification(original)
+        XCTAssertEqual(display.body, L10n.text("Preview hidden"))
+        XCTAssertEqual(display.title, original.category.title)
+        XCTAssertEqual(display.icon, "bell.fill")
+        XCTAssertEqual(display.id, original.id)
+        manager.pauseAlerts(for: 1800)
+        let confirmedIDs = manager.recentNotifications.map(\.id)
+        manager.post(.awake, id: "one", action: .module(.tools))
+        manager.clearNotifications(Set(confirmedIDs))
+        manager.pauseAlerts(for: nil)
+        XCTAssertNil(manager.presented)
+        XCTAssertEqual(manager.recentNotifications.map(\.kind), [.awake])
+        XCTAssertEqual(NoticePreferences.read(defaults).style, .native)
     }
 
     @MainActor
-    func testNotificationClearIsOrderedAndDismissedItemsDoNotReappear() async {
-        let domain = "app.notchx.tests.notifications.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: domain)!
+    func testInternalEventUpdatesKeepPositionAndCannotReplayClearedOrEvictedItems() throws {
+        let domain = "app.notchx.tests.notice-update.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        var presentations = 0
-        let manager = NotificationManager(state: state, observesSystemEvents: false) { presentations += 1 }
+        let manager = NotificationManager(state: state)
         manager.setEnabled(true)
-        manager.addNotification(notification("first"))
-        XCTAssertEqual(manager.latestNotification?.id, "first")
-        manager.clearAll()
-        manager.addNotification(notification("first"))
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
+        defer { manager.setEnabled(false) }
+        manager.post(.automation, id: "first", detail: "Same", action: .automation)
+        let first = try XCTUnwrap(manager.latestNotification)
+        manager.post(.automation, id: "second", detail: "Same", action: .automation)
+        XCTAssertEqual(manager.presented?.id, manager.latestNotification?.id)
+        manager.endBanner()
+        manager.post(.automation, id: "first", detail: "Updated", action: .automation)
+        manager.post(.automation, id: "first", detail: "Different target", action: .module(.tools))
+        XCTAssertEqual(manager.recentNotifications.map(\.detail), ["Same", "Updated"])
+        XCTAssertEqual(manager.recentNotifications.last?.timestamp, first.timestamp)
+        XCTAssertEqual(manager.recentNotifications.last?.id, first.id)
+        XCTAssertNil(manager.presented)
+        state.notificationMaxRetainedItems = 1
+        XCTAssertEqual(manager.recentNotifications.map(\.detail), ["Same"])
+        manager.clearNotification(try XCTUnwrap(manager.latestNotification?.id))
+        for id in ["first", "second"] {
+            manager.post(.automation, id: id, detail: "Late", action: .automation)
+        }
         XCTAssertNil(manager.latestNotification)
-        XCTAssertEqual(presentations, 1)
-        manager.addNotification(notification("second"))
-        XCTAssertEqual(manager.latestNotification?.id, "second")
-        manager.updateNotificationAvatar(sourceID: "second", avatarURL: "file:///fixture.png")
-        manager.clearNotification("second")
-        manager.addNotification(notification("second", body: "Late preview"))
-        await NativeUI.drainMainQueue()
-        XCTAssertNil(manager.latestNotification)
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
-        XCTAssertEqual(presentations, 2)
-        manager.addNotification(notification("third"))
-        manager.setEnabled(false)
-        manager.addNotification(notification("disabled"))
-        XCTAssertEqual(manager.latestNotification?.id, "third")
-        XCTAssertEqual(presentations, 3)
-    }
-
-    @MainActor
-    func testNotificationPreferencesFilterFeedAndRetentionImmediately() {
-        let domain = "app.notchx.tests.notifications.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: domain)!
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults)
-        state.notificationMaxRetainedItems = 2
-        let manager = NotificationManager(state: state, observesSystemEvents: false, presentNotification: {})
-        manager.setEnabled(true)
-        for id in ["a", "b", "c"] { manager.addNotification(notification(id)) }
-        XCTAssertEqual(manager.recentNotifications.map(\.id), ["c", "b"])
-        state.setNotificationSource(.compatibleApps, enabled: false)
-        manager.applyFeedPreferences()
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
-        XCTAssertNil(manager.latestNotification)
-        manager.addNotification(notification("filtered"))
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
-        manager.setEnabled(false)
+        XCTAssertNil(manager.presented)
+        manager.post(.automation, id: "third", detail: "Same", action: .automation)
+        XCTAssertEqual(manager.recentNotifications.map(\.detail), ["Same"])
+        XCTAssertEqual(manager.presented?.kind, .automation)
     }
 }

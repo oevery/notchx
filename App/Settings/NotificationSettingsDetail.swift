@@ -1,116 +1,92 @@
-import AppKit
 import SwiftUI
-import UserNotifications
 
 struct NotificationSettingsDetail: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject private var notificationManager = NotificationManager.shared
     var body: some View {
         IslandEventSettings(module: .notifications)
-        SettingSectionLabel(title: "Privacy and filtering")
+        SettingSectionLabel(title: "Banner style")
         SettingGroup {
-            SettingToggleRow(title: "Show previews", description: "Display sender and message text when available.",
-                             isOn: notificationPreviewsBinding, identifier: "settings-notification-previews")
-            SettingRowDivider()
-            notificationRetentionRow
-            SettingRowDivider()
-            SettingDisclosureGroup(title: "Application filters") {
-                if notificationManager.knownApplications.isEmpty {
-                    SettingNote("Applications appear here after their first supported notification.")
+            HStack {
+                ForEach(NoticeStyle.allCases, id: \.self) { style in
+                    Button {
+                        notificationManager.configure { $0.style = style }
+                    } label: {
+                        VStack(spacing: 6) {
+                            VStack(spacing: style == .integrated ? 0 : 5) {
+                                UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)
+                                    .fill(.black).frame(width: 54, height: 10)
+                                HStack(spacing: 5) {
+                                    Circle().fill(.blue).frame(width: 14, height: 14)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Capsule().frame(width: 35, height: 3)
+                                        Capsule().opacity(0.6).frame(width: 48, height: 2)
+                                    }
+                                }
+                                .foregroundStyle(style == .native ? Color.primary : .white)
+                                .frame(width: 96, height: 27)
+                                .background(style == .native ? Color.secondary.opacity(0.24) : .black,
+                                            in: RoundedRectangle(cornerRadius: style == .floating ? 14 : 7))
+                            }.frame(height: 50, alignment: .top)
+                            Text(style.title).font(.callout)
+                        }
+                        .frame(maxWidth: .infinity).padding(6)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(
+                            notificationManager.preferences.style == style ? Color.accentColor : .clear, lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(notificationManager.preferences.style == style ? .isSelected : [])
                 }
-                ForEach(notificationManager.knownApplications) { app in
-                    SettingToggleRow(title: L10n.format("Show %@ notifications", app.name), isOn: Binding(
-                        get: { !notificationManager.mutedApplicationIDs.contains(app.id) },
-                        set: { notificationManager.setApplicationMuted(app.id, muted: !$0) }))
-                }
+            }.padding(8)
+            SettingToggleRow(title: "Expand preview on hover", isOn: preference(\.expand))
+            SettingRow(title: "Test notification") {
+                Menu(L10n.text("Show sample")) {
+                    Button("Long message") { preview(.calendar, long: true) }
+                    ForEach(NoticeEvent.Kind.allCases, id: \.self) { kind in
+                        Button(kind.title) { preview(kind) }
+                    }
+                }.fixedSize()
             }
         }
+        SettingSectionLabel(title: "NotchX alerts")
         SettingGroup {
-            SettingDisclosureGroup(title: "Compatibility and permissions") {
-                ForEach(NotificationFeedSource.allCases) { source in
-                    SettingToggleRow(title: source.title, description: source.description, isOn: notificationSourceBinding(for: source))
+            ForEach(NoticeCategory.allCases, id: \.self) { category in
+                SettingDisclosureGroup(title: category.title) {
+                    ForEach(NoticeEvent.Kind.allCases.filter { $0.category == category }, id: \.self) { kind in
+                        SettingPickerRow(title: kind.title, selection: Binding(
+                            get: { notificationManager.preferences.delivery(for: kind) },
+                            set: { next in notificationManager.configure { $0.delivery[kind.rawValue] = next } }
+                        )) {
+                            ForEach(NoticeDelivery.allCases, id: \.self) { delivery in
+                                Text(delivery.title).tag(delivery)
+                            }
+                        }
+                    }
                 }
-                SettingNote("The feed supports compatible app broadcasts and existing WhatsApp observation paths. It does not read every macOS notification.")
-                SettingNote("Notification permission only allows NotchX to send its own alerts. Clearing removes items from NotchX only; clicking opens the source app.")
-                notificationPermissionRow
             }
         }
-        .onAppear { notificationManager.checkPermission() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            notificationManager.checkPermission()
-        }
-    }
-    private var notificationPermissionRow: some View {
-        SettingActionRow(title: "Permission", description: notificationPermissionDescription,
-                         buttonTitle: notificationPermissionButtonTitle, action: handleNotificationPermissionAction)
-    }
-
-    private var notificationRetentionRow: some View {
-        SettingNumberRow(title: "Retained items", description: "How many feed items stay available in the island.",
-                         value: notificationMaxRetainedBinding, step: 1, range: 1...50, unit: "")
-    }
-
-    private var notificationPreviewsBinding: Binding<Bool> {
-        Binding(
-            get: { appState.notificationPreviewsEnabled },
-            set: { newValue in
-                appState.notificationPreviewsEnabled = newValue
-                notificationManager.applyFeedPreferences()
-            }
-        )
-    }
-
-    private var notificationMaxRetainedBinding: Binding<Double> {
-        Binding(
-            get: { appState.notificationMaxRetainedItems },
-            set: { newValue in
-                appState.notificationMaxRetainedItems = newValue
-                notificationManager.applyFeedPreferences()
-            }
-        )
-    }
-
-    private func notificationSourceBinding(for source: NotificationFeedSource) -> Binding<Bool> {
-        Binding(
-            get: { appState.isNotificationSourceEnabled(source) },
-            set: { newValue in
-                appState.setNotificationSource(source, enabled: newValue)
-                notificationManager.applyFeedPreferences()
-            }
-        )
-    }
-
-    private var notificationPermissionDescription: String {
-        switch notificationManager.authorizationStatus {
-        case .authorized:
-            return L10n.text("Allowed. NotchX can send its own notifications.")
-        case .denied:
-            return L10n.text("Denied. Open System Settings to allow NotchX notifications.")
-        case .notDetermined:
-            return L10n.text("Not requested. Allow this when you want NotchX to send macOS notifications.")
-        case .provisional, .ephemeral:
-            return L10n.text("Allowed with limited delivery.")
-        @unknown default:
-            return L10n.text("Unknown. Check macOS notification settings.")
+        SettingSectionLabel(title: "Privacy and history")
+        SettingGroup {
+            SettingToggleRow(title: "Show previews", description: "Show event titles and details in banners and history.",
+                             isOn: $appState.notificationPreviewsEnabled, identifier: "settings-notification-previews")
+            SettingRowDivider()
+            SettingNumberRow(title: "Retained items", description: "How many feed items stay available in the island.",
+                             value: $appState.notificationMaxRetainedItems, step: 1, range: 1...50, unit: "")
         }
     }
 
-    private var notificationPermissionButtonTitle: String {
-        switch notificationManager.authorizationStatus {
-        case .notDetermined:
-            return L10n.text("Request")
-        default:
-            return L10n.text("Open Settings")
-        }
+    private func preference(_ key: WritableKeyPath<NoticePreferences, Bool>) -> Binding<Bool> {
+        Binding(get: { notificationManager.preferences[keyPath: key] },
+                set: { next in notificationManager.configure { $0[keyPath: key] = next } })
     }
 
-    private func handleNotificationPermissionAction() {
-        SettingsWindowController.shared.beginPermissionRequest()
-        switch notificationManager.authorizationStatus {
-        case .notDetermined:
-            notificationManager.requestPermission()
-        default:
-            notificationManager.openNotificationSettings()
-        }
+    private func preview(_ kind: NoticeEvent.Kind, long: Bool = false) {
+        let text = long ? L10n.text("Tomorrow’s meeting has moved to 2 PM. The updated agenda is in your inbox.")
+            : L10n.text("Sample notification. No action will run.")
+        let item = NoticeEvent(id: "sample", kind: kind, action: .module(.notifications),
+                               timestamp: .now, detail: text)
+        appState.notificationPanel?.show(manager: notificationManager,
+                                         style: notificationManager.preferences.style, sample: item)
     }
 }

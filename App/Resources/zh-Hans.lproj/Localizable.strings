@@ -116,9 +116,7 @@
 "Allow Command+Q to quit" = "允许按 Command+Q 退出";
 "Allow NotchX to look for media in this browser." = "允许 NotchX 在此浏览器中查找媒体。";
 "Allow automation access and browser JavaScript from Apple Events." = "请授予自动化权限，并在浏览器中启用“允许来自 Apple 事件的 JavaScript”。";
-"Allowed with limited delivery." = "已允许通知，但提醒方式受限。";
 "Allowed. Choose which calendars appear in NotchX." = "已允许。请选择要在 NotchX 中显示的日历。";
-"Allowed. NotchX can send its own notifications." = "已允许。NotchX 可以发送自身通知。";
 "Animation" = "动画";
 "Animation Speed" = "动画速度";
 "Animation intensity" = "动画强度";
@@ -167,7 +165,6 @@
 "Click an activity or idle information to open its details." = "点按活动或空闲信息，直接查看详情。";
 "Collapse duplicate events" = "隐藏重复日程";
 "Compact Island Size" = "紧凑灵动岛尺寸";
-"Compatible app broadcasts" = "兼容应用广播";
 "Confirmed %@" = "已确认 %@";
 "Connected" = "已连接";
 "Connected device notifications and battery levels" = "已连接设备的通知与电量";
@@ -181,9 +178,7 @@
 "Copy meeting link" = "复制会议链接";
 "Current forecast will appear here." = "当前天气预报将显示在这里。";
 "Debug" = "调试";
-"Delivered notification scan" = "已送达通知扫描";
 "Denied. Open System Settings to allow Calendar access." = "已拒绝。请打开系统设置以允许访问日历。";
-"Denied. Open System Settings to allow NotchX notifications." = "已拒绝。请打开系统设置以允许 NotchX 通知。";
 "Detected media in %@." = "在 %@ 中检测到媒体。";
 "Detected paused media in %@." = "在 %@ 中检测到已暂停的媒体。";
 "Detection test" = "检测测试";
@@ -191,7 +186,7 @@
 "Disconnected" = "已断开连接";
 "Display" = "显示";
 "Display (%d×%d)" = "显示器（%d×%d）";
-"Display sender and message text when available." = "在可用时显示发送者和消息内容。";
+"Show event titles and details in banners and history." = "在横幅和历史记录中显示事件标题和详情。";
 "Do Not Ask Again" = "不再询问";
 "Do Not Disturb" = "勿扰模式";
 "Done (⌘↩)" = "完成（⌘↩）";
@@ -300,7 +295,6 @@
 "Need more samples" = "需要更多采样数据";
 "Needed for gesture detection and system event monitoring" = "用于手势检测和系统事件监控";
 "Never" = "永不";
-"New WhatsApp message" = "新的 WhatsApp 消息";
 "Next %@" = "距下次刷新：%@";
 "Next module" = "下一个模块";
 "No" = "否";
@@ -323,7 +317,6 @@
 "Not Now" = "暂不启用";
 "Not connected" = "未连接";
 "Not requested. Allow access to show upcoming events." = "尚未请求日历权限。授权后可显示即将开始的日程。";
-"Not requested. Allow this when you want NotchX to send macOS notifications." = "尚未请求通知权限。需要 NotchX 发送自身通知时，可授予权限。";
 "Notch haptic intensity" = "刘海触觉反馈强度";
 "NotchX" = "NotchX";
 "NotchX Settings" = "NotchX 设置";
@@ -335,9 +328,7 @@
 "Nothing is playing" = "没有正在播放的内容";
 "Nothing this week" = "本周暂无日程";
 "Notification" = "通知";
-"Notification-like events from apps that publish public distributed notifications." = "兼容应用通过系统公开广播共享的通知。";
 "Notifications" = "通知";
-"Notifications observed from the native WhatsApp app." = "来自 WhatsApp 桌面应用的受支持通知。";
 "Now" = "现在";
 "Now Playing" = "正在播放";
 "Now Playing fallback refresh" = "播放状态备用刷新";
@@ -407,7 +398,6 @@
 "Show menu bar icon" = "显示菜单栏图标";
 "Show on all Spaces" = "在所有空间中显示";
 "Show previews" = "显示预览";
-"Show supported notification sources in NotchX" = "在 NotchX 中显示受支持来源的通知";
 "Show upcoming events in NotchX" = "在 NotchX 中显示即将开始的日程";
 "Show upcoming events in the island" = "在灵动岛中显示即将开始的日程";
 "Showers" = "阵雨";
@@ -433,7 +423,7 @@
 "Strong signal" = "信号强";
 "Subscription" = "订阅";
 "Subtle" = "轻微";
-"Supported sources will appear here" = "受支持的通知来源将显示在这里";
+"NotchX alerts will appear here" = "NotchX 提醒会显示在这里";
 "Use All Modules or swipe across empty space on an open page." = "通过「全部模块」切换，或在展开页面的空白处左右轻扫。";
 "System" = "系统";
 "System Events" = "系统事件";
@@ -455,7 +445,6 @@
 "Unhealthy*" = "对敏感人群不健康";
 "Unknown" = "未知";
 "Unknown. Check macOS Calendar privacy settings." = "状态未知。请检查 macOS 日历隐私设置。";
-"Unknown. Check macOS notification settings." = "状态未知。请检查 macOS 通知设置。";
 "Unlock island" = "解锁灵动岛";
 "Unpin" = "取消置顶";
 "Untitled" = "无标题";
@@ -487,7 +476,6 @@
 "Weather refresh" = "天气刷新";
 "Weather unavailable" = "天气不可用";
 "Welcome to NotchX" = "欢迎使用 NotchX";
-"WhatsApp notification log scan" = "WhatsApp 通知日志扫描";
 "Wi-Fi Connected" = "Wi-Fi 已连接";
 "Wi-Fi and Bluetooth are idle" = "Wi-Fi 和蓝牙均处于空闲状态";
 "Wi-Fi fallback refresh" = "Wi-Fi 备用刷新";
@@ -570,7 +558,6 @@
 "Open Shelf when dragged items approach the island, before reaching the screen edge." = "拖动项目靠近灵动岛时提前展开，无需拖到屏幕边缘。";
 "Restores calendar filters, upcoming range, reminder timing, and all-calendar selection. Calendar access and events are kept." = "恢复日历筛选、未来日程范围和提醒时间，并重新选择全部日历。保留日历访问权限和日程。";
 "Restores the temperature unit to Celsius." = "将温度单位恢复为摄氏度。";
-"Restores previews and feed sources. The retained item limit, notification history, and macOS permissions are kept." = "恢复通知预览和来源设置。保留条目数量上限、通知历史和 macOS 权限。";
 "Restores mode, speed, font size, alignment, and speech language. Your script and macOS permissions are kept. Playback will pause." = "恢复模式、速度、字号、对齐方式和语音语言。保留文稿和 macOS 权限，并暂停提词。";
 
 /* Compact module restore row */
@@ -714,7 +701,7 @@
 "Device connected" = "设备连接";
 "Device disconnected" = "设备断开";
 "Fully charged" = "已充满";
-"Incoming notifications" = "收到通知";
+"Incoming notifications" = "NotchX 通知";
 "Low battery" = "低电量";
 "Power and charging changes" = "电源和充电状态变化";
 "Volume changes" = "音量变化";
@@ -762,7 +749,6 @@
 "1 hour" = "1 小时";
 "30 minutes" = "30 分钟";
 "Countdown: %d seconds" = "开始倒计时：%d 秒";
-"Notification permission only allows NotchX to send its own alerts. Clearing removes items from NotchX only; clicking opens the source app." = "通知权限仅允许 NotchX 发送自己的提醒。清空只移除 NotchX 中的条目；点击会打开来源应用。";
 "Pause alerts" = "暂停提醒";
 "Pausing stops automatic alerts; allowed items still appear in the feed." = "暂停期间不自动弹出提醒，允许的消息仍会保留在信息流中。";
 "Reading column: %d%%" = "阅读列宽：%d%%";
@@ -771,15 +757,13 @@
 "100%" = "100%";
 "15%" = "15%";
 "Search for a city" = "搜索城市";
-"Show %@ notifications" = "显示 %@ 的通知";
 "Show reading guide" = "显示阅读引导线";
-"The feed supports compatible app broadcasts and existing WhatsApp observation paths. It does not read every macOS notification." = "信息流显示兼容应用广播和受支持的 WhatsApp 通知，并非读取所有 macOS 通知。";
 "Use current location" = "使用当前位置";
 "While the prompter page is active: Space plays or pauses, Esc pauses, +/− changes speed, and Up/Down selects a paragraph. Text editing and modified shortcuts are not intercepted." = "提词器页面获得键盘焦点时：空格播放或暂停，Esc 暂停，+/− 调速，上下方向键选择段落。不会拦截文字编辑或带修饰键的快捷键。";
 "Wind speed unit" = "风速单位";
 "Restores this module's event display preferences. Module enablement and system permissions are kept." = "恢复此模块的自动提示设置，保留模块启用状态和系统权限。";
 "Restores temperature and wind units. Your selected city is kept." = "恢复温度和风速单位，保留已选择的城市。";
-"Restores previews, sources, app filters, event display, and pause state. History, retained item limit, and system permissions are kept." = "恢复通知预览、来源、应用筛选、自动提示和暂停状态；保留历史条目、条目数量上限和系统权限。";
+"Restores banner style, delivery, previews, and pause settings. Keeps history and the retained item limit." = "恢复横幅样式、投递方式、预览和暂停设置，保留历史记录及条目数量上限。";
 "Restores reading, countdown, and speech preferences. Your script and macOS permissions are kept. Playback will pause." = "恢复阅读、倒计时和语音设置，保留文稿及系统权限，并暂停提词。";
 "Alerts paused until" = "提醒暂停至";
 "Saved display (disconnected)" = "已保存的显示器（未连接）";
@@ -793,16 +777,13 @@
 "Low battery threshold" = "低电量阈值";
 "Paired devices appear here when available." = "可获取的已配对设备会显示在这里。";
 "%d seconds" = "%d 秒";
-"Application filters" = "应用筛选";
-"Applications appear here after their first supported notification." = "收到应用的首条受支持通知后，即可在这里配置。";
 "Calendars and filtering" = "日历与筛选";
-"Compatibility and permissions" = "兼容来源与权限";
 "Countdown" = "开始前倒计时";
 "Current location" = "当前位置";
 "Keyboard shortcuts" = "键盘快捷键";
 "Location access" = "定位权限";
 "Location mode" = "位置来源";
-"Privacy and filtering" = "隐私与筛选";
+"Privacy and history" = "隐私与历史记录";
 "Reading column" = "阅读栏宽度";
 "Reading layout" = "阅读布局";
 "Reading mode" = "阅读模式";
@@ -1332,3 +1313,38 @@
 "CC BY 4.0" = "CC BY 4.0";
 "Overcast" = "阴";
 "Could not adjust %@ volume." = "无法调节 %@ 的音量。";
+"Floating capsule" = "悬浮胶囊";
+"Native card" = "原生卡片";
+"Inside island" = "岛内融合";
+"Banner and history" = "横幅和历史";
+"History only" = "仅历史";
+"Your reply is needed" = "需要你的回复";
+"Turn finished" = "一轮工作已结束";
+"Turn failed" = "本轮执行失败";
+"Automation action failed" = "自动化操作失败";
+"Calendar reminder" = "日历提醒";
+"Keep Awake ended" = "保持唤醒已结束";
+"View" = "查看";
+"Dismiss banner" = "关闭横幅";
+"%d records" = "%d 条记录";
+"Source" = "来源";
+"All" = "全部";
+"↑ %d new" = "↑ %d 条新消息";
+"Sources disabled" = "通知来源已关闭";
+"Manage sources" = "管理来源";
+"Clear %@ records" = "清空“%@”记录";
+"Clear island records" = "清空岛内记录";
+"Clear %d records from NotchX only?" = "仅清除 NotchX 中的 %d 条记录？";
+"Open source" = "打开来源";
+"Clear this record" = "清除此条记录";
+"Source unavailable or request ended" = "来源不可用或请求已结束";
+"Automatic alerts off" = "自动提示已关闭";
+"Change duration" = "调整时长";
+"Banner style" = "通知样式";
+"Expand preview on hover" = "悬停展开预览";
+"Test notification" = "测试通知";
+"Show sample" = "显示示例";
+"NotchX alerts" = "NotchX 提醒";
+"Sample notification. No action will run." = "这是示例通知，点击仅关闭示例。";
+"Long message" = "长消息";
+"Tomorrow’s meeting has moved to 2 PM. The updated agenda is in your inbox." = "明天的会议改到下午两点，更新后的议程已发送到你的邮箱。";

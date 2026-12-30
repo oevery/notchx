@@ -116,9 +116,7 @@
 "Allow Command+Q to quit" = "Allow Command+Q to quit";
 "Allow NotchX to look for media in this browser." = "Allow NotchX to look for media in this browser.";
 "Allow automation access and browser JavaScript from Apple Events." = "Allow Automation access and enable JavaScript from Apple Events in your browser.";
-"Allowed with limited delivery." = "Notifications are allowed with limited delivery.";
 "Allowed. Choose which calendars appear in NotchX." = "Allowed. Choose which calendars appear in NotchX.";
-"Allowed. NotchX can send its own notifications." = "Allowed. NotchX can send its own notifications.";
 "Animation" = "Animation";
 "Animation Speed" = "Animation speed";
 "Animation intensity" = "Animation intensity";
@@ -167,7 +165,6 @@
 "Click an activity or idle information to open its details." = "Click an activity or idle information to open its details.";
 "Collapse duplicate events" = "Hide duplicate events";
 "Compact Island Size" = "Compact Island Size";
-"Compatible app broadcasts" = "Compatible app broadcasts";
 "Confirmed %@" = "Confirmed %@";
 "Connected" = "Connected";
 "Connected device notifications and battery levels" = "Connected device notifications and battery levels";
@@ -181,9 +178,7 @@
 "Copy meeting link" = "Copy meeting link";
 "Current forecast will appear here." = "Current forecast will appear here.";
 "Debug" = "Debug";
-"Delivered notification scan" = "Delivered notification scan";
 "Denied. Open System Settings to allow Calendar access." = "Denied. Open System Settings to allow Calendar access.";
-"Denied. Open System Settings to allow NotchX notifications." = "Denied. Open System Settings to allow NotchX notifications.";
 "Detected media in %@." = "Detected media in %@.";
 "Detected paused media in %@." = "Detected paused media in %@.";
 "Detection test" = "Detection test";
@@ -191,7 +186,7 @@
 "Disconnected" = "Disconnected";
 "Display" = "Display";
 "Display (%d×%d)" = "Display (%d×%d)";
-"Display sender and message text when available." = "Display sender and message text when available.";
+"Show event titles and details in banners and history." = "Show event titles and details in banners and history.";
 "Do Not Ask Again" = "Do Not Ask Again";
 "Do Not Disturb" = "Do Not Disturb";
 "Done (⌘↩)" = "Done (⌘↩)";
@@ -300,7 +295,6 @@
 "Need more samples" = "Need more samples";
 "Needed for gesture detection and system event monitoring" = "Needed for gesture detection and system event monitoring";
 "Never" = "Never";
-"New WhatsApp message" = "New WhatsApp message";
 "Next %@" = "Next refresh: %@";
 "Next module" = "Next module";
 "No" = "No";
@@ -323,7 +317,6 @@
 "Not Now" = "Not Now";
 "Not connected" = "Not connected";
 "Not requested. Allow access to show upcoming events." = "Access has not been requested. Grant access to show upcoming events.";
-"Not requested. Allow this when you want NotchX to send macOS notifications." = "Access has not been requested. Grant access if you want NotchX to send its own macOS notifications.";
 "Notch haptic intensity" = "Notch haptic intensity";
 "NotchX" = "NotchX";
 "NotchX Settings" = "NotchX Settings";
@@ -335,9 +328,7 @@
 "Nothing is playing" = "Nothing is playing";
 "Nothing this week" = "Nothing this week";
 "Notification" = "Notification";
-"Notification-like events from apps that publish public distributed notifications." = "Notifications shared by compatible apps through public system broadcasts.";
 "Notifications" = "Notifications";
-"Notifications observed from the native WhatsApp app." = "Supported notifications from the WhatsApp desktop app.";
 "Now" = "Now";
 "Now Playing" = "Now Playing";
 "Now Playing fallback refresh" = "Now Playing fallback refresh";
@@ -407,7 +398,6 @@
 "Show menu bar icon" = "Show menu bar icon";
 "Show on all Spaces" = "Show on all Spaces";
 "Show previews" = "Show previews";
-"Show supported notification sources in NotchX" = "Show supported notification sources in NotchX";
 "Show upcoming events in NotchX" = "Show upcoming events in NotchX";
 "Show upcoming events in the island" = "Show upcoming events in the island";
 "Showers" = "Showers";
@@ -433,7 +423,7 @@
 "Strong signal" = "Strong signal";
 "Subscription" = "Subscription";
 "Subtle" = "Subtle";
-"Supported sources will appear here" = "Supported sources will appear here";
+"NotchX alerts will appear here" = "NotchX alerts will appear here";
 "Use All Modules or swipe across empty space on an open page." = "Use All Modules or swipe across empty space on an open page.";
 "System" = "System";
 "System Events" = "System Events";
@@ -455,7 +445,6 @@
 "Unhealthy*" = "Unhealthy for sensitive groups";
 "Unknown" = "Unknown";
 "Unknown. Check macOS Calendar privacy settings." = "Unknown. Check macOS Calendar privacy settings.";
-"Unknown. Check macOS notification settings." = "Unknown. Check macOS notification settings.";
 "Unlock island" = "Unlock island";
 "Unpin" = "Unpin";
 "Untitled" = "Untitled";
@@ -487,7 +476,6 @@
 "Weather refresh" = "Weather refresh";
 "Weather unavailable" = "Weather unavailable";
 "Welcome to NotchX" = "Welcome to NotchX";
-"WhatsApp notification log scan" = "WhatsApp notification log scan";
 "Wi-Fi Connected" = "Wi-Fi Connected";
 "Wi-Fi and Bluetooth are idle" = "Wi-Fi and Bluetooth are idle";
 "Wi-Fi fallback refresh" = "Wi-Fi fallback refresh";
@@ -570,7 +558,6 @@
 "Open Shelf when dragged items approach the island, before reaching the screen edge." = "Open Shelf when dragged items approach the island, before reaching the screen edge.";
 "Restores calendar filters, upcoming range, reminder timing, and all-calendar selection. Calendar access and events are kept." = "Restores calendar filters, upcoming range, reminder timing, and all-calendar selection. Calendar access and events are kept.";
 "Restores the temperature unit to Celsius." = "Restores the temperature unit to Celsius.";
-"Restores previews and feed sources. The retained item limit, notification history, and macOS permissions are kept." = "Restores previews and feed sources. The retained item limit, notification history, and macOS permissions are kept.";
 "Restores mode, speed, font size, alignment, and speech language. Your script and macOS permissions are kept. Playback will pause." = "Restores mode, speed, font size, alignment, and speech language. Your script and macOS permissions are kept. The prompter will pause.";
 
 /* Compact module restore row */
@@ -762,7 +749,6 @@
 "1 hour" = "1 hour";
 "30 minutes" = "30 minutes";
 "Countdown: %d seconds" = "Countdown: %d seconds";
-"Notification permission only allows NotchX to send its own alerts. Clearing removes items from NotchX only; clicking opens the source app." = "Notification permission only allows NotchX to send its own alerts. Clearing removes items from NotchX only; clicking opens the source app.";
 "Pause alerts" = "Pause alerts";
 "Pausing stops automatic alerts; allowed items still appear in the feed." = "Pausing stops automatic alerts; allowed items still appear in the feed.";
 "Reading column: %d%%" = "Reading column: %d%%";
@@ -771,15 +757,13 @@
 "100%" = "100%";
 "15%" = "15%";
 "Search for a city" = "Search for a city";
-"Show %@ notifications" = "Show %@ notifications";
 "Show reading guide" = "Show reading guide";
-"The feed supports compatible app broadcasts and existing WhatsApp observation paths. It does not read every macOS notification." = "The feed shows compatible app broadcasts and supported WhatsApp notifications. It does not read all macOS notifications.";
 "Use current location" = "Use current location";
 "While the prompter page is active: Space plays or pauses, Esc pauses, +/− changes speed, and Up/Down selects a paragraph. Text editing and modified shortcuts are not intercepted." = "While the prompter page is active: Space plays or pauses, Esc pauses, +/− changes speed, and Up/Down selects a paragraph. Text editing and modified shortcuts are not intercepted.";
 "Wind speed unit" = "Wind speed unit";
 "Restores this module's event display preferences. Module enablement and system permissions are kept." = "Restores this module's event display preferences. Module enablement and system permissions are kept.";
 "Restores temperature and wind units. Your selected city is kept." = "Restores temperature and wind units. Your selected city is kept.";
-"Restores previews, sources, app filters, event display, and pause state. History, retained item limit, and system permissions are kept." = "Restores previews, sources, app filters, event display, and pause state. History, retained item limit, and system permissions are kept.";
+"Restores banner style, delivery, previews, and pause settings. Keeps history and the retained item limit." = "Restores banner style, delivery, previews, and pause settings. Keeps history and the retained item limit.";
 "Restores reading, countdown, and speech preferences. Your script and macOS permissions are kept. Playback will pause." = "Restores reading, countdown, and speech preferences. Your script and macOS permissions are kept. The prompter will pause.";
 "Alerts paused until" = "Alerts paused until";
 "Saved display (disconnected)" = "Saved display (disconnected)";
@@ -793,16 +777,13 @@
 "Low battery threshold" = "Low battery threshold";
 "Paired devices appear here when available." = "Paired devices appear here when available.";
 "%d seconds" = "%d seconds";
-"Application filters" = "Application filters";
-"Applications appear here after their first supported notification." = "Applications appear here after their first supported notification.";
 "Calendars and filtering" = "Calendars and filtering";
-"Compatibility and permissions" = "Compatibility and permissions";
 "Countdown" = "Countdown";
 "Current location" = "Current location";
 "Keyboard shortcuts" = "Keyboard shortcuts";
 "Location access" = "Location access";
 "Location mode" = "Location mode";
-"Privacy and filtering" = "Privacy and filtering";
+"Privacy and history" = "Privacy and history";
 "Reading column" = "Reading column";
 "Reading layout" = "Reading layout";
 "Reading mode" = "Reading mode";
@@ -1332,3 +1313,38 @@
 "CC BY 4.0" = "CC BY 4.0";
 "Overcast" = "Overcast";
 "Could not adjust %@ volume." = "Could not adjust %@ volume.";
+"Floating capsule" = "Floating capsule";
+"Native card" = "Native card";
+"Inside island" = "Inside island";
+"Banner and history" = "Banner and history";
+"History only" = "History only";
+"Your reply is needed" = "Your reply is needed";
+"Turn finished" = "Turn finished";
+"Turn failed" = "Turn failed";
+"Automation action failed" = "Automation action failed";
+"Calendar reminder" = "Calendar reminder";
+"Keep Awake ended" = "Keep Awake ended";
+"View" = "View";
+"Dismiss banner" = "Dismiss banner";
+"%d records" = "%d records";
+"Source" = "Source";
+"All" = "All";
+"↑ %d new" = "↑ %d new";
+"Sources disabled" = "Sources disabled";
+"Manage sources" = "Manage sources";
+"Clear %@ records" = "Clear %@ records";
+"Clear island records" = "Clear island records";
+"Clear %d records from NotchX only?" = "Clear %d records from NotchX only?";
+"Open source" = "Open source";
+"Clear this record" = "Clear this record";
+"Source unavailable or request ended" = "Source unavailable or request ended";
+"Automatic alerts off" = "Automatic alerts off";
+"Change duration" = "Change duration";
+"Banner style" = "Banner style";
+"Expand preview on hover" = "Expand preview on hover";
+"Test notification" = "Test notification";
+"Show sample" = "Show sample";
+"NotchX alerts" = "NotchX alerts";
+"Sample notification. No action will run." = "Sample notification. No action will run.";
+"Long message" = "Long message";
+"Tomorrow’s meeting has moved to 2 PM. The updated agenda is in your inbox." = "Tomorrow’s meeting has moved to 2 PM. The updated agenda is in your inbox.";

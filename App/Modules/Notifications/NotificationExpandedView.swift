@@ -2,501 +2,301 @@ import SwiftUI
 import AppKit
 
 struct NotificationExpandedView: View {
-    @ObservedObject private var manager = NotificationManager.shared
-    @EnvironmentObject var appState: AppState
-    @Environment(\.islandPresentationState) private var presentationState
-    @State private var fullExpandedTopNotificationID: String?
-    @State private var alertHeight = BasicControlSize.small.islandHeight + 8
+    @ObservedObject var manager: NotificationManager
+    @EnvironmentObject private var state: AppState
+    @Environment(\.islandPresentationState) private var presentation
+    @State private var category: NoticeCategory?
+    @State private var pendingClear: Set<String> = []
+    @State private var reading: Set<String>?
+    @State private var headerHeight: CGFloat = 36
+    @FocusState private var focused: String?
+    @State private var headerFocus: UUID?
 
     var body: some View {
-        Group {
-            if (presentationState ?? appState.currentState) == .fullExpanded {
-                fullExpandedNotificationContent
-            } else if manager.latestNotification == nil && manager.recentNotifications.isEmpty {
-                emptyState
-            } else {
-                expandedNotificationContent
-            }
+        if (presentation ?? state.currentState) == .fullExpanded {
+            history
+        } else if let item = manager.presented {
+            NotificationBanner(manager: manager, itemID: item.id, sample: nil, style: .integrated,
+                               hover: { _ in }, dismiss: { manager.endBanner() })
+                .id(item.id)
         }
-        .frame(
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: (presentationState ?? appState.currentState) == .fullExpanded ? .top : .center
-        )
     }
 
-    private var emptyState: some View {
-        IslandEmptyState(icon: "bell.slash", title: Text("No Notifications"),
-                         subtitle: (presentationState ?? appState.currentState) == .fullExpanded
-                            ? Text("Supported sources will appear here") : nil,
-                         fillsAvailableSpace: true)
-    }
-
-    private var expandedNotificationContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let latestNotification = manager.latestNotification {
-                notificationRow(latestNotification, featured: true, chrome: .plain)
-            }
+    private var history: some View {
+        let items = manager.recentNotifications.filter { category == nil || $0.category == category }
+        let ids = items.map(\.id)
+        let visible = items.filter { reading?.contains($0.id) ?? true }
+        let categories = NoticeCategory.allCases.filter { kind in
+            manager.recentNotifications.contains { $0.category == kind }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-    }
-
-    private var fullExpandedNotificationContent: some View {
-        let notifications = allNotifications
-        let selectedID = notifications.first { $0.id == fullExpandedTopNotificationID }?.id ?? notifications.first?.id
-        return GeometryReader { page in
-            let hasFooter = !manager.recentNotifications.isEmpty
-            let controlsHeight = alertHeight + (hasFooter ? footerHeight + footerSpacing : 0)
-            let combined = page.size.height < controlsHeight + FullExpandedLayout.minimumReadingHeight
-            VStack(spacing: 0) {
-                if !combined { alertControls }
-                StableScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        if combined { alertControls }
-                        if notifications.isEmpty {
-                            emptyState.frame(minHeight: max(0, page.size.height - controlsHeight))
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(notifications) { notification in
-                                    notificationRow(manager.displayNotification(notification), featured: notification.id == selectedID,
-                                                    chrome: .card)
+        return GeometryReader { geometry in
+            let footerHeight: CGFloat = items.isEmpty && pendingClear.isEmpty ? 0 : 32
+            let combined = geometry.size.height < headerHeight + footerHeight + FullExpandedLayout.minimumReadingHeight
+            ScrollViewReader { scroll in
+                let header = HStack(spacing: 8) {
+                    Text(L10n.format("%d records", items.count)).font(IslandTypography.secondary)
+                    if categories.count > 1 || category != nil {
+                        let options: [NoticeCategory?] = [nil] + categories.map { Optional($0) }
+                        IslandMenuButton(label: L10n.text("Source"), title: category?.title ?? L10n.text("All"),
+                            module: .notifications, items: options.map { option in
+                                IslandMenuItem(title: option?.title ?? L10n.text("All"), isSelected: category == option) {
+                                    category = option
+                                    pendingClear = []
+                                    reading = nil
+                                    scroll.scrollTo("feed-top", anchor: .top)
                                 }
-                            }
+                            }).fixedSize()
+                    }
+                    if items.count > visible.count {
+                        Button(L10n.format("↑ %d new", items.count - visible.count)) {
+                            reading = nil
+                            scroll.scrollTo("feed-top", anchor: .top)
                         }
-                        if combined && hasFooter { footerBar }
                     }
+                    Spacer(minLength: 0)
+                    NotificationAlertControls(manager: manager, focusRequest: headerFocus)
                 }
-                .coordinateSpace(name: "notification-scroll")
-                .onPreferenceChange(NotificationRowFramePreferenceKey.self) { frames in
-                    guard (presentationState ?? appState.currentState) == .fullExpanded else { return }
-                    updateTopNotification(using: frames)
-                }
-                if !combined && hasFooter { footerBar }
-            }
-        }
-        .onChange(of: selectedID, initial: true) { _, id in
-            fullExpandedTopNotificationID = id
-        }
-    }
-
-    private var alertControls: some View {
-        NotificationAlertControls(manager: manager)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 8)
-            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { alertHeight = $0 }
-    }
-
-    private let footerHeight: CGFloat = 20
-    private let footerSpacing: CGFloat = 6
-
-    private var allNotifications: [IslandNotification] {
-        if !manager.recentNotifications.isEmpty {
-            return manager.recentNotifications
-        }
-
-        if let latestNotification = manager.latestNotification {
-            return [latestNotification]
-        }
-
-        return []
-    }
-
-    private var footerBar: some View {
-        HStack(spacing: 6) {
-            Text(L10n.format(manager.recentNotifications.count == 1 ? "%d notification" : "%d notifications", manager.recentNotifications.count))
-                .font(IslandTypography.metadata)
-                .foregroundStyle(IslandPalette.tertiary)
-
-            Spacer(minLength: 0)
-
-            Button(action: { manager.clearAll() }) {
-                Text("Clear All")
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.secondary)
-            }
-            .buttonStyle(IslandButtonStyle())
-            .help("Clear the NotchX feed only")
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: footerHeight)
-        .overlay(alignment: .top) {
-            Capsule()
-                .fill(.white.opacity(0.06))
-                .frame(height: 1)
-        }
-        .padding(.top, footerSpacing)
-    }
-
-    private func notificationRow(_ notification: IslandNotification, featured: Bool, chrome: NotificationRowChrome) -> some View {
-        let shouldHandleTap = (presentationState ?? appState.currentState) == .expanded || notification.tapAction != nil
-        return SwipeToDismissNotificationRow(
-            featured: featured,
-            chrome: chrome,
-            onTap: shouldHandleTap ? {
-                if (presentationState ?? appState.currentState) == .expanded {
-                    appState.fullyExpand()
-                    appState.cancelFullExpandedDismiss()
-                } else if notification.tapAction != nil {
-                    manager.activateNotification(notification)
-                }
-            } : nil
-        ) {
-            manager.clearNotification(notification.id)
-        } content: {
-            HStack(alignment: .top, spacing: 8) {
-                notificationLeadingView(notification, size: featured ? 24 : 18, showsRing: chrome == .card)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            if featured {
-                                Text(notification.appName)
-                                    .font(IslandTypography.metadata)
-                                    .foregroundStyle(IslandPalette.tertiary)
-                                    .lineLimit(1)
+                .padding(.bottom, 6)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { headerHeight = $0 }
+                VStack(spacing: 0) {
+                    if !combined { header }
+                    StableScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: 1).id("feed-top")
+                            if combined { header }
+                            if items.isEmpty {
+                                empty.frame(minHeight: max(0, geometry.size.height - headerHeight - footerHeight))
                             }
-
-                            Text(headline(for: notification))
-                                .font(featured ? IslandTypography.heading : IslandTypography.secondary.weight(.medium))
-                                .foregroundStyle(featured ? IslandPalette.primary : IslandPalette.label)
-                                .lineLimit(1)
+                            ForEach(visible) { item in
+                                NotificationRecord(item: manager.displayNotification(item), manager: manager,
+                                    focused: focused == item.id, clear: { remove(item.id, ids: visible.map(\.id)) })
+                                    .focused($focused, equals: item.id)
+                                    .onKeyPress(.upArrow) { move(-1, item.id, visible); return .handled }
+                                    .onKeyPress(.downArrow) { move(1, item.id, visible); return .handled }
+                            }
+                            if combined && footerHeight > 0 { footer(items) }
                         }
-
-                        Spacer(minLength: 0)
-
-                        Text(timeAgo(notification.timestamp))
-                            .font(IslandTypography.time)
-                            .foregroundStyle(IslandPalette.tertiary)
-                            .lineLimit(1)
-                            .fixedSize()
                     }
-
-                    if let message = message(for: notification) {
-                        Text(message)
-                            .font(IslandTypography.metadata)
-                            .foregroundStyle(IslandPalette.secondary)
-                            .lineLimit(1)
-                            .multilineTextAlignment(.leading)
+                    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 4 } action: { _, away in
+                        reading = away ? Set(ids) : nil
                     }
+                    if !combined && footerHeight > 0 { footer(items) }
+                }
+                .onChange(of: ids) { _, _ in
+                    if visible.isEmpty { reading = nil }
+                    pendingClear.formIntersection(ids)
+                    if items.isEmpty { category = nil }
+                }
+                .onChange(of: focused) { _, id in
+                    if let id { scroll.scrollTo(id) }
                 }
             }
         }
-        .background {
-            if (presentationState ?? appState.currentState) == .fullExpanded {
-                GeometryReader { geometry in
-                    Color.clear.preference(
-                        key: NotificationRowFramePreferenceKey.self,
-                        value: [notification.id: geometry.frame(in: .named("notification-scroll"))]
-                    )
+        .buttonStyle(IslandButtonStyle())
+        .basicControlSize(.small)
+        .islandTransientInteraction(isPresented: Binding(get: { !pendingClear.isEmpty },
+            set: { if !$0 { pendingClear = [] } }), module: .notifications)
+        .onKeyPress(.escape) {
+            guard !pendingClear.isEmpty else { return .ignored }
+            pendingClear = []
+            return .handled
+        }
+    }
+
+    private var empty: some View {
+        let disabled = NoticeEvent.Kind.allCases.allSatisfy { manager.preferences.delivery(for: $0) == .off }
+        return VStack {
+            IslandEmptyState(icon: "bell.slash", title: disabled ? Text("Sources disabled") : Text("No Notifications"),
+                subtitle: disabled ? nil : Text("NotchX alerts will appear here"), fillsAvailableSpace: false)
+            if disabled {
+                Button("Manage sources") {
+                    SettingsNavigation.shared.selectedPane = .module(.notifications)
+                    AppDelegate.showSettingsWindow(fromIsland: state)
                 }
             }
         }
-        .id(notification.id)
     }
 
-    private func updateTopNotification(using frames: [String: CGRect]) {
-        let visibleFrames = frames
-            .filter { _, frame in frame.maxY > 0 }
-            .sorted { lhs, rhs in lhs.value.minY < rhs.value.minY }
-
-        guard let firstVisible = visibleFrames.first else {
-            return
+    private func move(_ offset: Int, _ id: String, _ rows: [NoticeEvent]) {
+        if let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + offset) {
+            focused = rows[index + offset].id
         }
-
-        // Delay the featured-row handoff until the incoming row has moved
-        // farther into view, which keeps the zoom transition feeling smoother.
-        let activationLineY = max(0, firstVisible.value.height * 0.5)
-        let nextTopID =
-            visibleFrames.first(where: { $0.value.minY <= activationLineY && $0.value.maxY >= activationLineY })?.key
-            ?? firstVisible.key
-
-        guard fullExpandedTopNotificationID != nextTopID else { return }
-        fullExpandedTopNotificationID = nextTopID
     }
 
-    private func headline(for notification: IslandNotification) -> String {
-        if let senderName = sanitized(notification.senderName) {
-            return senderName
+    private func remove(_ id: String, ids: [String]) {
+        if let index = ids.firstIndex(of: id), focused == id {
+            focused = ids.dropFirst(index + 1).first ?? ids.prefix(index).last
+            if focused == nil { headerFocus = UUID() }
         }
-        if let title = sanitized(notification.title) {
-            return title
-        }
-        return notification.appName
+        manager.clearNotification(id)
     }
 
-    private func message(for notification: IslandNotification) -> String? {
-        let headline = headline(for: notification)
-        if let preview = sanitized(notification.previewText),
-           preview.localizedCaseInsensitiveCompare(headline) != .orderedSame {
-            return preview
-        }
-        if let body = sanitized(notification.body),
-           body.localizedCaseInsensitiveCompare(headline) != .orderedSame {
-            return body
-        }
-        return nil
-    }
-
-    private func sanitized(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let lowered = trimmed.lowercased()
-        if lowered == "undefined" || lowered == "null" || lowered == "(null)" {
-            return nil
-        }
-        return trimmed
-    }
-
-    @ViewBuilder
-    private func notificationLeadingView(_ notification: IslandNotification, size: CGFloat, showsRing: Bool) -> some View {
-        if let avatar = image(from: notification.avatarURL) {
-            Image(nsImage: avatar)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                .overlay {
-                    if showsRing {
-                        Circle()
-                            .stroke(.white.opacity(0.14), lineWidth: 0.8)
-                    }
+    private func footer(_ items: [NoticeEvent]) -> some View {
+        HStack {
+            Spacer()
+            if pendingClear.isEmpty {
+                Button(category.map { L10n.format("Clear %@ records", $0.title) } ?? L10n.text("Clear island records")) {
+                    pendingClear = Set(items.map(\.id))
                 }
-        } else if let iconImage = image(from: notification.appIconURL) {
-            Image(nsImage: iconImage)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
-        } else if let appIcon = appIcon(for: notification.bundleIdentifier, size: size) {
-            Image(nsImage: appIcon)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
-        } else {
-            Image(systemName: notification.appIcon)
-                .font(.system(size: max(10, size * 0.58)))
-                .foregroundStyle(IslandPalette.label)
-                .frame(width: size, height: size)
+            } else {
+                Text(L10n.format("Clear %d records from NotchX only?", pendingClear.count))
+                Button("Cancel") { pendingClear = [] }
+                Button("Clear", role: .destructive) {
+                    manager.clearNotifications(pendingClear)
+                    pendingClear = []
+                }
+            }
         }
+        .font(IslandTypography.metadata)
+        .frame(minHeight: 32)
+    }
+}
+
+private struct NotificationRecord: View {
+    let item: NoticePreview
+    @ObservedObject var manager: NotificationManager
+    let focused: Bool
+    let clear: () -> Void
+    @State private var hovered = false
+    @State private var removing = false
+    @GestureState private var offset: CGFloat = 0
+    @Environment(\.islandMotion) private var motion
+
+    private func open() {
+        manager.activateNotification(item.id)
     }
 
-    private func image(from urlString: String?) -> NSImage? {
-        guard let urlString = sanitized(urlString) else { return nil }
-        let resolvedURL: URL?
-        if urlString.hasPrefix("/") {
-            resolvedURL = URL(fileURLWithPath: urlString)
-        } else {
-            resolvedURL = URL(string: urlString)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                NoticeLabel(item: item, size: 30, lines: 1, time: true, banner: false)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: open)
+                HStack(spacing: 4) {
+                    Button(action: open) { Image(systemName: "arrow.up.right").frame(width: 24, height: 24) }
+                        .accessibilityLabel("Open source")
+                    Button(action: clear) { Image(systemName: "xmark").frame(width: 24, height: 24) }
+                        .accessibilityLabel("Clear this record")
+                }
+                .buttonStyle(.plain)
+                .opacity(hovered || focused ? 1 : 0)
+                .allowsHitTesting(hovered || focused)
+            }
+            if manager.failureID == item.id {
+                Text("Source unavailable or request ended").font(IslandTypography.metadata)
+            }
         }
-
-        guard let url = resolvedURL, url.isFileURL else {
-            return nil
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(.white.opacity(hovered || focused ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 10))
+        .offset(x: motion.reduced ? 0 : offset)
+        .background(alignment: offset > 0 ? .leading : .trailing) {
+            if offset != 0 {
+                Image(systemName: "xmark.circle.fill").opacity(abs(offset) >= 88 ? 1 : 0.5)
+            }
         }
-
-        return NSImage(contentsOf: url)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .focusable()
+        .onKeyPress(.return) { open(); return .handled }
+        .onKeyPress(.delete) { clear(); return .handled }
+        .contextMenu {
+            Button("Open source", action: open)
+            Button("Clear this record", action: clear)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: item.title))
+        .accessibilityAction(named: "Clear this record", clear)
+        .accessibilityActions {
+            Button("Open source", action: open)
+        }
+        .islandLocalGestures()
+        .opacity(removing ? 0 : 1)
+        .allowsHitTesting(!removing)
+        .simultaneousGesture(DragGesture(minimumDistance: 8).updating($offset) { value, offset, _ in
+            let delta = value.translation
+            if abs(delta.width) > abs(delta.height) { offset = min(128, max(-128, delta.width)) }
+        }.onEnded { value in
+            let delta = value.translation
+            guard !removing, abs(delta.width) > abs(delta.height), abs(delta.width) >= 88 else { return }
+            withAnimation(motion.content, completionCriteria: .removed) {
+                removing = true
+            } completion: { clear() }
+        })
     }
+}
 
-    private func appIcon(for bundleIdentifier: String?, size: CGFloat) -> NSImage? {
-        guard let bundleIdentifier,
-              let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-            return nil
+struct NoticeLabel: View {
+    let item: NoticePreview
+    let size: CGFloat
+    let lines: Int
+    let time: Bool
+    let banner: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: item.icon)
+                .font(.system(size: size * 0.58))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(verbatim: item.title).font(.system(size: banner ? 14 : 13, weight: .semibold)).lineLimit(1)
+                    if item.title != item.source {
+                        Text(verbatim: item.source).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if time {
+                        Text(item.timestamp, style: .relative).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.font(IslandTypography.metadata)
+                if !item.body.isEmpty && item.body != item.title {
+                    Text(verbatim: item.body).font(.system(size: banner ? 13 : 12))
+                        .foregroundStyle(.secondary).lineLimit(lines).multilineTextAlignment(.leading)
+                }
+            }
         }
-
-        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        icon.size = NSSize(width: size, height: size)
-        return icon
-    }
-
-    private func timeAgo(_ date: Date) -> String {
-        let interval = Date().timeIntervalSince(date)
-        if interval < 60 { return "just now" }
-        if interval < 3600 { return "\(Int(interval / 60))m ago" }
-        return "\(Int(interval / 3600))h ago"
     }
 }
 
 /// Temporary alert actions belong to the feed, including its empty state.
 struct NotificationAlertControls: View {
     @ObservedObject var manager: NotificationManager
+    var focusRequest: UUID? = nil
+    @EnvironmentObject private var state: AppState
     var body: some View {
         TimelineView(.periodic(from: Date(), by: 60)) { _ in
             HStack(spacing: 10) {
-                let pauseTitle = L10n.text("Pause alerts")
-                IslandMenuButton(label: pauseTitle, title: pauseTitle, identifier: "notification-pause-alerts",
-                    module: .notifications, items: [
-                        IslandMenuItem(title: L10n.text("30 minutes")) { manager.pauseAlerts(for: 1800) },
-                        IslandMenuItem(title: L10n.text("1 hour")) { manager.pauseAlerts(for: 3600) }
-                    ])
-                .islandInputChrome(insetsContent: false)
-                .fixedSize()
-                .help("Pausing stops automatic alerts; allowed items still appear in the feed.")
-                if manager.alertsArePaused {
-                    if let until = manager.alertsPausedUntil {
-                        Text(L10n.text("Alerts paused until"))
-                        Text(until, style: .time).monospacedDigit()
+                if !state.presentationPreferences[.notification].enabled {
+                    Text("Automatic alerts off")
+                    Button("Settings") {
+                        SettingsNavigation.shared.selectedPane = .module(.notifications)
+                        AppDelegate.showSettingsWindow(fromIsland: state)
                     }
-                    Spacer(minLength: 0)
-                    Button(L10n.text("Resume alerts")) { manager.pauseAlerts(for: nil) }
-                        .buttonStyle(IslandButtonStyle(.secondary))
-                        .accessibilityIdentifier("notification-resume-alerts")
-                } else { Spacer(minLength: 0) }
+                } else {
+                    let pauseTitle = manager.alertsArePaused ? L10n.text("Change duration") : L10n.text("Pause alerts")
+                    IslandMenuButton(label: pauseTitle, title: pauseTitle, identifier: "notification-pause-alerts",
+                        module: .notifications, items: [
+                            IslandMenuItem(title: L10n.text("30 minutes")) { manager.pauseAlerts(for: 1800) },
+                            IslandMenuItem(title: L10n.text("1 hour")) { manager.pauseAlerts(for: 3600) }
+                        ], focusRequest: focusRequest)
+                    .islandInputChrome(insetsContent: false)
+                    .fixedSize()
+                    .help("Pausing stops automatic alerts; allowed items still appear in the feed.")
+                    if manager.alertsArePaused {
+                        if let until = manager.alertsPausedUntil {
+                            Text(L10n.text("Alerts paused until"))
+                            if Calendar.current.isDateInTomorrow(until) { Text("Tomorrow") }
+                            Text(until, style: .time).monospacedDigit()
+                        }
+                        Button(L10n.text("Resume alerts")) { manager.pauseAlerts(for: nil) }
+                            .buttonStyle(IslandButtonStyle(.secondary))
+                            .accessibilityIdentifier("notification-resume-alerts")
+                    }
+                }
             }
             .font(IslandTypography.secondary)
             .basicControlSize(.small)
         }
-    }
-}
-
-private struct NotificationRowFramePreferenceKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-private enum NotificationRowChrome {
-    case plain
-    case card
-}
-
-private struct SwipeToDismissNotificationRow<Content: View>: View {
-    let featured: Bool
-    let chrome: NotificationRowChrome
-    let onTap: (() -> Void)?
-    let onDismiss: () -> Void
-    let content: Content
-
-    @Environment(\.islandMotion) private var motion
-    @State private var dragOffset: CGFloat = 0
-    @State private var isRemoving = false
-
-    private let dismissThreshold: CGFloat = 88
-    private let maxDragDistance: CGFloat = 128
-
-    init(
-        featured: Bool,
-        chrome: NotificationRowChrome,
-        onTap: (() -> Void)? = nil,
-        onDismiss: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.featured = featured
-        self.chrome = chrome
-        self.onTap = onTap
-        self.onDismiss = onDismiss
-        self.content = content()
-    }
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            swipeBackground
-
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, verticalPadding)
-                .background(backgroundView)
-                .offset(x: dragOffset)
-                .animation(motion.reduced ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: dragOffset)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .opacity(isRemoving ? 0 : 1)
-        .contentShape(Rectangle())
-        .simultaneousGesture(rowDragGesture)
-        .islandLocalGestures()
-        .onTapGesture {
-            onTap?()
-        }
-        .allowsHitTesting(!isRemoving)
-        .accessibilityHidden(isRemoving)
-    }
-
-    @ViewBuilder
-    private var backgroundView: some View {
-        switch chrome {
-        case .plain:
-            Color.clear
-        case .card:
-            RoundedRectangle(cornerRadius: featured ? 16 : 12, style: .continuous)
-                .fill(.white.opacity(featured ? 0.045 : 0.035))
-                .overlay(
-                    RoundedRectangle(cornerRadius: featured ? 16 : 12, style: .continuous)
-                        .stroke(.white.opacity(featured ? 0.09 : 0.06), lineWidth: 1)
-                )
-        }
-    }
-
-    private var horizontalPadding: CGFloat {
-        switch chrome {
-        case .plain:
-            return 0
-        case .card:
-            return featured ? 10 : 10
-        }
-    }
-
-    private var verticalPadding: CGFloat {
-        switch chrome {
-        case .plain:
-            return 0
-        case .card:
-            return featured ? 8 : 9
-        }
-    }
-
-    private var swipeBackground: some View {
-        RoundedRectangle(cornerRadius: chrome == .card ? (featured ? 16 : 12) : 10, style: .continuous)
-            .fill(.white.opacity(chrome == .card ? 0.04 : 0.025))
-            .overlay {
-                HStack {
-                    swipeIndicator(visible: dragOffset > 0)
-                    Spacer(minLength: 0)
-                    swipeIndicator(visible: dragOffset < 0)
-                }
-                .padding(.horizontal, chrome == .card ? 12 : 6)
-            }
-            .opacity(min(1, Double(abs(dragOffset) / dismissThreshold)))
-    }
-
-    private func swipeIndicator(visible: Bool) -> some View {
-        Image(systemName: "xmark")
-            .font(IslandTypography.metadata)
-            .foregroundColor(.white.opacity(visible ? 0.88 : 0))
-            .frame(width: 22, height: 22)
-            .background(
-                Circle()
-                    .fill(.white.opacity(visible ? 0.12 : 0))
-            )
-    }
-
-    private var rowDragGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                dragOffset = max(-maxDragDistance, min(maxDragDistance, value.translation.width))
-            }
-            .onEnded { value in
-                guard !isRemoving else { return }
-                guard abs(value.translation.width) > abs(value.translation.height) else {
-                    dragOffset = 0
-                    return
-                }
-
-                if abs(value.translation.width) >= dismissThreshold {
-                    let finalOffset = value.translation.width >= 0 ? maxDragDistance * 1.15 : -maxDragDistance * 1.15
-                    if !motion.reduced { dragOffset = finalOffset }
-                    withAnimation(motion.content, completionCriteria: .removed) {
-                        isRemoving = true
-                    } completion: {
-                        onDismiss()
-                    }
-                } else {
-                    dragOffset = 0
-                }
-            }
     }
 }

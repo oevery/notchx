@@ -539,15 +539,13 @@ final class PresentationBehaviorTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
         defer { state.endCompactControlInteraction() }
-        let notifications = NotificationManager.shared
-        let saved = notifications.recentNotifications
-        defer { notifications.recentNotifications = saved }
-        func meeting(_ index: Int) -> IslandNotification {
-            IslandNotification(sourceID: "fixture-\(index)", appName: "Calendar",
-                bundleIdentifier: nil, appIcon: "bell", appIconURL: nil, title: "Meeting", body: "Room \(index)",
-                senderName: nil, previewText: nil, avatarURL: nil, timestamp: Date(), tapAction: nil)
+        let notifications = NotificationManager(state: state)
+        notifications.setEnabled(true)
+        defer { notifications.setEnabled(false) }
+        func meeting(_ index: Int) {
+            notifications.post(.calendar, detail: "Room \(index)", action: .module(.calendar), silent: true)
         }
-        notifications.recentNotifications = [meeting(1)]
+        meeting(1)
         for module in [ModuleType.calendar, .notifications] {
             state.setModuleEnabled(module, enabled: true)
             state.presentFullExpandedModule(module)
@@ -568,11 +566,11 @@ final class PresentationBehaviorTests: XCTestCase {
             let lastButton: String
             if module == .notifications {
                 let singleHeight = document.bounds.height
-                notifications.recentNotifications = (1...6).map(meeting)
+                (2...6).forEach(meeting)
                 try await NativeUI.waitFor("additional notifications grow the document", in: host) {
                     document.bounds.height > singleHeight + page.height
                 }
-                lastButton = L10n.text("Clear All")
+                lastButton = L10n.text("Clear island records")
             } else {
                 let manager = CalendarManager.shared
                 let lastDay = try XCTUnwrap(manager.calendar.range(of: .day, in: .month, for: manager.displayedMonthStart)?.last)

@@ -6,14 +6,12 @@ import CoreGraphics
 import CoreLocation
 import EventKit
 import Speech
-import UserNotifications
 import Combine
 
 struct PermissionSnapshot: Equatable {
     var granted: Set<PermissionType> = []
     var microphone = AVAuthorizationStatus.notDetermined
     var speech = SFSpeechRecognizerAuthorizationStatus.notDetermined
-    var notifications = UNAuthorizationStatus.notDetermined
 }
 
 /// Shared consent snapshot; no polling, sampling or automatic permission requests.
@@ -57,18 +55,11 @@ final class PermissionState: ObservableObject {
     private static func readSystem() async -> PermissionSnapshot {
         let manager = PermissionsManager.shared
         var result = PermissionSnapshot()
-        for permission in PermissionType.allCases where permission != .notifications {
-            if manager.check(permission) == true { result.granted.insert(permission) }
+        for permission in PermissionType.allCases where manager.check(permission) {
+            result.granted.insert(permission)
         }
         result.microphone = manager.microphoneAuthorizationStatus()
         result.speech = manager.speechRecognitionAuthorizationStatus()
-        result.notifications = await withCheckedContinuation { continuation in
-            UNUserNotificationCenter.current().getNotificationSettings { continuation.resume(returning: $0.authorizationStatus) }
-        }
-        switch result.notifications {
-        case .authorized, .provisional, .ephemeral: result.granted.insert(.notifications)
-        default: break
-        }
         return result
     }
 
@@ -76,7 +67,6 @@ final class PermissionState: ObservableObject {
         let manager = PermissionsManager.shared
         switch permission {
         case .calendar: _ = await manager.requestCalendarAccess()
-        case .notifications: _ = await manager.requestNotificationAccess()
         case .microphone:
             await withCheckedContinuation { continuation in
                 manager.requestMicrophoneAccess { _ in continuation.resume() }
@@ -94,7 +84,6 @@ enum PermissionType: CaseIterable {
     case accessibility
     case screenRecording
     case calendar
-    case notifications
     case microphone
     case speechRecognition
     case location
@@ -105,7 +94,6 @@ enum PermissionType: CaseIterable {
         case .accessibility: return L10n.text("Accessibility")
         case .screenRecording: return L10n.text("Screen Recording")
         case .calendar: return L10n.text("Calendar")
-        case .notifications: return L10n.text("Notifications")
         case .microphone: return L10n.text("Microphone")
         case .speechRecognition: return L10n.text("Speech Recognition")
         case .location: return L10n.text("Location")
@@ -118,7 +106,6 @@ enum PermissionType: CaseIterable {
         case .accessibility: return L10n.text("Needed for gesture detection and system event monitoring")
         case .screenRecording: return L10n.text("Lets NotchX appear properly in screen recordings")
         case .calendar: return L10n.text("Show upcoming events in NotchX")
-        case .notifications: return L10n.text("Show supported notification sources in NotchX")
         case .microphone: return L10n.text("Audio visualization for the spectrogram")
         case .speechRecognition: return L10n.text("Follow along with Teleprompter scripts as you read")
         case .location: return L10n.text("Provide weather information for your location")
@@ -131,7 +118,6 @@ enum PermissionType: CaseIterable {
         case .accessibility: return "figure.stand"
         case .screenRecording: return "display"
         case .calendar: return "calendar"
-        case .notifications: return "bell.badge.fill"
         case .microphone: return "mic.fill"
         case .speechRecognition: return "text.word.spacing"
         case .location: return "location.fill"
@@ -143,7 +129,7 @@ enum PermissionType: CaseIterable {
         switch self {
         case .accessibility, .screenRecording:
             return true
-        case .calendar, .notifications, .microphone, .speechRecognition, .location, .bluetooth:
+        case .calendar, .microphone, .speechRecognition, .location, .bluetooth:
             return false
         }
     }
@@ -186,7 +172,7 @@ final class PermissionsManager {
 
     // MARK: - Unified API
 
-    func check(_ permission: PermissionType) -> Bool? {
+    func check(_ permission: PermissionType) -> Bool {
         switch permission {
         case .accessibility:
             return checkAccessibility()
@@ -194,9 +180,6 @@ final class PermissionsManager {
             return checkScreenRecording()
         case .calendar:
             return checkCalendar()
-        case .notifications:
-            // Unknown is not denied. Use the shared async snapshot for notifications.
-            return nil
         case .microphone:
             return checkMicrophone()
         case .speechRecognition:
@@ -216,8 +199,6 @@ final class PermissionsManager {
             _ = requestScreenRecordingAccess()
         case .calendar:
             Task { @MainActor in _ = await requestCalendarAccess() }
-        case .notifications:
-            Task { _ = await requestNotificationAccess() }
         case .microphone:
             requestMicrophoneAccess()
         case .speechRecognition:
@@ -284,31 +265,6 @@ final class PermissionsManager {
         // Open System Settings so the user can grant Full Access manually.
         openCalendarSettings()
         return false
-    }
-
-    // MARK: - Notifications
-
-    func notificationsGranted() async -> Bool {
-        await withCheckedContinuation { continuation in
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
-                switch settings.authorizationStatus {
-                case .authorized, .provisional, .ephemeral:
-                    continuation.resume(returning: true)
-                case .notDetermined, .denied:
-                    continuation.resume(returning: false)
-                @unknown default:
-                    continuation.resume(returning: false)
-                }
-            }
-        }
-    }
-
-    func requestNotificationAccess() async -> Bool {
-        do {
-            return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-        } catch {
-            return false
-        }
     }
 
     // MARK: - Microphone
@@ -474,11 +430,6 @@ final class PermissionsManager {
     func openCalendarSettings() -> Bool {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!
         return NSWorkspace.shared.open(url)
-    }
-
-    func openNotificationsSettings() {
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!
-        NSWorkspace.shared.open(url)
     }
 
     func openMicrophoneSettings() {

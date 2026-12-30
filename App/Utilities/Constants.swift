@@ -31,7 +31,6 @@ enum Constants {
     static let overshootBounce: Animation = .spring(response: 0.36, dampingFraction: 0.68)
 
     // MARK: - Timing
-    static let notificationHoverFullExpandWindow: TimeInterval = 10.0
     static let weatherRefreshInterval: TimeInterval = 1800 // 30 minutes
 
     // MARK: - Menu Bar

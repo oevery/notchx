@@ -70,6 +70,9 @@ final class ToolsTests: XCTestCase {
     func testAwakeCountdownExpiresEachSupportedDurationAndReleasesAssertion() {
         for duration in KeepAwakeDuration.allCases where duration != .forever {
             withTools { manager, state, assertion, _, advance in
+                let feed = NotificationManager(state: state)
+                feed.setEnabled(true)
+                defer { feed.setEnabled(false) }
                 manager.startKeepingAwake(for: duration)
                 manager.startKeepingAwake(for: duration)
                 XCTAssertEqual(assertion.acquisitions, 1)
@@ -84,6 +87,8 @@ final class ToolsTests: XCTestCase {
                 manager.checkAwakeExpiry()
                 XCTAssertFalse(manager.isKeepingAwake || state.isKeepAwakeActive)
                 XCTAssertEqual(assertion.releases, 1)
+                manager.checkAwakeExpiry()
+                XCTAssertEqual(feed.recentNotifications.map(\.kind), [.awake])
             }
         }
     }

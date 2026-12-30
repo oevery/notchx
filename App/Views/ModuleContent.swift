@@ -23,7 +23,7 @@ struct ModuleContent: View {
                 WeatherExpandedView(preferences: appState.weatherPreferences)
             }
         case .builtIn(.notifications):
-            scrollSummary { NotificationExpandedView() }
+            scrollSummary { NotificationExpandedView(manager: appState.notificationFeed ?? .shared) }
         case .builtIn(.teleprompter):
             TeleprompterExpandedView()
         case .builtIn(.agent):

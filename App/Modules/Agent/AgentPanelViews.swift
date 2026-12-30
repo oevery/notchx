@@ -110,7 +110,7 @@ struct AgentFullExpandedView: View {
             } else {
                 ScrollViewReader { scroll in
                     sessionPage
-                        .onChange(of: scrollRoute) { _, _ in scroll.scrollTo("agent-panel-top", anchor: .top) }
+                        .onChange(of: manager.displayedRoute) { _, _ in scroll.scrollTo("agent-panel-top", anchor: .top) }
                 }
             }
         }
@@ -135,8 +135,8 @@ struct AgentFullExpandedView: View {
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             navigation
-            IslandPageTransition(key: scrollRoute) {
-                switch manager.panel.route {
+            IslandPageTransition(key: manager.displayedRoute) {
+                switch manager.displayedRoute {
                 case .approval(let id):
                     if let request = manager.interaction.approvals.first(where: { $0.id == id }) {
                         AgentApprovalPanel(request: request, manager: manager)
@@ -144,23 +144,15 @@ struct AgentFullExpandedView: View {
                 case .detail(let id):
                     if let group = manager.groups.first(where: { $0.id == id }) { detail(group) }
                 case .sessions:
-                    if !manager.panel.prefersSessionList, let group = manager.defaultDetailGroup { detail(group) }
-                    else { sessions }
+                    sessions
                 }
             }
         }
         .id("agent-panel-top")
     }
 
-    private var scrollRoute: AgentPanelRoute {
-        if manager.panel.route == .sessions, !manager.panel.prefersSessionList, let group = manager.defaultDetailGroup {
-            return .detail(group.id)
-        }
-        return manager.panel.route
-    }
-
     private var detailGroup: AgentSessionGroup? {
-        if case .detail(let id) = scrollRoute { return manager.groups.first { $0.id == id } }
+        if case .detail(let id) = manager.displayedRoute { return manager.groups.first { $0.id == id } }
         return nil
     }
 

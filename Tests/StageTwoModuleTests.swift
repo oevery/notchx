@@ -96,48 +96,41 @@ final class StageTwoModuleTests: XCTestCase {
         let domain = "app.notchx.tests.stage2.\(UUID().uuidString)"
         return (UserDefaults(suiteName: domain)!, domain)
     }
-    private func notice(_ id: String, app: String) -> IslandNotification {
-        IslandNotification(sourceID: id, appName: app, bundleIdentifier: app, appIcon: "bell", appIconURL: nil,
-                           title: id, body: id, senderName: nil, previewText: id, avatarURL: nil, timestamp: Date(), tapAction: nil)
-    }
-    func testNotificationFilteringAndPauseKeepModuleEnabledAndAllowedFeedReadable() {
+
+    func testNotificationPauseKeepsHistoryAndOnlyResumesNewBanners() {
         let (defaults, domain) = preferences()
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        var alerts = 0
-        let manager = NotificationManager(state: state, observesSystemEvents: false) { alerts += 1 }
+        let manager = NotificationManager(state: state)
         manager.setEnabled(true)
-        manager.setApplicationMuted("app.muted", muted: true)
-        manager.addNotification(notice("muted", app: "app.muted"))
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
+        defer { manager.setEnabled(false) }
         manager.pauseAlerts(for: 1800)
-        manager.addNotification(notice("paused", app: "app.allowed"))
-        XCTAssertEqual(manager.latestNotification?.id, "paused")
-        XCTAssertEqual(alerts, 0)
+        manager.post(.awake, action: .module(.tools))
+        XCTAssertEqual(manager.latestNotification?.kind, .awake)
+        XCTAssertNil(manager.presented)
         XCTAssertTrue(state.notificationsEnabled)
+        XCTAssertTrue(NotificationManager(state: state).alertsArePaused)
         manager.pauseAlerts(for: nil)
-        manager.addNotification(notice("resumed", app: "app.allowed"))
-        XCTAssertEqual(alerts, 1)
-        let reopened = NotificationManager(state: state, observesSystemEvents: false, presentNotification: {})
-        XCTAssertTrue(reopened.mutedApplicationIDs.contains("app.muted"))
-        XCTAssertEqual(Set(reopened.knownApplications.map(\.id)), ["app.muted", "app.allowed"])
-        manager.setEnabled(false)
+        XCTAssertNil(manager.presented)
+        manager.post(.awake, action: .module(.tools))
+        XCTAssertEqual(manager.presented?.kind, .awake)
+        XCTAssertFalse(NotificationManager(state: state).alertsArePaused)
     }
 
-    func testMutingTheLastPendingApplicationRemovesItsIslandBadge() {
+    func testClearingLastPendingNotificationRemovesItsIslandBadge() throws {
         let (defaults, domain) = preferences()
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
         state.selectFullExpandedTab(.module(.builtIn(.weather)))
         state.currentState = .fullExpanded
-        let manager = NotificationManager(state: state, observesSystemEvents: false)
+        let manager = NotificationManager(state: state)
         manager.setEnabled(true)
         defer { manager.setEnabled(false) }
-        manager.addNotification(notice("pending", app: "app.allowed"))
+        manager.post(.awake, action: .module(.tools))
         XCTAssertEqual(state.pendingIslandEvents, [.notification])
-        manager.setApplicationMuted("app.allowed", muted: true)
-        XCTAssertTrue(manager.recentNotifications.isEmpty)
-        XCTAssertNil(manager.latestNotification)
+        manager.post(.completed, action: .module(.agent))
+        manager.clearNotification(try XCTUnwrap(manager.recentNotifications.last?.id))
+        XCTAssertEqual(manager.latestNotification?.kind, .completed)
         XCTAssertTrue(state.pendingIslandEvents.isEmpty)
     }
 

@@ -787,6 +787,16 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "C0744CA89290B18C30B041CD";
 		};
+		"8EBEA7384BC1913BD9B19BE4" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Modules/Notifications/NoticeEvent.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"7328AE0F55852FAF40D8DBD5" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "8EBEA7384BC1913BD9B19BE4";
+		};
 		"44ADCED9C698D545A98D4008" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -816,36 +826,6 @@
 		"FC29B87691D7E11E65242BEB" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "552902A229389530E1C23201";
-		};
-		"0977B2954B32A6C4CE9C9FBD" = {
-			"isa" = "PBXFileReference";
-			"lastKnownFileType" = "sourcecode.swift";
-			"path" = "App/Modules/Notifications/NotificationSources.swift";
-			"sourceTree" = "SOURCE_ROOT";
-		};
-		"CF36F09A6196D576199CF201" = {
-			"isa" = "PBXBuildFile";
-			"fileRef" = "0977B2954B32A6C4CE9C9FBD";
-		};
-		"78FCD91EF97E6055BEF41088" = {
-			"isa" = "PBXFileReference";
-			"lastKnownFileType" = "sourcecode.swift";
-			"path" = "App/Modules/Notifications/WhatsAppBannerReader.swift";
-			"sourceTree" = "SOURCE_ROOT";
-		};
-		"6AC15B73CB0A43A2C10CF952" = {
-			"isa" = "PBXBuildFile";
-			"fileRef" = "78FCD91EF97E6055BEF41088";
-		};
-		"1C84B800C809D4A0B95AA0E4" = {
-			"isa" = "PBXFileReference";
-			"lastKnownFileType" = "sourcecode.swift";
-			"path" = "App/Modules/Notifications/WhatsAppLogSource.swift";
-			"sourceTree" = "SOURCE_ROOT";
-		};
-		"148F84555E43C9A75006138A" = {
-			"isa" = "PBXBuildFile";
-			"fileRef" = "1C84B800C809D4A0B95AA0E4";
 		};
 		"51A3C756AC6247605DC84435" = {
 			"isa" = "PBXFileReference";
@@ -1897,6 +1877,16 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "FE2BF71F4CB85F83BA6F5A29";
 		};
+		"242908148A29742CEF0B9488" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/Window/NotificationPanelController.swift";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"8209D9FDA5E938CDDEB93682" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "242908148A29742CEF0B9488";
+		};
 		"D50A493074D399ADC98C0095" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -1997,12 +1987,10 @@
 				"AF0E19DA7ABDCF62C0FA1311",
 				"694E87973465C9111A35CA75",
 				"C0744CA89290B18C30B041CD",
+				"8EBEA7384BC1913BD9B19BE4",
 				"44ADCED9C698D545A98D4008",
 				"1526DE8D96CB96BABDD94709",
 				"552902A229389530E1C23201",
-				"0977B2954B32A6C4CE9C9FBD",
-				"78FCD91EF97E6055BEF41088",
-				"1C84B800C809D4A0B95AA0E4",
 				"51A3C756AC6247605DC84435",
 				"85CA1EBF08E44519BD7AD9B2",
 				"891124DD2FC923F00626E828",
@@ -2108,6 +2096,7 @@
 				"DFE4A2D35D7D8025C67DC4AF",
 				"280FA27F6487256F10B06EBB",
 				"FE2BF71F4CB85F83BA6F5A29",
+				"242908148A29742CEF0B9488",
 				"D50A493074D399ADC98C0095",
 				"2F3E5BF03CAABE9B08BE8850",
 			);
@@ -2193,12 +2182,10 @@
 				"7FE1D54AA0731A22FA9499C8",
 				"FF92A34433A8F426FCC9B182",
 				"69131B0BB1D6D7EB51C85092",
+				"7328AE0F55852FAF40D8DBD5",
 				"380558CD45ACEF9650DE6DBC",
 				"B16A528083725AB215A25C0B",
 				"FC29B87691D7E11E65242BEB",
-				"CF36F09A6196D576199CF201",
-				"6AC15B73CB0A43A2C10CF952",
-				"148F84555E43C9A75006138A",
 				"585AA930865A7D2F851E0735",
 				"3A4D478E592C0D68210357E7",
 				"D54B87D9D41B857C9D7E9D98",
@@ -2304,6 +2291,7 @@
 				"BF5C65D7E83C9CD1EC6A2CCF",
 				"657F15D189823DE969BBCA0D",
 				"CFF08863488061A0C1DEE1B3",
+				"8209D9FDA5E938CDDEB93682",
 				"466998A3FC11D58D6D994052",
 				"20B301DF9CD8C44A2AA01493",
 			);

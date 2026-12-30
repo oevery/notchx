@@ -93,7 +93,8 @@ final class IslandViewport: ObservableObject {
     }
 
     func layout(for state: AppState) -> IslandLayout {
-        IslandLayout(currentState: state.currentState, screen: screen,
+        let onAnotherDisplay = state.currentState == .expanded && state.hudViewportID.map { $0 != owner } == true
+        return IslandLayout(currentState: onAnotherDisplay ? .compact : state.currentState, screen: screen,
                      compactIslandWidth: state.compactIslandWidth, compactIslandHeight: state.compactIslandHeight,
                      compactModule: state.compactPresentationModule, activeModule: state.activeModule,
                      tab: state.fullExpandedSelectedTab, hideSideSlots: state.hideSideSlots,

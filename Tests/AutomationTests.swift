@@ -473,14 +473,6 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(session.status, .stopped)
     }
 
-    func testLogWindowCoversEnergyThrottlingAndIsBoundedAfterSleep() {
-        let previous = Date()
-        XCTAssertEqual(WhatsAppLogSource.lookback(lastSuccess: nil, now: previous), 20)
-        XCTAssertEqual(WhatsAppLogSource.lookback(lastSuccess: previous, now: previous.addingTimeInterval(60)), 65)
-        XCTAssertEqual(WhatsAppLogSource.lookback(lastSuccess: previous, now: previous.addingTimeInterval(7200)), 180)
-        XCTAssertEqual(WhatsAppLogSource.lookback(lastSuccess: previous, now: previous.addingTimeInterval(-40)), 20)
-    }
-
     func testBluetoothReportsMustBeAuthorizedAndLimitedToRequestedDevices() {
         var inputs = AutomationInputs()
         inputs.batteryDevices = ["01-02-03-04-05-06"]
@@ -821,6 +813,23 @@ final class AutomationTests: XCTestCase {
         network.identity = .network("Wi-Fi")
         try await NativeUI.waitFor("reentry changes volume once") { audio.writes.count == 5 && controller.receipt?.result == .applied }
         XCTAssertEqual(audio.volume, 0.2)
+
+        state.notificationsEnabled = true
+        let feed = NotificationManager(state: state)
+        feed.setEnabled(true)
+        defer { feed.setEnabled(false) }
+        audio.uid = "missing-output"
+        controller.applyNow(rule.id)
+        try await NativeUI.waitFor("failed action reaches the feed") { feed.presented?.kind == .automation }
+        XCTAssertEqual(feed.latestNotification?.detail, rule.name)
+        feed.endBanner()
+        controller.reload()
+        try await NativeUI.waitFor("reload restores the rule baseline") { controller.policy.volumeWinner == rule }
+        XCTAssertEqual(controller.receipt?.result, .unavailable)
+        XCTAssertEqual(feed.recentNotifications.map(\.kind), [.automation])
+        XCTAssertNil(feed.presented)
+        feed.setEnabled(false)
+        state.notificationsEnabled = false
         XCTAssertTrue(controller.save(.init(enabled: true, rules: [lock])))
         try await NativeUI.waitFor("lock keeps network only") { controller.policy.lockWinner == lock }
         XCTAssertEqual(running, [ObjectIdentifier(WiFiManager.self)])

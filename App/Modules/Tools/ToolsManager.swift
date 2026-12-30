@@ -129,7 +129,10 @@ final class ToolsManager: ObservableObject {
 
     func checkAwakeExpiry() {
         guard isKeepingAwake, awakeDeadline != nil else { return }
-        if awakeRemaining <= 0 { stopKeepingAwake() }
+        if awakeRemaining <= 0 {
+            stopKeepingAwake()
+            if !isKeepingAwake { appState().notificationFeed?.post(.awake, action: .module(.tools)) }
+        }
         if isKeepingAwake { scheduleAwakeExpiry() }
     }
 

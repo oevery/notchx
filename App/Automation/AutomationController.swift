@@ -27,6 +27,7 @@ final class AutomationController: ObservableObject {
     @Published private(set) var readFailed = false
     @Published private(set) var writeFailed = false
     let session = AutomationSession()
+    var onActionFailure: ((AutomationReceipt, String) -> Void)?
     var demandChanged: (() -> Void)?
     private(set) var serviceDemand = AutomationServiceDemand()
     var batteryLevelsChanged: (([String: Int]) -> Void)?
@@ -388,6 +389,10 @@ final class AutomationController: ObservableObject {
         do {
             try store.record(action)
             receipt = action
+            if [.failed, .unavailable].contains(action.result),
+               let rule = preferences.rules.first(where: { $0.id == action.ruleID }) {
+                onActionFailure?(action, rule.name)
+            }
             writeFailed = false
             return true
         } catch {

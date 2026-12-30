@@ -405,10 +405,24 @@ final class CalendarConcurrencyTests: XCTestCase {
         let now = noon
         let service = GatedCalendarService([calendar()])
         let notifications = NotificationCenter()
-        let manager = CalendarManager(service: service, preferences: preferences(), authorization: { .fullAccess },
+        let defaults = preferences()
+        let manager = CalendarManager(service: service, preferences: defaults, authorization: { .fullAccess },
                                       scheduler: ModuleRefreshScheduler(isolatedForTesting: true), notifications: notifications,
                                       currentTime: { now })
         addTeardownBlock { @MainActor in manager.setEnabled(false); await service.completeAll() }
+        let state = AppState(preferenceStore: defaults)
+        for module in ModuleType.allCases {
+            state.setModuleEnabled(module, enabled: module == .calendar || module == .notifications)
+        }
+        state.calendarManager = manager
+        let feed = NotificationManager(state: state)
+        let bridge = ModulePresentationBridge(state: state)
+        feed.setEnabled(true)
+        bridge.connectEvents()
+        defer {
+            bridge.stop()
+            feed.setEnabled(false)
+        }
         manager.setEnabled(true)
         let today = try await todayRequest(service, at: now)
         let current = event("now", date: now.addingTimeInterval(-20))
@@ -420,7 +434,11 @@ final class CalendarConcurrencyTests: XCTestCase {
         try await eventually { manager.reminderEvent == next }
         XCTAssertEqual(manager.summaryEvents, [next, current, allDay])
         XCTAssertEqual(next.countdown(at: now), L10n.text("Soon"))
+        let notice = try XCTUnwrap(feed.presented)
+        XCTAssertEqual(notice.action, .reminder(next.id))
         manager.snoozeReminder()
+        XCTAssertNil(feed.presented)
+        XCTAssertEqual(feed.latestNotification?.id, notice.id)
         XCTAssertEqual(manager.summaryEvents, [current, next, allDay])
         notifications.post(name: .EKEventStoreChanged, object: nil)
         try await eventually { await service.catalogReads == 2 }
@@ -430,6 +448,9 @@ final class CalendarConcurrencyTests: XCTestCase {
         try await eventually { manager.featuredEvent == allDay }
         XCTAssertNil(manager.reminderEvent)
         XCTAssertFalse(manager.allows(next, in: .today))
+        feed.activateNotification(notice.id)
+        XCTAssertEqual(feed.failureID, notice.id)
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.notifications)))
     }
 
     func testReminderStaysActionableWhenBrowsingAnotherMonth() async throws {

@@ -52,8 +52,6 @@ enum SettingsDefaults {
     }
     enum Notifications {
         static let showPreviews = SettingDefault(key: "module.notifications.showPreviews", value: true)
-        static let enabledSources = SettingDefault(key: "module.notifications.enabledSources", value: NotificationFeedSource.defaultEnabledRawValue)
-        static let mutedAppsKey = "notifications.mutedApps"
         static let pausedUntilKey = "notifications.pausedUntil"
     }
     enum Teleprompter {
@@ -111,9 +109,9 @@ enum SettingsRestoreScope: Hashable {
         case .module(.weather):
             return [SettingsDefaults.Weather.temperatureUnit.entry, SettingsDefaults.Weather.windUnit.entry]
         case .module(.notifications):
-            // Do not reduce retention or re-filter existing notification history.
-            return [SettingsDefaults.Notifications.showPreviews.entry, SettingsDefaults.Notifications.enabledSources.entry,
-                    SettingsRestoreEntry(key: SettingsDefaults.Notifications.mutedAppsKey, value: nil), SettingsRestoreEntry(key: SettingsDefaults.Notifications.pausedUntilKey, value: nil)]
+            return [SettingsRestoreEntry(key: NoticePreferences.key, value: nil),
+                    SettingsDefaults.Notifications.showPreviews.entry,
+                    SettingsRestoreEntry(key: SettingsDefaults.Notifications.pausedUntilKey, value: nil)]
         case .module(.teleprompter):
             return [SettingsDefaults.Teleprompter.listeningMode.entry, SettingsDefaults.Teleprompter.scrollSpeed.entry,
                     SettingsDefaults.Teleprompter.fontSize.entry, SettingsDefaults.Teleprompter.alignment.entry,
@@ -138,7 +136,7 @@ enum SettingsRestoreScope: Hashable {
         case .module(.shelf): return L10n.text("Restores drag and drop opening preferences. Shelf retention, files, and pinned items are kept.")
         case .module(.calendar): return L10n.text("Restores calendar filters, upcoming range, reminder timing, and all-calendar selection. Calendar access and events are kept.")
         case .module(.weather): return L10n.text("Restores temperature and wind units. Your selected city is kept.")
-        case .module(.notifications): return L10n.text("Restores previews, sources, app filters, event display, and pause state. History, retained item limit, and system permissions are kept.")
+        case .module(.notifications): return L10n.text("Restores banner style, delivery, previews, and pause settings. Keeps history and the retained item limit.")
         case .module(.teleprompter): return L10n.text("Restores reading, countdown, and speech preferences. Your script and macOS permissions are kept. Playback will pause.")
         case .module(.tools): return L10n.text("Restores the default wake duration and custom time. Active sessions and macOS permissions are kept.")
         case .module: return L10n.text("Restores this module's event display preferences. Module enablement and system permissions are kept.")
@@ -153,7 +151,7 @@ enum SettingsRestoreScope: Hashable {
         case .module(.nowPlaying): NowPlayingManager.shared.reloadRestoredPreferences()
         case .module(.calendar): CalendarManager.shared.reloadRestoredPreferences()
         case .module(.teleprompter): TeleprompterManager.shared.reloadRestoredPreferences()
-        case .module(.notifications): NotificationManager.shared.reloadDisplayPreferences()
+        case .module(.notifications) where appState?.notificationFeed == nil: NotificationManager.shared.reloadDisplayPreferences()
         default: break
         }
     }

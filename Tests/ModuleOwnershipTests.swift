@@ -234,25 +234,23 @@ final class ModuleOwnershipTests: XCTestCase {
         }
     }
 
-    func testNotificationPermissionConsumerTracksSharedReadbackAndReleasesOnDisable() async {
+    func testNotificationFeedReleasesAutomationAndIgnoresEventsWhileDisabled() async {
         await withState { state, _, _ in
             state.notificationsEnabled = true
-            var actual = PermissionSnapshot(granted: [.notifications], notifications: .authorized)
-            let permissions = PermissionState(read: { actual }, request: { _ in })
-            let manager = NotificationManager(state: state, observesSystemEvents: false, permissions: permissions)
+            let manager = NotificationManager(state: state)
+            manager.setEnabled(true)
+            XCTAssertTrue(state.notificationFeed === manager)
+            XCTAssertNotNil(state.automation.onActionFailure)
+            manager.post(.completed, id: "first", action: .module(.agent))
+            manager.setEnabled(false)
+            XCTAssertNil(state.notificationFeed)
+            XCTAssertNil(state.automation.onActionFailure)
+            manager.post(.completed, id: "disabled", action: .module(.agent))
             manager.setEnabled(true)
             defer { manager.setEnabled(false) }
-            await permissions.refresh()
-            XCTAssertTrue(manager.hasPermission)
-            actual = PermissionSnapshot(notifications: .denied)
-            await permissions.refresh()
-            XCTAssertFalse(manager.hasPermission)
-            manager.setEnabled(false)
-            actual = PermissionSnapshot(granted: [.notifications], notifications: .authorized)
-            await permissions.refresh()
-            XCTAssertFalse(manager.hasPermission, "Stopped module does not consume shared updates")
-            manager.setEnabled(true)
-            XCTAssertTrue(manager.hasPermission, "Reenable restores from the current shared snapshot")
+            XCTAssertEqual(manager.recentNotifications.count, 1)
+            manager.post(.completed, id: "second", action: .module(.agent))
+            XCTAssertEqual(manager.recentNotifications.count, 2)
         }
     }
 }

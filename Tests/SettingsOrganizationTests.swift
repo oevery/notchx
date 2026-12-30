@@ -405,7 +405,7 @@ final class SettingsOrganizationTests: XCTestCase {
         let (defaults, domain) = preferences()
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(preferenceStore: defaults)
-        let manager = NotificationManager(state: state, observesSystemEvents: false, presentNotification: {})
+        let manager = NotificationManager(state: state)
         let host = NSHostingView(rootView: NotificationAlertControls(manager: manager).environmentObject(state))
         let window = makeWindow(host: host, width: 520, height: 80)
         defer { window.close() }

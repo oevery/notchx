@@ -166,6 +166,105 @@ final class AgentExperienceTests: XCTestCase {
         XCTAssertEqual(restored.interaction.receivedEvents, 0)
     }
 
+    func testNotificationFeedTracksActualAgentRequestsAndCompletions() async throws {
+        let domain = "app.notchx.tests.agent-feed.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.agentEnabled = true
+        let source = AgentMessageFixtureSource()
+        let agent = AgentManager(sourceFactory: { source })
+        let bridge = ModulePresentationBridge(state: state, agent: { agent }, calendarAccessDidChange: {})
+        let feed = NotificationManager(state: state)
+        feed.setEnabled(true)
+        bridge.reconcile()
+        agent.setEnabled(true)
+        defer {
+            bridge.stop()
+            agent.setEnabled(false)
+            feed.setEnabled(false)
+        }
+        publish(a, source: source)
+        let request = approval(a, key: "pending")
+        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [request], liveSessionIDs: [a])))
+        try await NativeUI.waitFor("approval banner") { feed.latestNotification?.kind == .approval }
+        XCTAssertEqual(feed.presented?.kind, .approval)
+        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a])))
+        try await NativeUI.waitFor("withdrawn approval") { feed.recentNotifications.isEmpty }
+        publish(a, source: source, sequence: 2, status: .completed)
+        publish(a, source: source, sequence: 3, status: .completed)
+        XCTAssertEqual(feed.recentNotifications.map(\.kind), [.completed])
+        XCTAssertNil(feed.presented, "Only the approval should interrupt by default")
+        XCTAssertEqual(state.currentState, .compact)
+    }
+
+    func testQueuedAgentRequestsReachHistoryWhileEditingAndWithdrawIndependently() async throws {
+        let domain = "app.notchx.tests.queued-requests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.agentEnabled = true
+        let source = AgentMessageFixtureSource()
+        let agent = AgentManager(sourceFactory: { source })
+        let bridge = ModulePresentationBridge(state: state, agent: { agent }, calendarAccessDidChange: {})
+        let feed = NotificationManager(state: state)
+        feed.setEnabled(true)
+        bridge.reconcile()
+        agent.setEnabled(true)
+        defer {
+            bridge.stop()
+            agent.setEnabled(false)
+            feed.setEnabled(false)
+            state.endCompactControlInteraction()
+        }
+        publish(a, source: source)
+        publish(b, source: source)
+        state.presentFullExpandedModule(.agent)
+        agent.selectSession(a)
+        agent.setPanelEditing(true, owner: UUID())
+        let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "question", text: "Pick", asynchronous: true))
+        var snapshot = AgentInteractionSnapshot(approvals: [approval(b, key: "one"), approval(b, key: "two")],
+                                                liveSessionIDs: [a, b], contexts: [a: context])
+        source.receive?(.interaction(snapshot))
+        try await NativeUI.waitFor("all live requests recorded") { feed.recentNotifications.count == 3 }
+        XCTAssertEqual(feed.recentNotifications.map(\.kind), [.approval, .approval, .input])
+        XCTAssertEqual(agent.panel.route, .detail(a))
+        XCTAssertNil(feed.presented)
+        XCTAssertEqual(state.pendingIslandEvents, [.notification])
+        feed.clearNotification(try XCTUnwrap(feed.latestNotification?.id))
+        snapshot.approvals.removeFirst()
+        source.receive?(.interaction(snapshot))
+        try await NativeUI.waitFor("cleared request stays dismissed") { feed.recentNotifications.map(\.kind) == [.input] }
+        XCTAssertTrue(state.pendingIslandEvents.isEmpty)
+        publish(a, source: source, turn: "turn-2", sequence: 2, status: .completed)
+        try await NativeUI.waitFor("ended input is gone") { feed.recentNotifications.isEmpty }
+        XCTAssertTrue(state.pendingIslandEvents.isEmpty)
+    }
+
+    func testExpiringApprovalLeavesTheFeedWithoutAnotherProviderEvent() async throws {
+        let domain = "app.notchx.tests.agent-expiry.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        let source = AgentMessageFixtureSource()
+        let agent = AgentManager(sourceFactory: { source })
+        let feed = NotificationManager(state: state)
+        feed.setEnabled(true)
+        agent.setEnabled(true)
+        defer {
+            agent.setEnabled(false)
+            feed.setEnabled(false)
+        }
+        publish(a, source: source)
+        let request = AgentApproval(id: "expiring", sessionID: a, turnID: "turn-1", tool: "Bash",
+            command: "echo fixture", reason: nil, expiresAt: Date().addingTimeInterval(0.2))
+        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [request], liveSessionIDs: [a])))
+        feed.reconcileAttention(agent)
+        XCTAssertEqual(feed.latestNotification?.kind, .approval)
+        try await NativeUI.waitFor("expired request leaves history") { feed.recentNotifications.isEmpty }
+        XCTAssertNil(feed.latestNotification)
+    }
+
     func testWithdrawnAttentionCannotOpenAgentOnTheNextRunLoop() async throws {
         let domain = "app.notchx.tests.agent-withdraw.\(UUID())"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))

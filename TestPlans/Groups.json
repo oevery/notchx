@@ -93,7 +93,7 @@
       "testHostConsumersDetachOnDisableWithoutStoppingSharedInfrastructure",
       "testPermissionRefreshDiscardsOlderCompletionAndRequestsPublishReadback",
       "testCalendarPermissionRecoveryIsEventDrivenAndStopsConsumingWhenDisabled",
-      "testNotificationPermissionConsumerTracksSharedReadbackAndReleasesOnDisable"
+      "testNotificationFeedReleasesAutomationAndIgnoresEventsWhileDisabled"
     ],
     "ModuleReorderingTests": [
       "testModuleOrderRejectsInvalidAndNoOpMovesWithoutWritingOrder"

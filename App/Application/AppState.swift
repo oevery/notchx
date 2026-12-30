@@ -180,6 +180,8 @@ final class AppState: ObservableObject {
         didSet {
             refreshEnergyState()
             if oldValue != currentState {
+                if oldValue == .expanded { notificationFeed?.releasePresentation() }
+                if currentState != .compact { notificationPanel?.close() }
                 didChangeState?(oldValue, currentState)
             }
             handleStateTransition(from: oldValue, to: currentState)
@@ -187,6 +189,9 @@ final class AppState: ObservableObject {
     }
     @Published private var navigation = IslandNavigation() {
         didSet {
+            if currentState == .expanded, oldValue.active == .builtIn(.notifications), navigation.active != oldValue.active {
+                notificationFeed?.releasePresentation()
+            }
             if currentState == .expanded, oldValue.active != navigation.active, isHovering || islandPressActive {
                 cancelIslandTarget()
             }
@@ -194,6 +199,7 @@ final class AppState: ObservableObject {
         }
     }
     var activeModule: ActiveModule? { navigation.active }
+    var hudViewportID: UUID? { navigation.hud?.viewportID }
     var fullExpandedSelectedTab: FullExpandedTab { navigation.tab }
     @Published var isHovering: Bool = false {
         didSet { refreshVisibility() }
@@ -217,7 +223,7 @@ final class AppState: ObservableObject {
     private var hoverActivationAwaitsMovement = false
     private var islandPressActive = false
     private(set) var cancelledIslandPress = false
-    private var hasVisibleIsland = true
+    private(set) var hasVisibleIsland = true
     var pointerSamplingRequested: (() -> Void)?
     var pointerMovementResetRequested: (() -> Void)?
     /// Set by IslandWindowController during overshoot animations to prevent
@@ -273,9 +279,7 @@ final class AppState: ObservableObject {
     }
     @AppStorage("module.notifications.maxRetainedItems") var notificationMaxRetainedItems: Double = 10 {
         willSet { objectWillChange.send() }
-    }
-    @AppStorage(SettingsDefaults.Notifications.enabledSources.key) private var notificationEnabledSourcesRaw = SettingsDefaults.Notifications.enabledSources.value {
-        willSet { objectWillChange.send() }
+        didSet { notificationFeed?.applyRetentionLimit() }
     }
     var teleprompterEnabled: Bool {
         get { moduleConfiguration[.teleprompter] }
@@ -416,6 +420,9 @@ final class AppState: ObservableObject {
         didSet {
             presentationPreferences.saveChanges(from: oldValue, to: restoredPreferenceStore)
             pendingIslandEvents.removeAll { !presentationPreferences[$0].enabled }
+            if oldValue[.notification].enabled && !presentationPreferences[.notification].enabled {
+                notificationFeed?.endBanner()
+            }
             if oldValue[.calendarReminder].enabled != presentationPreferences[.calendarReminder].enabled {
                 presentationPreferencesDidChange?()
             }
@@ -465,7 +472,6 @@ final class AppState: ObservableObject {
         _shelfExpandOnDragApproach = AppStorage(wrappedValue: SettingsDefaults.Shelf.expandOnDragApproach.value, SettingsDefaults.Shelf.expandOnDragApproach.key, store: preferenceStore)
         _notificationPreviewsEnabled = AppStorage(wrappedValue: SettingsDefaults.Notifications.showPreviews.value, SettingsDefaults.Notifications.showPreviews.key, store: preferenceStore)
         _notificationMaxRetainedItems = AppStorage(wrappedValue: 10, "module.notifications.maxRetainedItems", store: preferenceStore)
-        _notificationEnabledSourcesRaw = AppStorage(wrappedValue: SettingsDefaults.Notifications.enabledSources.value, SettingsDefaults.Notifications.enabledSources.key, store: preferenceStore)
         refreshEnergyState()
     }
 
@@ -502,7 +508,7 @@ final class AppState: ObservableObject {
             weatherPreferences.reload()
         case .module(.notifications):
             notificationPreviewsEnabled = SettingsDefaults.Notifications.showPreviews.read(from: defaults)
-            notificationEnabledSourcesRaw = SettingsDefaults.Notifications.enabledSources.read(from: defaults)
+            notificationFeed?.reloadDisplayPreferences()
         default:
             return
         }
@@ -609,35 +615,6 @@ final class AppState: ObservableObject {
         refreshVisibility()
     }
 
-    var enabledNotificationSourceIDs: Set<String> {
-        get {
-            Set(notificationEnabledSourcesRaw
-                .split(separator: ",")
-                .map { String($0) }
-                .filter { !$0.isEmpty })
-        }
-        set {
-            notificationEnabledSourcesRaw = NotificationFeedSource.allCases
-                .map(\.rawValue)
-                .filter { newValue.contains($0) }
-                .joined(separator: ",")
-        }
-    }
-
-    func isNotificationSourceEnabled(_ source: NotificationFeedSource) -> Bool {
-        enabledNotificationSourceIDs.contains(source.rawValue)
-    }
-
-    func setNotificationSource(_ source: NotificationFeedSource, enabled: Bool) {
-        var enabledSources = enabledNotificationSourceIDs
-        if enabled {
-            enabledSources.insert(source.rawValue)
-        } else {
-            enabledSources.remove(source.rawValue)
-        }
-        enabledNotificationSourceIDs = enabledSources
-    }
-
     func setAppActive(_ active: Bool) {
         guard isAppActive != active else { return }
         isAppActive = active
@@ -680,23 +657,35 @@ final class AppState: ObservableObject {
 
     // MARK: - State Transitions
 
+    weak var notificationFeed: NotificationManager?
+    weak var notificationPanel: NotificationPanelController?
+
+    var protectsCurrentActivity: Bool {
+        currentState == .fullExpanded || presentationHoldModule != nil || isShelfDragActive ||
+            isControlInteractionActive || !presentationHandoffs.isEmpty || isHovering || islandPressActive
+    }
+
+    var canFloatNotification: Bool {
+        currentState == .compact && !protectsCurrentActivity && !isKeyboardCleaningActive
+    }
+
     /// Automatic hints never navigate a held activity, an open workspace or
     /// controls under the pointer. Remember only actionable reminders.
-    func presentEvent(_ event: IslandEventKind) {
+    func presentEvent(_ event: IslandEventKind, duration: TimeInterval? = nil) {
         guard isModuleEnabled(event.module), presentationPreferences[event].enabled else { return }
+        let displayDuration = duration ?? presentationPreferences[event].duration
         if (currentState == .fullExpanded && fullExpandedSelectedTab == .module(.builtIn(event.module))) ||
             (currentState == .expanded && activeModule == .builtIn(event.module)) {
             clearPendingEvents(for: event.module)
-            if navigation.hud?.module == .builtIn(event.module) { scheduleAutoDismiss(after: presentationPreferences[event].duration) }
+            if navigation.hud?.module == .builtIn(event.module) { scheduleAutoDismiss(after: displayDuration) }
             return
         }
-        if currentState == .fullExpanded || presentationHoldModule != nil || isShelfDragActive
-            || isControlInteractionActive || !presentationHandoffs.isEmpty || isHovering || islandPressActive {
+        if protectsCurrentActivity {
             if event.remembersWhileBusy, !pendingIslandEvents.contains(event) { pendingIslandEvents.append(event) }
             return
         }
         pendingIslandEvents.removeAll { $0 == event }
-        showHUD(module: event.module, autoDismissDelay: presentationPreferences[event].duration)
+        showHUD(module: event.module, autoDismissDelay: displayDuration)
     }
 
     lazy var calendarManager = CalendarManager.shared
@@ -897,6 +886,7 @@ final class AppState: ObservableObject {
         guard hasVisibleIsland != visible else { return }
         hasVisibleIsland = visible
         if !visible {
+            notificationFeed?.endBanner()
             if isHovering { isHovering = false }
             islandPressActive = false
             cancelledIslandPress = false
@@ -960,16 +950,14 @@ final class AppState: ObservableObject {
             supersedePresentationIntent()
         }
 
-        if shouldDirectlyOpenNotificationsOnHover(for: module) {
-            presentNotificationsFullExpanded()
-            return
-        }
+        let viewportID = module == .builtIn(.notifications) ? notificationPanel?.targetViewportID : nil
+        if module == .builtIn(.notifications), notificationPanel != nil, viewportID == nil { return }
 
         cancelAutoDismiss()
 
         withAnimation(notchAnimation) {
             if autoDismiss {
-                navigation.hud = IslandNavigation.HUD(module: module, duration: autoDismissDelay ?? 2.5)
+                navigation.hud = IslandNavigation.HUD(module: module, duration: autoDismissDelay ?? 2.5, viewportID: viewportID)
             } else {
                 navigation.select(module, explicit: true)
             }
@@ -1129,11 +1117,6 @@ final class AppState: ObservableObject {
                   !self.isCompactControlInteractionActive else { return }
 
             guard self.currentState == startingState, !self.islandPressActive else { return }
-            if self.shouldHoverExpandNotifications(from: startingState) {
-                self.presentNotificationsFullExpanded()
-                return
-            }
-
             self.activateIslandEntry()
         }
 
@@ -1142,34 +1125,6 @@ final class AppState: ObservableObject {
             deadline: .now() + hoverExpandDelay,
             execute: workItem
         )
-    }
-
-    private func shouldHoverExpandNotifications(from startingState: IslandState) -> Bool {
-        guard startingState == .expanded,
-              activeBuiltInModule == .notifications,
-              hasFreshNotificationForHover else {
-            return false
-        }
-        return true
-    }
-
-    private func shouldDirectlyOpenNotificationsOnHover(for module: ActiveModule) -> Bool {
-        guard currentState != .fullExpanded,
-              isHovering,
-              case .builtIn(.notifications) = module,
-              hasFreshNotificationForHover else {
-            return false
-        }
-
-        return true
-    }
-
-    private var hasFreshNotificationForHover: Bool {
-        guard let notification = NotificationManager.shared.latestNotification else {
-            return false
-        }
-
-        return Date().timeIntervalSince(notification.timestamp) <= Constants.notificationHoverFullExpandWindow
     }
 
     private var fullExpandedSelectedModule: ActiveModule? {
@@ -1480,7 +1435,8 @@ final class AppState: ObservableObject {
 
     func presentNotificationsFullExpanded() {
         guard !isKeyboardCleaningActive else { return }
-        guard notificationsEnabled, NotificationManager.shared.latestNotification != nil else { return }
+        guard notificationsEnabled, notificationFeed?.latestNotification != nil else { return }
+        if currentState == .fullExpanded, fullExpandedSelectedTab == .module(.builtIn(.notifications)) { return }
 
         presentPage(.module(.builtIn(.notifications)), animation: notchAnimation)
     }

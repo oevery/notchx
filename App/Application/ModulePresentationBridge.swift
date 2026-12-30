@@ -32,7 +32,11 @@ final class ModulePresentationBridge {
         for module in Array(subscriptions.keys) where !state.isModuleEnabled(module) {
             subscriptions.removeValue(forKey: module)
             if module == .nowPlaying { playback = nil }
-            if module == .agent { sessions = nil }
+            if module == .agent {
+                sessions?.onTurnEnded = nil
+                sessions = nil
+                state.notificationFeed?.withdrawAgentRequests()
+            }
         }
         for module in [ModuleType.nowPlaying, .agent, .calendar] where state.isModuleEnabled(module) && subscriptions[module] == nil {
             var observers = Set<AnyCancellable>()
@@ -46,17 +50,33 @@ final class ModulePresentationBridge {
             case .agent:
                 let manager = agent()
                 sessions = manager
+                manager.onTurnEnded = { [weak state, weak manager] event in
+                    guard let state, state.agentEnabled, let manager else { return }
+                    let viewing = state.currentState == .fullExpanded &&
+                        state.fullExpandedSelectedTab == .module(.builtIn(.agent)) &&
+                        manager.displayedRoute == .detail(event.id)
+                    state.notificationFeed?.post(event.status == .failed ? .failed : .completed,
+                        id: [event.id.providerID, event.id.sessionID, event.runID ?? event.eventID].joined(separator: ":"),
+                        detail: event.title, action: .session(event.id), silent: viewing)
+                }
                 let liveSessions = manager.$interaction.map(\.liveSessionIDs).removeDuplicates()
                 manager.$groups.combineLatest(manager.$attentionCount, liveSessions)
                     .dropFirst()
                     .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
                     .sink { [weak self] _ in self?.publishActivity() }
                     .store(in: &observers)
+                // History follows live requests even while editing or viewing another approval.
+                manager.$interaction.combineLatest(manager.$connection, manager.$groups)
+                    .receive(on: RunLoop.main)
+                    .sink { [weak state, weak manager] _ in
+                        guard let state, state.agentEnabled, let manager else { return }
+                        state.notificationFeed?.reconcileAttention(manager)
+                    }.store(in: &observers)
                 manager.$attentionRequestID.removeDuplicates()
                     .receive(on: RunLoop.main)
                     .sink { [weak state, weak manager] request in
-                        guard let state, state.agentEnabled, let request,
-                              manager?.isCurrentAttention(request) == true else { return }
+                        guard let state, state.agentEnabled, state.notificationFeed == nil,
+                              let request, manager?.isCurrentAttention(request) == true else { return }
                         state.presentAgentAttentionIfAvailable()
                     }.store(in: &observers)
                 manager.$codexEnabled.removeDuplicates()
@@ -133,7 +153,12 @@ final class ModulePresentationBridge {
             VolumeManager.shared.onVolumeChanged = { [weak state] in state?.presentEvent(.volume) }
         case .battery:
             BatteryManager.shared.lowBatteryThreshold = { [weak state] in state?.presentationPreferences.lowBatteryThreshold ?? 20 }
-            BatteryManager.shared.onPowerEvent = { [weak state] in state?.presentEvent($0) }
+            BatteryManager.shared.onPowerEvent = { [weak state] event in
+                guard let state else { return }
+                if event == .lowBattery, let feed = state.notificationFeed, state.presentationPreferences[event].enabled {
+                    feed.post(.battery, action: .module(.battery))
+                } else { state.presentEvent(event) }
+            }
             BatteryManager.shared.onBatteryPower = { EnergySuggestionPresenter.shared.suggestLowPower(reason: .battery) }
         case .connectivity:
             BluetoothManager.shared.onConnectionChanged = { [weak state] device in
@@ -146,9 +171,19 @@ final class ModulePresentationBridge {
         case .calendar:
             let manager = state.calendarManager
             manager.remindersEnabled = { [weak state] in state?.presentationPreferences[.calendarReminder].enabled == true }
-            manager.onReminderPresented = { [weak state] in state?.presentEvent(.calendarReminder) }
+            manager.onReminderPresented = { [weak state] in
+                guard let state else { return }
+                if let feed = state.notificationFeed, let reminder = state.calendarManager.reminderEvent {
+                    feed.post(.calendar, detail: reminder.title ?? "", action: .reminder(reminder.id))
+                } else { state.presentEvent(.calendarReminder) }
+            }
             manager.onReminderRestored = { [weak state] in state?.calendarReminderRestored() }
-            manager.onReminderCleared = { [weak state] in state?.clearPendingEvents(for: .calendar) }
+            manager.onReminderCleared = { [weak state] in
+                state?.clearPendingEvents(for: .calendar)
+                if state?.notificationFeed?.presented?.kind == .calendar {
+                    state?.notificationFeed?.endBanner()
+                }
+            }
             manager.onReminderSnoozed = { [weak state] in
                 if state?.currentState == .expanded, state?.activeBuiltInModule == .calendar { state?.dismiss() }
             }
@@ -159,7 +194,9 @@ final class ModulePresentationBridge {
     func stop() {
         subscriptions.removeAll()
         playback = nil
+        sessions?.onTurnEnded = nil
         sessions = nil
+        state?.notificationFeed?.withdrawAgentRequests()
         publishActivity()
         if eventModules.contains(.volumeHUD) {
             VolumeManager.shared.onVolumeChanged = nil

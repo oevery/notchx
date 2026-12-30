@@ -31,6 +31,7 @@ final class AgentManager: ObservableObject {
     private var source: AgentStatusSource?
     private var store = AgentSessionStore()
     @Published private var recentCompletedIDs: [AgentSessionID] = []
+    var onTurnEnded: ((AgentSessionEvent) -> Void)?
     private var generation = UUID()
 
     init(
@@ -113,6 +114,9 @@ final class AgentManager: ObservableObject {
                 recentCompletedIDs.removeAll { $0 == event.id }
                 recentCompletedIDs.insert(event.id, at: 0)
                 recentCompletedIDs = Array(recentCompletedIDs.prefix(3))
+                if previous.runID == event.runID, event.status == .completed || event.status == .failed {
+                    onTurnEnded?(event)
+                }
             }
         }
         publishSnapshot()
@@ -186,6 +190,29 @@ final class AgentManager: ObservableObject {
     var defaultDetailGroup: AgentSessionGroup? {
         let active = defaultGroups
         return active.count == 1 && idleGroups.isEmpty ? active.first : nil
+    }
+
+    func activeInputID(for group: AgentSessionGroup) -> String? {
+        guard !group.root.status.isTerminal, interaction.liveSessionIDs.contains(group.id),
+              let context = interaction.contexts[group.id],
+              context.promptTurnID == nil || context.promptTurnID == group.root.runID else { return nil }
+        return interaction.inputRequestID(for: group.id)
+    }
+
+    func activeSession(_ id: AgentSessionID, turn: String) -> AgentSessionSnapshot? {
+        guard interaction.liveSessionIDs.contains(id) else { return nil }
+        for group in groups where !group.root.status.isTerminal {
+            let session = group.id == id ? group.root : group.children.first { $0.id == id }
+            if let session, session.runID == turn, !session.status.isTerminal { return session }
+        }
+        return nil
+    }
+
+    var displayedRoute: AgentPanelRoute {
+        if panel.route == .sessions, !panel.prefersSessionList, let group = defaultDetailGroup {
+            return .detail(group.id)
+        }
+        return panel.route
     }
 
     func showSessionList() { panel.prefersSessionList = true; panel.route = .sessions }

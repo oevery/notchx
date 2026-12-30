@@ -76,7 +76,7 @@ struct IslandContainerView: View {
         return islandContent(layout: layout).frame(width: surface.size.width, height: surface.size.height, alignment: .top)
         .clipShape(islandShape)
         .background { IslandSurfaceBackground(shape: islandShape, appearance: appearance) }
-        .background { islandShadow(shape: islandShape) }
+        .background { if layout.currentState != .compact { islandShadow(shape: islandShape) } }
         .overlay {
             if appState.shelfEnabled && isShelfDropTargeted {
                 islandShape
@@ -108,19 +108,16 @@ struct IslandContainerView: View {
         }
     }
 
-    @ViewBuilder
-    private func islandShadow(shape islandShape: PillShape) -> some View {
-        if appState.currentState != .compact {
-            ZStack {
-                islandShape.fill(.black)
-                    .shadow(color: .black.opacity(ambientShadowOpacity), radius: ambientShadowRadius, y: ambientShadowYOffset)
-                    .shadow(color: .black.opacity(keyShadowOpacity), radius: keyShadowRadius, y: keyShadowYOffset)
-                islandShape.fill(.black).blendMode(.destinationOut)
-            }
-            .compositingGroup()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+    private func islandShadow(shape: PillShape) -> some View {
+        ZStack {
+            shape.fill(.black)
+                .shadow(color: .black.opacity(0.38), radius: 8, y: 6)
+                .shadow(color: .black.opacity(0.58), radius: 14, y: 10)
+            shape.fill(.black).blendMode(.destinationOut)
         }
+        .compositingGroup()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Content
@@ -184,39 +181,6 @@ struct IslandContainerView: View {
             Task { @MainActor in appState.finishSurfaceMotion(owner: viewport.owner, token: token) }
         }
     }
-
-    // MARK: - Appearance
-
-    // Shadows are intentionally disabled in the compact state. The island
-    // panel is non-activating and sits in the transparent region around the
-    // notch — any non-zero shadow pixel in that transparent region gets
-    // captured by the panel's hit test and blocks clicks from reaching apps
-    // underneath (see issue #1).
-    private var ambientShadowOpacity: Double {
-        appState.currentState == .compact ? 0.0 : 0.38
-    }
-
-    private var ambientShadowRadius: CGFloat {
-        appState.currentState == .compact ? 0 : 8
-    }
-
-    private var ambientShadowYOffset: CGFloat {
-        appState.currentState == .compact ? 0 : 6
-    }
-
-    private var keyShadowOpacity: Double {
-        appState.currentState == .compact ? 0.0 : 0.58
-    }
-
-    private var keyShadowRadius: CGFloat {
-        appState.currentState == .compact ? 0 : 14
-    }
-
-    private var keyShadowYOffset: CGFloat {
-        appState.currentState == .compact ? 0 : 10
-    }
-
-    // MARK: - Expanded Layout
 
     private func expandedIslandLayout(for state: IslandState, layout: IslandLayout) -> some View {
         let surfaceSize = layout.currentSize

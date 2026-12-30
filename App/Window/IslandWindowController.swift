@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -48,7 +48,12 @@ struct IslandWindowPreferences: Equatable {
 
 @MainActor
 final class IslandWindowController {
-    /// Panels keyed by the display id string they live on.
+    private lazy var notices = NotificationPanelController(state: appState) { [weak self] in
+        guard let self else { return nil }
+        let visible = inputPanels
+        let location = pointerSource().location
+        return visible.first { $0.viewport.screen.frame.contains(location) } ?? visible.first
+    }
     private var panels: [String: IslandPanel] = [:]
     /// Screens currently hidden because a fullscreen app is covering them.
     private var hiddenForFullscreen: Set<String> = []
@@ -87,6 +92,7 @@ final class IslandWindowController {
     func showIsland() {
         guard !isShowing else { return }
         isShowing = true
+        appState.notificationPanel = notices
         setupDidChangeStateHook()
         syncPanels()
 
@@ -98,6 +104,8 @@ final class IslandWindowController {
 
     func hideIsland() {
         isShowing = false
+        notices.close()
+        appState.notificationPanel = nil
         shelfDragMonitor?.stop()
         appState.cancelShelfDragPresentation()
         for panel in panels.values {
@@ -139,6 +147,7 @@ final class IslandWindowController {
             if !hiddenForFullscreen.contains(id) { panel.orderFrontRegardless() }
         }
         appState.updateDisplayTargets(panels.values.map { $0.viewport.screen })
+        notices.applyVisibilityPreferences()
         updateFullscreenVisibility()
     }
 
@@ -173,6 +182,10 @@ final class IslandWindowController {
                 if event.type == .leftMouseDown, let self,
                    self.inputPanels.contains(where: { $0 === event.window }) {
                     // Cancel before deferred pointer sampling and native button tracking.
+                    if let owner = self.appState.hudViewportID, let panel = event.window as? IslandPanel,
+                       owner != panel.viewport.owner {
+                        self.appState.notificationFeed?.endBanner()
+                    }
                     self.appState.beginIslandPress()
                 }
                 self?.receivePointerEvent(event.type)
@@ -211,6 +224,10 @@ final class IslandWindowController {
         appState.setIslandVisible(true)
         shelfDragMonitor?.poll(snapshot: sample)
         let hit = IslandPointerRegion.hit(at: sample.location, regions: regions, keepingHover: appState.isHovering)
+        if let owner = appState.hudViewportID, let hit, !sample.leftButtonDown,
+           !inputPanels.contains(where: { $0.viewport.owner == owner && $0.viewport.screen.frame == hit.screenFrame }) {
+            appState.notificationFeed?.endBanner()
+        }
         appState.handlePointerSample(hovering: hit != nil, moved: moved, leftButtonDown: sample.leftButtonDown,
                                      overNotch: hit?.hasNotch == true)
         let interval = sample.pressedButtons != 0 || appState.isSurfaceMotionActive ? 0.05 : (hit != nil ? 0.25 : 0.5)
@@ -420,6 +437,9 @@ final class IslandWindowController {
                 if previous.screenRecordings != next.screenRecordings {
                     for panel in panels.values { panel.setVisibleInScreenRecordings(next.screenRecordings) }
                 }
+                if previous.screenRecordings != next.screenRecordings || previous.allSpaces != next.allSpaces {
+                    notices.applyVisibilityPreferences()
+                }
                 if previous.shelfDrag != next.shelfDrag { updateShelfDragMonitoring() }
                 if previous.compactSize != next.compactSize || previous.hideSideSlots != next.hideSideSlots {
                     updateCompactFrameIfNeeded()
@@ -486,6 +506,10 @@ final class IslandWindowController {
                 if active { applyFrame(to: panel, reserving: needsReservedViewport) }
             }
         }
+        if let owner = appState.hudViewportID, !inputPanels.contains(where: { $0.viewport.owner == owner }) {
+            appState.notificationFeed?.endBanner()
+        }
+        notices.checkAnchor()
         if appState.suppressDismissScheduling { finishSurfaceMotion() }
         updatePointerMonitoring()
     }

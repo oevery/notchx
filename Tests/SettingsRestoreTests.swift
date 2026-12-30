@@ -209,40 +209,33 @@ final class SettingsRestoreTests: XCTestCase {
     }
 
     @MainActor
-    func testNotificationRestorePreservesLiveHistoryWithoutApplyingDestructiveFeedFiltering() {
+    func testNotificationRestoreResetsDeliveryAndPauseButKeepsLiveHistoryAndLimit() {
         withPreferences { defaults, domain in
-            let manager = NotificationManager.shared
-            let previousHistory = manager.recentNotifications
-            let previousLatest = manager.latestNotification
-            defer {
-                manager.recentNotifications = previousHistory
-                manager.latestNotification = previousLatest
-            }
-            // Exceed even the largest supported feed limit, regardless of standard defaults.
-            let history = (0..<60).map { index in
-                IslandNotification(
-                    sourceID: "restore-test.\(index)", appName: "Test app", bundleIdentifier: nil,
-                    appIcon: "bell", appIconURL: nil, title: "Title \(index)", body: "Body \(index)",
-                    senderName: nil, previewText: "Preview \(index)", avatarURL: nil,
-                    timestamp: Date(timeIntervalSince1970: Double(index)), tapAction: nil
-                )
-            }
-            manager.recentNotifications = history
-            manager.latestNotification = history.first
-            defaults.set(50.0, forKey: "module.notifications.maxRetainedItems")
-            defaults.set("", forKey: SettingsDefaults.Notifications.enabledSources.key)
             let state = AppState(preferenceStore: defaults)
+            let manager = NotificationManager(state: state)
+            manager.setEnabled(true)
+            defer { manager.setEnabled(false) }
+            state.notificationMaxRetainedItems = 50
             state.notificationPreviewsEnabled = false
-            state.enabledNotificationSourceIDs = []
+            manager.configure {
+                $0.style = .integrated
+                $0.delivery["completed"] = .automatic
+            }
+            manager.pauseAlerts(for: 1800)
+            for index in 0..<50 {
+                manager.post(.completed, detail: "Turn \(index)", action: .module(.agent))
+            }
+            let history = manager.recentNotifications.map(\.id)
+            XCTAssertEqual(history.count, 50)
             let session = SettingsRestoreSession(defaults: defaults, domainName: domain, appState: state)
             session.requestModuleRestore(.notifications)
             session.confirmModuleRestore()
-            XCTAssertEqual(manager.recentNotifications.map(\.sourceID), history.map(\.sourceID))
-            XCTAssertEqual(manager.recentNotifications.map(\.body), history.map(\.body))
-            XCTAssertEqual(manager.latestNotification?.sourceID, history.first?.sourceID)
+            XCTAssertEqual(manager.recentNotifications.map(\.id), history)
             XCTAssertEqual(defaults.double(forKey: "module.notifications.maxRetainedItems"), 50)
             XCTAssertTrue(state.notificationPreviewsEnabled)
-            XCTAssertEqual(state.enabledNotificationSourceIDs, Set(NotificationFeedSource.allCases.map(\.rawValue)))
+            XCTAssertFalse(manager.alertsArePaused)
+            XCTAssertEqual(manager.preferences.style, .floating)
+            XCTAssertEqual(manager.preferences.delivery(for: .completed), .history)
         }
     }
 
