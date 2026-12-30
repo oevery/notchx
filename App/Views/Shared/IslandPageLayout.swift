@@ -38,6 +38,11 @@ extension View {
         .id(IslandControlRow.scrollID)
     }
 
+    /// For a grid whose ideal size is known even when its columns scroll independently.
+    func islandReadingSize(_ size: CGSize) -> some View {
+        preference(key: IslandReadingSectionsKey.self, value: [size])
+    }
+
     fileprivate func readingSection() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)

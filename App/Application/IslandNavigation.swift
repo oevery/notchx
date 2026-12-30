@@ -94,6 +94,7 @@ extension AppState {
         case .builtIn(.nowPlaying): presentNowPlaying()
         case .builtIn(.tools): presentFullExpandedModule(.tools)
         default:
+            if module == .calendar { calendarManager.selectToday() }
             if let module { presentFullExpandedModule(module) }
             else { open() }
         }

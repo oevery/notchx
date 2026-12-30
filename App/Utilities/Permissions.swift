@@ -282,7 +282,7 @@ final class PermissionsManager {
         }
 
         // Open System Settings so the user can grant Full Access manually.
-        await MainActor.run { openCalendarSettings() }
+        openCalendarSettings()
         return false
     }
 
@@ -469,9 +469,10 @@ final class PermissionsManager {
         NSWorkspace.shared.open(url)
     }
 
-    func openCalendarSettings() {
+    @discardableResult
+    func openCalendarSettings() -> Bool {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!
-        NSWorkspace.shared.open(url)
+        return NSWorkspace.shared.open(url)
     }
 
     func openNotificationsSettings() {

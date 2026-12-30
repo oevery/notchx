@@ -26,7 +26,7 @@
 
 ## 权限、偏好与本地化
 
-- [PermissionState](../App/Utilities/Permissions.swift) 汇总系统回读。蓝牙和位置变化分别协调设备监听和 Wi-Fi 身份。应用激活、日历设置初次显示及访问授权变化经 [CalendarManager](../App/Modules/Calendar/CalendarManager.swift) 的 `refreshAccessStatus()` 检查访问状态。事件库通知单独触发目录与事件重载。
+- [PermissionState](../App/Utilities/Permissions.swift) 汇总系统回读。蓝牙和位置变化分别协调设备监听和 Wi-Fi 身份。应用激活、日历设置或岛内日历重新可见、指针返回可见日历、离开系统设置及访问授权变化经 [CalendarManager](../App/Modules/Calendar/CalendarManager.swift) 的 `refreshAccessStatus()` 检查访问状态。事件库通知单独触发目录与事件重载。
 - [SettingsRestore](../App/Settings/SettingsRestore.swift) 管理恢复范围、确认和撤销。`AppState.synchronizeRestoredPreferences` 将结果交还对应状态所有者。切换偏好域、数值编辑、翻译和真实窗口控件见[设置组件](SETTINGS.md)。
 - [L10n](../App/Localization/L10n.swift) 与根视图共用语言偏好。内置文案来自 `App/Resources` 的中英文目录，外部文本按原值显示。
 

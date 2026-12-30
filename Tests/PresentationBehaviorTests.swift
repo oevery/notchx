@@ -258,7 +258,8 @@ final class PresentationBehaviorTests: XCTestCase {
             } else {
                 let manager = CalendarManager.shared
                 let lastDay = try XCTUnwrap(manager.calendar.range(of: .day, in: .month, for: manager.displayedMonthStart)?.last)
-                lastButton = String(lastDay)
+                let date = try XCTUnwrap(manager.calendar.date(byAdding: .day, value: lastDay - 1, to: manager.displayedMonthStart))
+                lastButton = CalendarPresentation.formatted(date, template: "yMMMMdEEEE", timeZone: manager.calendar.timeZone)
             }
             try await NativeUI.waitFor("\(module) shows \(lastButton) at the end", in: host) {
                 // Lazy rows refine the scroll extent as they enter the viewport.

@@ -77,10 +77,12 @@ struct CompactView: View {
     }
 
     private func idleButton(_ module: ModuleType, @ViewBuilder label: () -> some View) -> some View {
-        Button { appState.activateIslandEntry(tapped: module) } label: { label() }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("compact-open-" + module.rawValue)
-            .help(L10n.text(module.displayName))
+        Button { appState.activateIslandEntry(tapped: module) } label: {
+            if module == .calendar { label() }
+            else { label().help(L10n.text(module.displayName)) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("compact-open-" + module.rawValue)
     }
 
     @ViewBuilder

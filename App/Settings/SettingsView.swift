@@ -90,16 +90,24 @@ struct SettingsView: View {
             .stableNativeScrollLayout()
             .frame(width: 200)
             Divider()
-            StableScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if case .module = selectedPane ?? .general {} else {
-                        SettingPageHeader(title: (selectedPane ?? .general).title)
+            ScrollViewReader { scroll in
+                StableScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if case .module = selectedPane ?? .general {} else {
+                            SettingPageHeader(title: (selectedPane ?? .general).title)
+                        }
+                        detailContent
                     }
-                    detailContent
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .padding(24)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(24)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                .task(id: navigation.calendarSourcesRequest) {
+                    guard navigation.calendarSourcesRequest != nil else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    scroll.scrollTo("calendar-sources", anchor: .top)
+                }
             }
             .id(selectedPane)
         }

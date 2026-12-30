@@ -141,17 +141,16 @@ class HomeLocalizationTests(unittest.TestCase):
         helper = design.split('struct IslandEmptyState: View {', 1)[1]
         # String storage erases literal-key localization before Text sees it.
         for field in ('title', 'subtitle'):
-            self.assertRegex(helper, rf'\blet {field}: Text\b')
+            self.assertRegex(helper, rf'\b(?:let|var) {field}: Text\b')
 
     def test_builtin_home_copy_uses_localization_entry_points(self):
         keys = {decode(match.group(1)) for match in CALL.finditer(self.source)}
         expected = {
             'No home modules enabled', 'Enable modules in Settings to show them here.',
-            'Nothing coming up', 'Your schedule is clear for now.', 'Up Next',
+            'Show today’s events', 'Tomorrow',
             'Fetching weather', 'Weather unavailable',
             'Getting your local conditions.', 'Allow location access to fetch local weather.',
-            'No events scheduled today', '1 event coming up', '%d events coming up',
-            'High', 'Low', 'Media', 'Upcoming event',
+            'High', 'Low', 'Media',
         }
         self.assertFalse(expected - keys, 'Home copy bypasses localization: ' + repr(sorted(expected - keys)))
         chinese = parse_catalog((ROOT / 'Resources/zh-Hans.lproj/Localizable.strings').read_text())
@@ -165,7 +164,7 @@ class HomeLocalizationTests(unittest.TestCase):
                       'data.subtitle', 'manager.weather.condition', 'manager.weather.locationName'):
             self.assertIn('Text(' + value + ')', self.source)
             self.assertNotIn('L10n.text(' + value, self.source)
-        self.assertIn('Text(event.title ?? L10n.text("Upcoming event"))', self.source)
+        self.assertIn("Text(event.displayTitle)", self.source)
 
 
 class IslandPresentationTests(unittest.TestCase):
@@ -197,11 +196,16 @@ class IslandPresentationTests(unittest.TestCase):
 
     def test_builtin_tab_titles_are_localized(self):
         source = self.source('Views/FullExpandedView.swift')
-        self.assertIn('Text(L10n.text(tab.title))', source)
+        self.assertIn('.accessibilityLabel(L10n.text(tab.title))', source)
+        self.assertIn('IslandMenuItem(title: L10n.text(module.displayName)', source)
         self.assertIn('.help(L10n.text(tab.title))', source)
 
     def test_builtin_dynamic_copy_uses_stable_catalog_keys(self):
         expected = {
+            'Modules/Calendar/CalendarManager.swift': {
+                'No events scheduled today', 'Today’s events have ended', 'Fetching events…'},
+            'Modules/Calendar/CalendarPresentation.swift': {
+                'No calendars selected', 'Allow calendar access to see your schedule.', 'Untitled'},
             'Views/FullExpandedView.swift': {'Unlock island', 'Lock island open'},
             'Modules/Teleprompter/TeleprompterCompactView.swift': {
                 'No script', 'Starting', 'Playing · %d%%', 'Listening · %@', 'Waiting · %@'},

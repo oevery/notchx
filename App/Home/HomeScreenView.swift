@@ -344,69 +344,81 @@ struct HomeNowPlayingContent: View {
 }
 
 private struct HomeCalendarPanel: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.islandContentActive) private var active
     @ObservedObject private var manager = CalendarManager.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(todayTitle)
-                    .font(HomeTypography.heroFont)
-                    .foregroundStyle(HomeTypography.primaryText)
-                    .lineLimit(2)
-
-                Text(todaySubtitle)
-                    .font(HomeTypography.secondaryFont)
-                    .foregroundStyle(HomeTypography.secondaryText)
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                manager.selectToday()
+                appState.presentFullExpandedModule(.calendar)
+            } label: {
+                HStack {
+                    Text(CalendarPresentation.formatted(manager.clockNow, template: "EEEMMMd"))
+                        .font(HomeTypography.panelTitleFont)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(IslandTypography.metadata)
+                }
+                .contentShape(Rectangle())
             }
-
-            if upcomingEvents.isEmpty {
-                IslandEmptyState(
-                    icon: "calendar",
-                    title: Text("Nothing coming up"),
-                    subtitle: Text("Your schedule is clear for now.")
-                )
+            .buttonStyle(IslandButtonStyle(.row))
+            .accessibilityHint(Text("Show today’s events"))
+            if let issue = manager.issue {
+                CalendarAccessView(issue: issue)
+            } else if let message = manager.todayMessage {
+                Text(message).font(HomeTypography.secondaryFont).foregroundStyle(HomeTypography.secondaryText)
+                if manager.loaded.contains(.today), let group = manager.upcomingWeekEvents.first,
+                   let event = group.events.first {
+                    Button {
+                        guard manager.allows(event, in: .upcoming(group.date)) else { return }
+                        manager.selectDate(group.date, event: event)
+                        appState.presentFullExpandedModule(.calendar)
+                    } label: {
+                        let date = manager.calendar.isDateInTomorrow(group.date) ? L10n.text("Tomorrow")
+                            : CalendarPresentation.formatted(group.date, template: "MMMd")
+                        Text([date, event.timeLabel(calendar: manager.calendar), event.displayTitle].joined(separator: " · "))
+                            .font(HomeTypography.secondaryFont).lineLimit(2)
+                    }
+                    .buttonStyle(IslandButtonStyle(.row))
+                }
             } else {
-                VStack(alignment: .leading, spacing: 9) {
-                    IslandSectionHeading(title: Text("Up Next"))
-                    ForEach(Array(upcomingEvents.prefix(3).enumerated()), id: \.offset) { _, event in
-                        HomeEventRow(
-                            event: event,
-                            countdown: countdown(for: event),
-                            joinURL: manager.joinURL(for: event)
-                        )
+                ForEach(manager.summaryEvents) { event in
+                    eventRow(event, primary: event == manager.featuredEvent)
+                }
+            }
+        }
+        .onChange(of: active, initial: true) { _, visible in
+            if visible { manager.refreshVisibleContent() }
+        }
+    }
+
+    private func eventRow(_ event: CalendarEventSnapshot, primary: Bool) -> some View {
+        HStack(spacing: 5) {
+            Button {
+                guard manager.allows(event, in: .today) else { return }
+                manager.selectDate(manager.clockNow, event: event)
+                appState.presentFullExpandedModule(.calendar)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Circle().fill(Color(cgColor: event.calendar.color)).frame(width: 6, height: 6)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(event.displayTitle)
+                            .font(primary ? HomeTypography.bodyTitleFont : HomeTypography.secondaryFont)
+                            .lineLimit(primary ? 2 : 1)
+                        let countdown = primary || event == manager.nextEvent ? event.countdown(at: manager.clockNow) : nil
+                        Text([event.timeLabel(calendar: manager.calendar), countdown].compactMap { $0 }.joined(separator: " · "))
+                            .monospacedDigit().font(HomeTypography.badgeFont)
+                            .foregroundStyle(HomeTypography.secondaryText).lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(IslandButtonStyle(.row))
+            CalendarEventActions(manager: manager, event: event, scope: .today, links: CalendarEventLinks(event))
         }
     }
-
-    private var upcomingEvents: [CalendarEventSnapshot] {
-        let now = Date()
-        return manager.todayEvents.filter { $0.endDate > now }
-    }
-
-    private var todayTitle: String {
-        CalendarPresentation.formatted(Date(), template: "EEE d MMM")
-    }
-
-    private var todaySubtitle: String {
-        if upcomingEvents.isEmpty {
-            return L10n.text("No events scheduled today")
-        }
-        if upcomingEvents.count == 1 {
-            return L10n.text("1 event coming up")
-        }
-        return L10n.format("%d events coming up", upcomingEvents.count)
-    }
-
-    private func countdown(for event: CalendarEventSnapshot) -> String? {
-        guard let nextEvent = manager.nextEvent, nextEvent.eventIdentifier == event.eventIdentifier else {
-            return nil
-        }
-        return manager.nextEventCountdown
-    }
-
 }
 
 private struct HomeWeatherPanel: View {
@@ -493,70 +505,6 @@ private struct HomeWeatherPanel: View {
                 .foregroundStyle(HomeTypography.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct HomeEventRow: View {
-    @EnvironmentObject private var appState: AppState
-    let event: CalendarEventSnapshot
-    let countdown: String?
-    let joinURL: URL?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Circle()
-                .fill(Color(cgColor: event.calendar.color))
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.title ?? L10n.text("Upcoming event"))
-                    .font(HomeTypography.bodyTitleFont)
-                    .foregroundStyle(HomeTypography.primaryText)
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Text(timeRange)
-                        .font(HomeTypography.secondaryFont)
-                        .foregroundStyle(HomeTypography.secondaryText)
-                        .lineLimit(1)
-
-                    if let countdown {
-                        Text(countdown)
-                            .font(HomeTypography.badgeFont)
-                            .foregroundStyle(IslandPalette.label)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(IslandPalette.separator)
-                            )
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            if let joinURL {
-                Button {
-                    appState.openExternalURL(joinURL, for: .calendar)
-                } label: {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(IslandPalette.icon)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
-                        )
-                }
-                .buttonStyle(IslandButtonStyle())
-            }
-        }
-    }
-
-    private var timeRange: String {
-        CalendarPresentation.timeRange(start: event.startDate, end: event.endDate)
     }
 }
 

@@ -27,7 +27,17 @@ final class SettingsPermissionReturn {
 @MainActor
 final class SettingsNavigation: ObservableObject {
     static let shared = SettingsNavigation()
-    @Published var selectedPane: SettingsPane? = .general
+    @Published var selectedPane: SettingsPane? = .general {
+        didSet {
+            if selectedPane != .module(.calendar) { calendarSourcesRequest = nil }
+        }
+    }
+    @Published private(set) var calendarSourcesRequest: UUID?
+
+    func showCalendar(sources: Bool) {
+        selectedPane = .module(.calendar)
+        calendarSourcesRequest = sources ? UUID() : nil
+    }
 }
 
 @MainActor

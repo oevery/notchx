@@ -698,8 +698,23 @@ final class AppState: ObservableObject {
         showHUD(module: event.module, autoDismissDelay: presentationPreferences[event].duration)
     }
 
+    lazy var calendarManager = CalendarManager.shared
+
     func viewPendingEvent(_ event: IslandEventKind) {
+        guard pendingIslandEvents.contains(event), !isKeyboardCleaningActive else { return }
+        if event == .calendarReminder && !calendarManager.focusReminder() { return }
         presentFullExpandedModule(event.module)
+    }
+
+    private func consumeViewedEvents(for module: ModuleType) {
+        guard pendingIslandEvents.contains(where: { $0.module == module }) else { return }
+        if module == .calendar && calendarManager.reminderEvent == nil { return }
+        clearPendingEvents(for: module)
+    }
+
+    func calendarReminderRestored() {
+        guard currentState == .fullExpanded, fullExpandedSelectedTab == .module(.builtIn(.calendar)) else { return }
+        clearPendingEvents(for: .calendar)
     }
 
     func clearPendingEvents(for module: ModuleType) {
@@ -734,6 +749,7 @@ final class AppState: ObservableObject {
 
     func fullyExpand() {
         guard !isKeyboardCleaningActive else { return }
+        if currentState == .expanded, activeBuiltInModule == .calendar { _ = calendarManager.focusReminder() }
         presentPage(initialTab(prefersHome: false), animation: notchAnimation)
     }
 
@@ -775,7 +791,7 @@ final class AppState: ObservableObject {
         cancelHoverActivation()
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
-        if case .module(.builtIn(let module)) = tab { clearPendingEvents(for: module) }
+        if case .module(.builtIn(let module)) = tab { consumeViewedEvents(for: module) }
         withAnimation(animation) {
             navigation.selectTab(tab)
             currentState = .fullExpanded
@@ -1235,7 +1251,7 @@ final class AppState: ObservableObject {
         guard !isKeyboardCleaningActive else { return }
         if case .module(.builtIn(let module)) = tab {
             guard isModuleEnabled(module) else { return }
-            clearPendingEvents(for: module)
+            consumeViewedEvents(for: module)
         }
         supersedePresentationIntent()
         if navigation.hud != nil { cancelAutoDismiss() }

@@ -21,7 +21,17 @@ struct CalendarSourceGroup: Identifiable, Sendable, Equatable {
     let calendars: [CalendarDisplayOption]
 }
 
-struct CalendarEventSnapshot: Sendable, Equatable {
+struct CalendarEventSnapshot: Sendable, Equatable, Identifiable {
+    struct ID: Hashable, Sendable {
+        let calendar: String
+        let identifier: String
+        let start: Date
+    }
+
+    var id: ID {
+        ID(calendar: calendar.id, identifier: eventIdentifier ?? title ?? "", start: startDate)
+    }
+
     let eventIdentifier: String?
     let title: String?
     let startDate: Date
@@ -62,17 +72,16 @@ struct CalendarActivity {
 }
 
 struct CalendarReminderLedger {
-    private struct Key: Hashable {
-        let id: String
-        let calendarID: String
-        let start: Date
+    private var delivered: [CalendarEventSnapshot.ID: Date] = [:]
+
+    func hasDelivered(_ event: CalendarEventSnapshot) -> Bool {
+        delivered[event.id] != nil
     }
-    private var delivered: [Key: Date] = [:]
 
     mutating func claim(_ event: CalendarEventSnapshot, now: Date) -> Bool {
         delivered = delivered.filter { $0.value > now }
         guard !event.isAllDay, event.startDate > now else { return false }
-        let key = Key(id: event.eventIdentifier ?? event.title ?? "", calendarID: event.calendar.id, start: event.startDate)
+        let key = event.id
         guard delivered[key] == nil else { return false }
         delivered[key] = event.endDate
         return true

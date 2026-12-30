@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -64,6 +65,26 @@ final class ModulePresentationBridge {
                         if !enabled { state?.clearPendingEvents(for: .agent) }
                     }.store(in: &observers)
             case .calendar:
+                state.$currentState.removeDuplicates().dropFirst()
+                    .filter { $0 == .compact }
+                    .sink { [weak state] _ in
+                        state?.calendarManager.selectToday()
+                        state?.calendarManager.discardUndo()
+                    }.store(in: &observers)
+                // The island can regain pointer interaction without activating the app.
+                state.$isHovering.removeDuplicates().dropFirst().filter { $0 }
+                    .sink { [weak state, calendarAccessDidChange] _ in
+                        guard state?.activityState.isVisible(.builtIn(.calendar)) == true else { return }
+                        calendarAccessDidChange()
+                    }.store(in: &observers)
+                NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didDeactivateApplicationNotification)
+                    .receive(on: RunLoop.main)
+                    .sink { [weak state, calendarAccessDidChange] notification in
+                        guard state?.calendarEnabled == true,
+                              let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                              app.bundleIdentifier == "com.apple.systempreferences" else { return }
+                        calendarAccessDidChange()
+                    }.store(in: &observers)
                 permissions.$snapshot.compactMap { $0?.granted.contains(.calendar) }
                     .removeDuplicates()
                     .receive(on: RunLoop.main)
@@ -121,9 +142,10 @@ final class ModulePresentationBridge {
                 state.presentEvent(connected ? .bluetoothConnected : .bluetoothDisconnected)
             }
         case .calendar:
-            let manager = CalendarManager.shared
+            let manager = state.calendarManager
             manager.remindersEnabled = { [weak state] in state?.presentationPreferences[.calendarReminder].enabled == true }
             manager.onReminderPresented = { [weak state] in state?.presentEvent(.calendarReminder) }
+            manager.onReminderRestored = { [weak state] in state?.calendarReminderRestored() }
             manager.onReminderCleared = { [weak state] in state?.clearPendingEvents(for: .calendar) }
             manager.onReminderSnoozed = { [weak state] in
                 if state?.currentState == .expanded, state?.activeBuiltInModule == .calendar { state?.dismiss() }

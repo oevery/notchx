@@ -380,6 +380,7 @@ struct SettingDisclosureGroup<Content: View>: View {
     @State private var isExpanded = false
     let title: String
     var identifier = ""
+    var expandRequest: UUID? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -387,6 +388,9 @@ struct SettingDisclosureGroup<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environment(\.settingRowInset, 0)
+        }
+        .onChange(of: expandRequest, initial: true) { _, request in
+            if request != nil { isExpanded = true }
         }
         .disclosureGroupStyle(SettingDisclosureStyle(identifier: identifier.isEmpty ? "settings-disclosure-" + title : identifier))
         .padding(.horizontal, SettingMetrics.rowInset).padding(.vertical, 11)

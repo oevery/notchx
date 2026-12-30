@@ -66,34 +66,85 @@ final class CalendarManager: ObservableObject {
     static let shared = CalendarManager()
     var remindersEnabled: () -> Bool = { true }
     var onReminderPresented: (() -> Void)?
+    var onReminderRestored: (() -> Void)?
     var onReminderCleared: (() -> Void)?
     var onReminderSnoozed: (() -> Void)?
 
-    @Published var todayEvents: [CalendarEventSnapshot] = []
-    @Published var nextEvent: CalendarEventSnapshot?
+    @Published private(set) var todayEvents: [CalendarEventSnapshot] = []
+    @Published private(set) var nextEvent: CalendarEventSnapshot?
     @Published private(set) var currentEvent: CalendarEventSnapshot?
     @Published private(set) var reminderEvent: CalendarEventSnapshot?
-    @Published private(set) var clockNow = Date()
-    var featuredEvent: CalendarEventSnapshot? { reminderEvent ?? currentEvent ?? nextEvent }
-    var featuredCountdown: String? {
-        if let reminderEvent { return L10n.format("in %d min", max(1, Int(ceil(reminderEvent.startDate.timeIntervalSince(clockNow) / 60)))) }
-        if let currentEvent { return L10n.format("%d min remaining", max(1, Int(ceil(currentEvent.endDate.timeIntervalSince(clockNow) / 60)))) }
-        return nextEventCountdown
+    @Published private(set) var clockNow: Date
+    private let currentTime: () -> Date
+    private let sleepUntil: @MainActor (Date) async throws -> Void
+    private var reminderCandidates: [CalendarEventSnapshot] = []
+    private var todayReminder: CalendarEventSnapshot? {
+        guard let reminderEvent, todayEvents.contains(reminderEvent) else { return nil }
+        return reminderEvent
     }
+
+    var featuredEvent: CalendarEventSnapshot? {
+        todayReminder ?? currentEvent ?? nextEvent ?? todayEvents.first(where: \.isAllDay)
+    }
+
+    var summaryEvents: [CalendarEventSnapshot] {
+        var events = [CalendarEventSnapshot]()
+        var seen = Set<CalendarEventSnapshot.ID>()
+        let priority = [todayReminder, currentEvent, nextEvent].compactMap { $0 }
+        let remaining = todayEvents.filter { !$0.isAllDay && $0.endDate > clockNow }
+        for event in priority + remaining + todayEvents.filter(\.isAllDay) where seen.insert(event.id).inserted {
+            events.append(event)
+            if events.count == 3 { break }
+        }
+        return events
+    }
+
+    var issue: CalendarIssue? {
+        switch authorizationStatus {
+        case .notDetermined: return .permission
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .writeOnly: return .writeOnly
+        case .fullAccess: break
+        @unknown default: return .unknown
+        }
+        guard hasLoadedCalendars else { return .loadingCalendars }
+        guard !calendarSourceGroups.isEmpty else { return .noCalendars }
+        if hasCustomCalendarSelection && enabledCalendarIDs.isDisjoint(with: allCalendarIDs) { return .noSelection }
+        return nil
+    }
+
+    var todayMessage: String? {
+        if let issue { return issue.message }
+        guard loaded.contains(.today) else { return L10n.text("Fetching events…") }
+        guard featuredEvent == nil else { return nil }
+        return todayEvents.isEmpty ? L10n.text("No events scheduled today") : L10n.text("Today’s events have ended")
+    }
+
     @Published private(set) var authorizationStatus: EKAuthorizationStatus
     var hasAccess: Bool { authorizationStatus == .fullAccess }
     // Navigation selects a local month and day. Event timestamps remain absolute.
     private let currentCalendar: () -> Calendar
     var calendar: Calendar { currentCalendar() }
-    @Published private var displayedMonth: DateComponents {
-        didSet { prefetchDatesWithEventsIfNeeded() }
-    }
     @Published private var selectedDay: DateComponents
-    var displayedMonthStart: Date { calendar.date(from: displayedMonth) ?? Date() }
-    var selectedDate: Date { calendar.date(from: selectedDay) ?? Date() }
-    @Published var selectedDateEvents: [CalendarEventSnapshot] = []
-    @Published var upcomingWeekEvents: [(date: Date, events: [CalendarEventSnapshot])] = []
-    @Published var calendarSourceGroups: [CalendarSourceGroup] = []
+    private var followsToday = true
+    private var localToday: DateComponents
+    var displayedMonthStart: Date { calendar.dateInterval(of: .month, for: selectedDate)?.start ?? selectedDate }
+    var selectedDate: Date { calendar.date(from: selectedDay) ?? clockNow }
+    var isTodaySelected: Bool { selectedDay == localToday }
+    @Published private var selectedEvents: [CalendarEventSnapshot] = []
+    var selectedDateEvents: [CalendarEventSnapshot] { isTodaySelected ? todayEvents : selectedEvents }
+    var selectionLoaded: Bool { loaded.contains(isTodaySelected ? .today : .selectedDate) }
+    @Published private(set) var upcomingWeekEvents: [(date: Date, events: [CalendarEventSnapshot])] = []
+    @Published private(set) var calendarSourceGroups: [CalendarSourceGroup] = []
+    @Published private(set) var targetEvent: CalendarEventSnapshot.ID?
+    // Reloads invalidate action targets without requesting a new scroll position.
+    @Published private(set) var selectionRevision = UUID()
+    @Published private(set) var navigationRevision = UUID()
+    @Published private(set) var hiddenCalendar: CalendarDisplayOption?
+    private var selectionBeforeHide: [String]?
+    private var interruptedReminder: CalendarEventSnapshot.ID?
+
     @Published var hideBirthdays: Bool {
         didSet {
             preferences.set(hideBirthdays, forKey: SettingsDefaults.Calendar.hideBirthdays.key)
@@ -121,31 +172,39 @@ final class CalendarManager: ObservableObject {
     private let notifications: NotificationCenter
     private var refreshToken: ModuleRefreshToken?
     private var clockRefreshToken: ModuleRefreshToken?
-    private var snoozeTask: Task<Void, Never>?
-    private var isEnabled = false
+    private var snoozedUntil: [CalendarEventSnapshot.ID: Date] = [:]
+    @Published private(set) var isEnabled = false
     private var requestGeneration = UUID()
-    private var preEventTask: Task<Void, Never>?
+    private var boundaryTask: Task<Void, Never>?
     private var reminderLedger = CalendarReminderLedger()
-    private enum Query: Hashable { case calendars, today, selectedDate, upcoming, month }
+    enum Query: Hashable { case calendars, today, selectedDate, upcoming, month }
     private var fetchTasks: [Query: Task<Void, Never>] = [:]
-    private var fetchIDs: [Query: UUID] = [:]
+    @Published private var fetchIDs: [Query: UUID] = [:]
+    var refreshingSelection: Bool {
+        selectionLoaded && fetchIDs[isTodaySelected ? .today : .selectedDate] != nil
+    }
     private var isObservingStoreChanges = false
-    private var hasLoadedCalendars = false
+    @Published private(set) var loaded: Set<Query> = []
+    @Published private(set) var hasLoadedCalendars = false
     private let enabledCalendarIDsKey = SettingsDefaults.Calendar.enabledCalendarIDsKey
-    @Published var datesWithEvents: Set<Date> = []
+    @Published private(set) var datesWithEvents: Set<Date> = []
 
     var preEventMinutes: Int {
         get { preferences.integer(forKey: SettingsDefaults.Calendar.preEventMinutes.key).nonZero ?? SettingsDefaults.Calendar.preEventMinutes.value }
         set {
             preferences.set(max(1, min(60, newValue)), forKey: SettingsDefaults.Calendar.preEventMinutes.key)
-            schedulePreEventNotification()
+            refreshReminderSchedule()
         }
     }
 
     var lookaheadDays: Int {
         get { preferences.integer(forKey: SettingsDefaults.Calendar.lookaheadDays.key).nonZero ?? SettingsDefaults.Calendar.lookaheadDays.value }
         set {
-            preferences.set(max(1, min(30, newValue)), forKey: SettingsDefaults.Calendar.lookaheadDays.key)
+            let days = max(1, min(30, newValue))
+            guard lookaheadDays != days else { return }
+            preferences.set(days, forKey: SettingsDefaults.Calendar.lookaheadDays.key)
+            loaded.remove(.upcoming)
+            upcomingWeekEvents = []
             fetchUpcomingWeekEvents()
         }
     }
@@ -153,11 +212,18 @@ final class CalendarManager: ObservableObject {
     init(service: (any CalendarEventServing)? = nil, preferences: UserDefaults = .standard,
          authorization: @escaping () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) },
          scheduler: ModuleRefreshScheduler? = nil, notifications: NotificationCenter = .default,
-         currentCalendar: @escaping () -> Calendar = { .current }) {
+         currentCalendar: @escaping () -> Calendar = { .current },
+         currentTime: @escaping () -> Date = Date.init,
+         sleepUntil: (@MainActor (Date) async throws -> Void)? = nil) {
         self.currentCalendar = currentCalendar
         let calendar = currentCalendar()
-        let now = Date()
-        displayedMonth = calendar.dateComponents([.year, .month], from: now)
+        self.currentTime = currentTime
+        self.sleepUntil = sleepUntil ?? { date in
+            try await Task.sleep(for: .seconds(max(0, date.timeIntervalSince(currentTime()))))
+        }
+        let now = currentTime()
+        clockNow = now
+        localToday = calendar.dateComponents([.year, .month, .day], from: now)
         selectedDay = calendar.dateComponents([.year, .month, .day], from: now)
         self.service = service ?? CalendarEventService()
         self.preferences = preferences
@@ -174,6 +240,7 @@ final class CalendarManager: ObservableObject {
 
     /// Re-read only display preferences; refresh helpers remain gated on existing access/enablement.
     func reloadRestoredPreferences() {
+        discardUndo()
         hideBirthdays = SettingsDefaults.Calendar.hideBirthdays.read(from: preferences)
         hideHolidays = SettingsDefaults.Calendar.hideHolidays.read(from: preferences)
         collapseDuplicates = SettingsDefaults.Calendar.collapseDuplicates.read(from: preferences)
@@ -186,9 +253,17 @@ final class CalendarManager: ObservableObject {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
         refreshAccessStatus()
-        if !enabled {
+        if enabled {
+            notifications.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
+            notifications.addObserver(self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
+            updateClock()
+        } else {
+            notifications.removeObserver(self, name: .NSCalendarDayChanged, object: nil)
+            notifications.removeObserver(self, name: .NSSystemTimeZoneDidChange, object: nil)
+            selectToday()
             remindersEnabled = { true }
             onReminderPresented = nil
+            onReminderRestored = nil
             onReminderCleared = nil
             onReminderSnoozed = nil
         }
@@ -208,6 +283,7 @@ final class CalendarManager: ObservableObject {
         requestGeneration = UUID()
         cancelFetches()
         if shouldObserve {
+            invalidateRanges()
             reloadCalendars()
             registerRefresh()
             observeStoreChanges()
@@ -222,10 +298,6 @@ final class CalendarManager: ObservableObject {
             await PermissionState.shared.request(.calendar)
             self?.refreshAccessStatus()
         }
-    }
-
-    func openCalendarSettings() {
-        PermissionsManager.shared.openCalendarSettings()
     }
 
     // MARK: - Calendar Sources
@@ -244,6 +316,8 @@ final class CalendarManager: ObservableObject {
     }
 
     func setCalendar(_ calendarID: String, enabled: Bool) {
+        guard hasLoadedCalendars, allCalendarIDs.contains(calendarID) else { return }
+        discardUndo()
         var selectedIDs = hasCustomCalendarSelection ? enabledCalendarIDs : Set(allCalendarIDs)
         if enabled {
             selectedIDs.insert(calendarID)
@@ -256,7 +330,23 @@ final class CalendarManager: ObservableObject {
     }
 
     func hideCalendar(for event: CalendarEventSnapshot) {
+        guard hasLoadedCalendars, isCalendarEnabled(event.calendar.id), allCalendarIDs.contains(event.calendar.id) else { return }
+        let previous = preferences.stringArray(forKey: enabledCalendarIDsKey)
         setCalendar(event.calendar.id, enabled: false)
+        selectionBeforeHide = previous
+        hiddenCalendar = event.calendar
+    }
+
+    func undoHide() {
+        guard hiddenCalendar != nil else { return }
+        preferences.set(selectionBeforeHide, forKey: enabledCalendarIDsKey)
+        discardUndo()
+        refreshEventsAfterPreferenceChange()
+    }
+
+    func discardUndo() {
+        hiddenCalendar = nil
+        selectionBeforeHide = nil
     }
 
     private func reloadCalendars() {
@@ -275,8 +365,8 @@ final class CalendarManager: ObservableObject {
             // Event actions construct a complete calendar selection. Publish events
             // only after that catalog exists, including when initial loading is slow.
             self.hasLoadedCalendars = true
+            if self.issue != nil { self.clearReminders() }
             self.fetchTodayEvents()
-            self.prefetchDatesWithEventsIfNeeded()
         }
     }
 
@@ -288,93 +378,146 @@ final class CalendarManager: ObservableObject {
 
     func fetchTodayEvents() {
         guard hasAccess, isEnabled else { return }
-
         let cal = calendar
-        let startOfDay = cal.startOfDay(for: Date())
-        let endOfDay = cal.date(byAdding: .day, value: 1, to: startOfDay)!
-        fetch(.today, start: startOfDay, end: endOfDay) { [weak self] events in
+        let now = currentTime()
+        synchronizeDay(now)
+        guard let day = cal.dateInterval(of: .day, for: now) else { return }
+        // Include the full allowed lead window even when the next meeting starts after midnight.
+        fetch(.today, start: day.start, end: day.end.addingTimeInterval(3600)) { [weak self] events in
             guard let self else { return }
-            let visibleEvents = self.visibleEvents(from: events)
-            if self.todayEvents != visibleEvents {
-                self.todayEvents = visibleEvents
+            let now = self.currentTime()
+            guard now >= day.start, now < day.end else {
+                self.fetchTodayEvents()
+                return
             }
-            self.updateClock()
-            if let reminder = self.reminderEvent, !visibleEvents.contains(reminder) { self.ignoreReminder() }
-            self.schedulePreEventNotification()
-            self.fetchEventsForSelectedDate()
-            self.fetchUpcomingWeekEvents()
+            let visible = self.visibleEvents(from: events)
+            self.todayEvents = visible.filter { $0.startDate < day.end }
+            self.reminderCandidates = visible.filter { !$0.isAllDay }
+            self.updateClock(now: now)
+            if self.remindersEnabled() {
+                self.publishReminders(now: now)
+            } else {
+                self.clearReminders()
+            }
+            self.scheduleNextBoundary(now: now)
+            if self.fetchIDs[.selectedDate] == nil { self.fetchEventsForSelectedDate() }
+            if self.fetchIDs[.upcoming] == nil { self.fetchUpcomingWeekEvents() }
         }
+        if !loaded.contains(.month) && fetchIDs[.month] == nil { prefetchDatesWithEventsIfNeeded() }
     }
 
-    // MARK: - Pre-Event Timer
+    // MARK: - Meeting boundaries and reminders
 
     func refreshReminderSchedule() {
-        if !remindersEnabled() { ignoreReminder() }
-        schedulePreEventNotification()
+        refreshVisibleContent()
+        if !remindersEnabled() { clearReminders() }
+        guard fetchIDs[.today] == nil else { return }
+        if remindersEnabled() {
+            fetchTodayEvents()
+        } else {
+            scheduleNextBoundary(now: clockNow)
+        }
     }
 
-    private func schedulePreEventNotification() {
-        preEventTask?.cancel()
-
-        guard isEnabled, remindersEnabled(), let next = nextEvent else { return }
-        let triggerDate = next.startDate.addingTimeInterval(-Double(preEventMinutes * 60))
-        let interval = triggerDate.timeIntervalSinceNow
-
-        guard interval > 0 else {
-            // Event is within the notification window
-            if next.startDate.timeIntervalSinceNow > 0 {
-                presentPreEventReminder(for: next)
+    private func scheduleNextBoundary(now: Date) {
+        boundaryTask?.cancel()
+        guard isEnabled, hasAccess, loaded.contains(.today) else { return }
+        let future = reminderCandidates.filter { $0.startDate > now }
+        var deadlines = reminderCandidates.map(\.endDate).filter { $0 > now }
+        if let next = future.first { deadlines.append(next.startDate) }
+        if remindersEnabled() {
+            // Coalesce simultaneous alerts into the current slot until it is released.
+            deadlines.append(contentsOf: snoozedUntil.values.filter { $0 > now || reminderEvent == nil })
+            let lead = Double(preEventMinutes * 60)
+            if let next = future.first(where: {
+                !reminderLedger.hasDelivered($0) && (reminderEvent == nil || $0.startDate.timeIntervalSince(now) > lead)
+            }) {
+                deadlines.append(next.startDate.addingTimeInterval(-lead))
             }
-            return
         }
-
-        let generation = requestGeneration
-        preEventTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(interval), tolerance: .seconds(min(30, max(1, interval * 0.05))))
-            } catch { return }
-            guard !Task.isCancelled, let self, self.isEnabled, self.requestGeneration == generation else { return }
-            self.fetchTodayEvents()
-            self.presentPreEventReminder(for: next)
+        let wake = deadlines.min()
+        guard let wake else { return }
+        boundaryTask = Task { @MainActor [weak self, sleepUntil] in
+            do { try await sleepUntil(wake) } catch { return }
+            guard !Task.isCancelled, let self, self.isEnabled else { return }
+            // Update visible controls immediately. Only fresh data may fire an alert.
+            self.updateClock()
+            if self.fetchIDs[.today] == nil { self.fetchTodayEvents() }
         }
     }
 
-    private func presentPreEventReminder(for event: CalendarEventSnapshot) {
-        guard isEnabled, hasAccess, remindersEnabled(),
-              reminderLedger.claim(event, now: Date()) else { return }
-        reminderEvent = event
+    // Called only after the current query has revalidated each occurrence.
+    private func publishReminders(now: Date) {
+        let future = reminderCandidates.filter { $0.startDate > now }
+        let valid = Set(future.map(\.id))
+        snoozedUntil = snoozedUntil.filter { valid.contains($0.key) }
+        if let existing = reminderEvent?.id ?? interruptedReminder {
+            let restoring = interruptedReminder != nil
+            interruptedReminder = nil
+            reminderEvent = future.first { $0.id == existing }
+            if reminderEvent == nil { onReminderCleared?() }
+            else if restoring { onReminderRestored?() }
+        }
+
+        // One island slot. Prefer an explicit snooze when several alerts become due together.
+        let limit = now.addingTimeInterval(Double(preEventMinutes * 60))
+        let snooze = future.first { (snoozedUntil[$0.id] ?? .distantFuture) <= now }
+        let next = future.first { $0.startDate <= limit && !reminderLedger.hasDelivered($0) }
+        guard let due = snooze ?? next else { return }
+        if snoozedUntil.removeValue(forKey: due.id) == nil {
+            guard reminderLedger.claim(due, now: now) else { return }
+        }
+        reminderEvent = due
         onReminderPresented?()
     }
 
-    func updateClock(now: Date = Date()) {
+    func refreshVisibleContent() {
+        refreshAccessStatus()
+        updateClock()
+    }
+
+    func updateClock(now: Date? = nil) {
+        let now = now ?? currentTime()
+        if synchronizeDay(now) { fetchTodayEvents() }
         clockNow = now
-        if let reminderEvent, reminderEvent.startDate <= now { ignoreReminder() }
+        if let reminderEvent, reminderEvent.startDate <= now { dismissCurrentReminder() }
         let activity = CalendarActivity(events: todayEvents, now: now)
         currentEvent = activity.current
         nextEvent = activity.next
     }
 
-    func ignoreReminder() {
-        snoozeTask?.cancel()
-        snoozeTask = nil
+    func focusReminder() -> Bool {
+        guard let event = reminderEvent, allows(event, in: .reminder) else { return false }
+        selectDate(event.startDate, event: event)
+        return true
+    }
+
+    private func dismissCurrentReminder() {
+        guard reminderEvent != nil || interruptedReminder != nil else { return }
+        interruptedReminder = nil
         reminderEvent = nil
         onReminderCleared?()
     }
 
+    private func clearReminders() {
+        snoozedUntil.removeAll()
+        dismissCurrentReminder()
+    }
+
+    func ignoreReminder() {
+        guard let event = reminderEvent, allows(event, in: .reminder) else { return }
+        dismissCurrentReminder()
+        scheduleNextBoundary(now: currentTime())
+    }
+
     func snoozeReminder() {
-        guard isEnabled, hasAccess, let event = reminderEvent else { return }
-        let delay = min(300, event.startDate.timeIntervalSinceNow - 1)
-        guard delay > 0 else { ignoreReminder(); return }
-        ignoreReminder()
-        snoozeTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            guard !Task.isCancelled, let self, self.isEnabled, self.hasAccess,
-                  self.todayEvents.contains(event), event.startDate > Date(),
-                  self.remindersEnabled() else { return }
-            self.reminderEvent = event
-            self.snoozeTask = nil
-            self.onReminderPresented?()
-        }
+        guard let event = reminderEvent, allows(event, in: .reminder) else { return }
+        let now = currentTime()
+        let deadline = min(now.addingTimeInterval(300), event.startDate.addingTimeInterval(-1))
+        guard deadline > now else { ignoreReminder(); return }
+        snoozedUntil[event.id] = deadline
+        dismissCurrentReminder()
+        scheduleNextBoundary(now: now)
         onReminderSnoozed?()
     }
 
@@ -390,7 +533,9 @@ final class CalendarManager: ObservableObject {
             policy: .interval(600, tolerance: 120),
             enabled: { [weak self] in self?.isEnabled == true && self?.hasAccess == true }
         ) { [weak self] in
-            self?.fetchTodayEvents()
+            guard let self else { return }
+            self.fetchTodayEvents()
+            if self.fetchIDs[.month] == nil { self.prefetchDatesWithEventsIfNeeded() }
         }
         clockRefreshToken = scheduler.register(
             id: "calendar.clock", name: "Visible calendar countdown", module: .builtIn(.calendar),
@@ -401,14 +546,6 @@ final class CalendarManager: ObservableObject {
     private func observeStoreChanges() {
         guard !isObservingStoreChanges else { return }
         isObservingStoreChanges = true
-
-        notifications.addObserver(
-            self,
-            selector: #selector(dayChanged),
-            name: .NSCalendarDayChanged,
-            object: nil
-        )
-        notifications.addObserver(self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
 
         notifications.addObserver(
             self,
@@ -423,24 +560,29 @@ final class CalendarManager: ObservableObject {
         refreshToken = nil
         scheduler.unregister(clockRefreshToken)
         clockRefreshToken = nil
-        notifications.removeObserver(self, name: .NSCalendarDayChanged, object: nil)
-        notifications.removeObserver(self, name: .NSSystemTimeZoneDidChange, object: nil)
         notifications.removeObserver(self, name: .EKEventStoreChanged, object: nil)
         isObservingStoreChanges = false
     }
 
     @objc nonisolated private func dayChanged() {
-        Task { @MainActor [weak self] in self?.fetchTodayEvents() }
+        Task { @MainActor [weak self] in
+            guard let self, self.isEnabled else { return }
+            self.updateClock()
+        }
     }
 
     @objc nonisolated private func timeZoneChanged() {
         Task { @MainActor [weak self] in
-            // A pending catalog load will start its ranges in the new zone.
-            guard let self, self.isEnabled, self.hasAccess, self.hasLoadedCalendars else { return }
-            self.cancelFetches()
-            self.clearEventRanges()
+            guard let self, self.isEnabled else { return }
+            // Month navigation also works without EventKit access.
+            self.clockNow = self.currentTime()
+            self.localToday = self.calendar.dateComponents([.year, .month, .day], from: self.clockNow)
+            if self.followsToday && self.selectedDay != self.localToday {
+                self.selectedDay = self.localToday
+                self.navigationRevision = UUID()
+            }
+            self.invalidateRanges()
             self.fetchTodayEvents()
-            self.prefetchDatesWithEventsIfNeeded()
         }
     }
 
@@ -458,65 +600,74 @@ final class CalendarManager: ObservableObject {
         changeDisplayedMonth(by: 1)
     }
 
-    func resetDisplayedMonthToCurrent() {
-        displayedMonth = calendar.dateComponents([.year, .month], from: Date())
+    func selectToday() {
+        selectDate(currentTime())
     }
 
-    var nextEventCountdown: String? {
-        guard isEnabled, let next = nextEvent else { return nil }
-        let interval = next.startDate.timeIntervalSince(clockNow)
-        guard interval > 0 else { return L10n.text("now") }
-
-        let minutes = Int(interval / 60)
-        if minutes < 60 {
-            return L10n.format("in %d min", minutes)
-        }
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        return L10n.format("in %dh %dm", hours, remainingMinutes)
-    }
-
-    func joinURL(for event: CalendarEventSnapshot) -> URL? {
-        if let url = event.meetingURL, ["https", "http"].contains(url.scheme?.lowercased() ?? "") { return url }
-        // Check notes and location for meeting URLs
-        let searchTexts = [event.notes, event.location].compactMap { $0 }
-        let patterns = [
-            "https://[\\w.-]+\\.zoom\\.us/[\\w/?=&-]+",
-            "https://meet\\.google\\.com/[\\w-]+",
-            "https://teams\\.microsoft\\.com/[\\w/?=&-]+",
-            "https?://[^\\s<>]+"
-        ]
-
-        for text in searchTexts {
-            for pattern in patterns {
-                if let range = text.range(of: pattern, options: .regularExpression) {
-                    return URL(string: String(text[range]))
-                }
-            }
-        }
-        return nil
-    }
-
-    func selectDate(_ date: Date) {
-        selectedDay = calendar.dateComponents([.year, .month, .day], from: date)
+    func selectDate(_ date: Date, event: CalendarEventSnapshot? = nil) {
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        followsToday = day == localToday
+        targetEvent = event?.id
+        selectionRevision = UUID()
+        navigationRevision = UUID()
+        guard day != selectedDay else { return }
+        let newMonth = !calendar.isDate(date, equalTo: selectedDate, toGranularity: .month)
+        selectedDay = day
+        fetchTasks.removeValue(forKey: .selectedDate)?.cancel()
+        fetchIDs.removeValue(forKey: .selectedDate)
+        selectedEvents = []
+        loaded.remove(.selectedDate)
         fetchEventsForSelectedDate()
+        if newMonth {
+            loaded.remove(.month)
+            datesWithEvents = []
+            prefetchDatesWithEventsIfNeeded()
+        }
     }
 
-    func fetchEventsForSelectedDate() {
-        guard hasAccess, isEnabled else { return }
+    @discardableResult
+    private func synchronizeDay(_ now: Date) -> Bool {
+        let day = calendar.dateComponents([.year, .month, .day], from: now)
+        guard day != localToday else { return false }
+        localToday = day
+        clockNow = now
+        if followsToday {
+            selectedDay = day
+            navigationRevision = UUID()
+        }
+        invalidateRanges()
+        return true
+    }
+
+    enum EventScope {
+        case today, reminder, selected(UUID), upcoming(Date)
+    }
+
+    func allows(_ event: CalendarEventSnapshot, in scope: EventScope) -> Bool {
+        guard isEnabled, issue == nil, authorization() == .fullAccess else { return false }
+        switch scope {
+        case .today: return summaryEvents.contains(event)
+        case .reminder: return event == reminderEvent && event.startDate > currentTime() && remindersEnabled()
+        case .selected(let revision): return revision == selectionRevision && selectedDateEvents.contains(event)
+        case .upcoming(let date): return upcomingWeekEvents.contains { $0.date == date && $0.events.contains(event) }
+        }
+    }
+
+    private func fetchEventsForSelectedDate() {
+        guard !isTodaySelected, hasAccess, isEnabled else { return }
         let cal = calendar
         let startOfDay = cal.startOfDay(for: selectedDate)
         let endOfDay = cal.date(byAdding: .day, value: 1, to: startOfDay)!
         fetch(.selectedDate, start: startOfDay, end: endOfDay) { [weak self] events in
             guard let self else { return }
-            self.selectedDateEvents = self.visibleEvents(from: events)
+            self.selectedEvents = self.visibleEvents(from: events)
         }
     }
 
     func fetchUpcomingWeekEvents() {
         guard hasAccess, isEnabled else { return }
         let cal = calendar
-        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date()))!
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: currentTime()))!
         let weekEnd = cal.date(byAdding: .day, value: lookaheadDays, to: tomorrow)!
         fetch(.upcoming, start: tomorrow, end: weekEnd) { [weak self] allEvents in
             guard let self else { return }
@@ -528,7 +679,6 @@ final class CalendarManager: ObservableObject {
                 }
             }
             self.upcomingWeekEvents = eventsByDay.keys.sorted().map { (date: $0, events: eventsByDay[$0] ?? []) }
-            self.prefetchDatesWithEventsIfNeeded()
         }
     }
 
@@ -559,7 +709,10 @@ final class CalendarManager: ObservableObject {
     }
 
     private func canPublish(_ query: Query, id: UUID, generation: UUID) -> Bool {
-        isEnabled && hasAccess && requestGeneration == generation && fetchIDs[query] == id
+        guard isEnabled, hasAccess, requestGeneration == generation, fetchIDs[query] == id else { return false }
+        // A system permission change can precede the next activation notification.
+        refreshAccessStatus()
+        return hasAccess
     }
 
     private func finishFetch(_ query: Query) {
@@ -568,13 +721,14 @@ final class CalendarManager: ObservableObject {
     }
 
     private func fetch(_ query: Query, start: Date, end: Date, apply: @escaping @MainActor ([CalendarEventSnapshot]) -> Void) {
-        guard hasLoadedCalendars else { return }
+        guard issue == nil else { return }
         let generation = requestGeneration
         let id = beginFetch(query)
         fetchTasks[query] = Task { [weak self, service] in
             let events = await service.events(start: start, end: end)
             guard !Task.isCancelled, let self, self.canPublish(query, id: id, generation: generation) else { return }
             self.finishFetch(query)
+            self.loaded.insert(query)
             apply(events)
         }
     }
@@ -587,28 +741,43 @@ final class CalendarManager: ObservableObject {
 
     private func refreshEventsAfterPreferenceChange() {
         guard hasAccess, isEnabled else { return }
+        invalidateRanges()
         fetchTodayEvents()
-        fetchEventsForSelectedDate()
-        fetchUpcomingWeekEvents()
-        prefetchDatesWithEventsIfNeeded()
     }
 
     private func clearEvents() {
         hasLoadedCalendars = false
         calendarSourceGroups = []
-        clearEventRanges()
+        discardUndo()
+        clearReminders()
+        invalidateRanges()
     }
 
-    private func clearEventRanges() {
+    private func invalidateRanges() {
+        for query in [Query.today, .selectedDate, .upcoming, .month] {
+            fetchTasks.removeValue(forKey: query)?.cancel()
+            fetchIDs.removeValue(forKey: query)
+        }
+        selectionRevision = UUID()
+        targetEvent = nil
+        if let reminderEvent { interruptedReminder = reminderEvent.id }
+        reminderEvent = nil
+        if issue == .noSelection || issue == .noCalendars {
+            clearReminders()
+        } else if let interruptedReminder, !isCalendarEnabled(interruptedReminder.calendar) {
+            dismissCurrentReminder()
+        }
+        snoozedUntil = snoozedUntil.filter { isCalendarEnabled($0.key.calendar) }
+        reminderCandidates = []
+        loaded.removeAll()
         todayEvents = []
         nextEvent = nil
         currentEvent = nil
-        ignoreReminder()
-        selectedDateEvents = []
+        selectedEvents = []
         upcomingWeekEvents = []
         datesWithEvents = []
-        preEventTask?.cancel()
-        preEventTask = nil
+        boundaryTask?.cancel()
+        boundaryTask = nil
     }
 
     private func visibleEvents(from events: [CalendarEventSnapshot]) -> [CalendarEventSnapshot] {
@@ -621,13 +790,12 @@ final class CalendarManager: ObservableObject {
     }
 
     private func changeDisplayedMonth(by offset: Int) {
-        if let updated = calendar.date(byAdding: .month, value: offset, to: displayedMonthStart) {
-            displayedMonth = calendar.dateComponents([.year, .month], from: updated)
+        if let updated = calendar.date(byAdding: .month, value: offset, to: selectedDate) {
+            selectDate(updated)
         }
     }
 
     deinit {
-        snoozeTask?.cancel()
         let clockToken = clockRefreshToken
         fetchTasks.values.forEach { $0.cancel() }
         let token = refreshToken
@@ -636,7 +804,7 @@ final class CalendarManager: ObservableObject {
             (scheduler ?? .shared).unregister(token)
             (scheduler ?? .shared).unregister(clockToken)
         }
-        preEventTask?.cancel()
+        boundaryTask?.cancel()
         notifications.removeObserver(self)
     }
 }

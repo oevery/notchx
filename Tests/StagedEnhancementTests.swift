@@ -37,8 +37,11 @@ final class StagedEnhancementTests: XCTestCase {
             XCTAssertEqual(state.activeModule, .builtIn(.teleprompter))
             XCTAssertEqual(state.pendingIslandEvents, [.calendarReminder, .notification])
             state.viewPendingEvent(.calendarReminder)
-            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.calendar)))
-            XCTAssertEqual(state.pendingIslandEvents, [.notification])
+            XCTAssertEqual(state.pendingIslandEvents, [.calendarReminder, .notification])
+            XCTAssertEqual(state.activeModule, .builtIn(.teleprompter))
+            state.viewPendingEvent(.notification)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.notifications)))
+            XCTAssertEqual(state.pendingIslandEvents, [.calendarReminder])
             state.releasePresentationHold(for: .builtIn(.teleprompter))
         }
     }

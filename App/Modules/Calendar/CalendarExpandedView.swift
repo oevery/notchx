@@ -1,577 +1,400 @@
 import SwiftUI
 
 struct CalendarExpandedView: View {
-    @ObservedObject private var manager = CalendarManager.shared
-    @EnvironmentObject var appState: AppState
+    @ObservedObject var manager = CalendarManager.shared
+    @EnvironmentObject private var appState: AppState
     @Environment(\.islandPresentationState) private var presentationState
+    @Environment(\.islandContentActive) private var active
+    @State private var bannerHeight: CGFloat = 0
+    @State private var expanded: CalendarEventSnapshot.ID?
+    @FocusState private var focusedDate: Date?
+
+    private enum AgendaAnchor: Hashable {
+        case start
+        case day(Date)
+        case event(CalendarEventSnapshot.ID)
+    }
 
     private var calendar: Calendar { manager.calendar }
-    @State private var reminderHeight = BasicControlSize.small.islandHeight
-    private let reminderSpacing: CGFloat = 6
 
     var body: some View {
         Group {
             if (presentationState ?? appState.currentState) == .fullExpanded {
                 GeometryReader { page in
-                    let reserved = manager.reminderEvent == nil ? 0 : reminderHeight + reminderSpacing
-                    let metrics = calendarGridMetrics(for: page.size.height - reserved)
-                    if metrics.scrollsTogether {
-                        StableScrollView(showsIndicators: false) { fullExpandedCalendar(metrics) }
-                    } else {
-                        fullExpandedCalendar(metrics)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: reminderSpacing) {
-                    reminderRow
-                    mediumExpandedSummary
-                }
-            }
-        }
-        .onAppear { manager.updateClock() }
-    }
-
-    @ViewBuilder private var reminderRow: some View {
-        if let reminder = manager.reminderEvent {
-            HStack {
-                Text(reminder.title ?? L10n.text("Meeting reminder")).font(IslandTypography.secondary).lineLimit(1)
-                Spacer()
-                Button(L10n.text("Snooze up to 5 min")) { manager.snoozeReminder() }
-                Button(L10n.text("Ignore this reminder")) { manager.ignoreReminder() }
-            }
-            .buttonStyle(IslandButtonStyle(.secondary))
-            .basicControlSize(.small)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { reminderHeight = $0 }
-        }
-    }
-
-    // MARK: - Medium Expanded (Previous Behavior)
-
-    private var mediumExpandedSummary: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(headerDate)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
-                Text(manager.todayEvents.count == 1 ? L10n.text("1 event") : L10n.format("%d events", manager.todayEvents.count))
-                    .font(.system(size: 11))
-                    .foregroundStyle(IslandPalette.secondary)
-            }
-
-            Group {
-                if let event = manager.featuredEvent {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(cgColor: event.calendar.color))
-                            .frame(width: 8, height: 8)
-
-                        Text(event.title ?? "")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-
-                        Spacer()
-
-                        if let countdown = manager.featuredCountdown {
-                            Text(countdown)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(IslandPalette.secondary)
-                        }
-
-                        if let url = manager.joinURL(for: event) {
-                            Button(action: { appState.openExternalURL(url, for: .calendar) }) {
-                                Text("Join")
-                                    .font(IslandTypography.metadata)
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.blue)
-                                    .cornerRadius(4)
+                    let days = gridDays
+                    let header = hasBanner ? bannerHeight : 0
+                    let ideal = header + 46 + CGFloat(days.count / 7) * 24
+                    let combined = page.size.height < header + 46 + FullExpandedLayout.minimumReadingHeight
+                    ScrollViewReader { scroll in
+                        Group {
+                            if combined {
+                                StableScrollView(showsIndicators: false) {
+                                    pageContent(width: page.size.width, days: days, combined: true)
+                                }
+                            } else {
+                                pageContent(width: page.size.width, days: days, combined: false)
                             }
-                            .buttonStyle(IslandButtonStyle())
+                        }
+                        .islandReadingSize(CGSize(width: page.size.width, height: ideal))
+                        .onChange(of: manager.selectionRevision) { _, _ in expanded = nil }
+                        .onChange(of: manager.navigationRevision, initial: true) { previous, revision in
+                            guard active else { return }
+                            if !combined || (previous != revision && manager.targetEvent == nil) {
+                                scroll.scrollTo(AgendaAnchor.day(manager.selectedDate))
+                            }
+                        }
+                        // Reloading the catalog can rebuild the agenda while the month stays mounted.
+                        .onChange(of: manager.selectionLoaded ? manager.navigationRevision : nil, initial: true) { _, revision in
+                            guard revision != nil, active else { return }
+                            if combined && manager.targetEvent == nil { return }
+                            let target = manager.targetEvent ?? (manager.isTodaySelected ? (manager.currentEvent ?? manager.nextEvent)?.id : nil)
+                            if let target, manager.selectedDateEvents.contains(where: { $0.id == target }) {
+                                scroll.scrollTo(AgendaAnchor.event(target), anchor: .top)
+                            } else if !combined {
+                                scroll.scrollTo(AgendaAnchor.start, anchor: .top)
+                            }
                         }
                     }
+                }
+            } else if let reminder = manager.reminderEvent {
+                CalendarReminderView(manager: manager, event: reminder, inline: false)
+                    .padding(.trailing, appState.pendingIslandEvents.isEmpty ? 0 : Constants.islandControlHeight + 4)
+            } else if let issue = manager.issue {
+                CalendarAccessView(issue: issue)
+            } else if let event = manager.featuredEvent {
+                HStack {
+                    Text(event.displayTitle).lineLimit(1)
+                    Spacer()
+                    Text(event.countdown(at: manager.clockNow) ?? L10n.text("All Day"))
+                        .font(IslandTypography.secondary)
+                    CalendarEventActions(manager: manager, event: event, scope: .today, links: CalendarEventLinks(event))
+                }
+            } else if let message = manager.todayMessage {
+                Text(message).font(IslandTypography.secondary)
+            }
+        }
+        .onChange(of: active, initial: true) { _, visible in
+            if visible { manager.refreshVisibleContent() }
+        }
+    }
+
+    private var hasBanner: Bool { manager.reminderEvent != nil || manager.hiddenCalendar != nil }
+
+    private func pageContent(width: CGFloat, days: [Date?], combined: Bool) -> some View {
+        let usable = max(0, width - 42)
+        return VStack(alignment: .leading, spacing: 0) {
+            if hasBanner {
+                VStack(spacing: 4) {
+                    if let reminder = manager.reminderEvent {
+                        CalendarReminderView(manager: manager, event: reminder, inline: true)
+                    }
+                    if let hidden = manager.hiddenCalendar {
+                        HStack {
+                            Text(L10n.format("All events in “%@” are hidden.", hidden.title))
+                                .font(IslandTypography.secondary).lineLimit(2)
+                            Spacer()
+                            Button("Undo") { manager.undoHide() }
+                            Button("Manage calendars…") { CalendarAccessView.showSettings(from: appState) }
+                        }
+                        .buttonStyle(IslandButtonStyle(.secondary))
+                    }
+                }
+                .padding(.bottom, 6)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { bannerHeight = $0 }
+            }
+            HStack(alignment: .top, spacing: 10) {
+                monthPanel(days, combined: combined)
+                    .frame(width: usable * 0.31)
+                divider
+                if let issue = manager.issue {
+                    columnScroll(combined) { CalendarAccessView(issue: issue).padding(.vertical, 8) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Text("No more events today")
-                        .font(.system(size: 12))
-                        .foregroundStyle(IslandPalette.secondary)
+                    agenda(combined: combined).frame(width: usable * 0.41)
+                    divider
+                    upcoming(combined: combined).frame(width: usable * 0.28)
                 }
             }
         }
+        .basicControlSize(.small)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Full Expanded (Calendar Grid + Events + Upcoming)
-
-    private func fullExpandedCalendar(_ metrics: CalendarGridMetrics) -> some View {
-        VStack(alignment: .leading, spacing: reminderSpacing) {
-            reminderRow
-            HStack(alignment: .top, spacing: 0) {
-                calendarGridPanel(metrics)
-                panelDivider
-                eventsPanel(scrollsTogether: metrics.scrollsTogether)
-                    .padding(.horizontal, 12)
-                panelDivider
-                upcomingPanel(scrollsTogether: metrics.scrollsTogether)
-                    .padding(.leading, 12)
-            }
-        }
+    private var divider: some View {
+        Rectangle().fill(IslandPalette.separator).frame(width: 1)
     }
-
-    private var panelDivider: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.08))
-            .frame(width: 1)
-            .padding(.vertical, 4)
-    }
-
-    // MARK: - Calendar Grid (Left)
 
     @ViewBuilder
-    private func panelRows<Rows: View>(scrollsTogether: Bool, @ViewBuilder rows: () -> Rows) -> some View {
-        if scrollsTogether {
-            rows()
-        } else {
+    private func columnScroll<Rows: View>(_ combined: Bool, @ViewBuilder rows: () -> Rows) -> some View {
+        if combined { rows() }
+        else {
             StableScrollView(showsIndicators: false) { rows() }
                 .islandLocalGestures()
                 .scrollBounceBehavior(.basedOnSize)
         }
     }
 
-    private func calendarGridPanel(_ metrics: CalendarGridMetrics) -> some View {
-        VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
-            HStack(spacing: 6) {
-                monthButton(icon: "chevron.left") {
-                    manager.showPreviousMonth()
-                }
-
-                Text(monthTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white)
-
-                Spacer(minLength: 4)
-
-                if !isCurrentMonthVisible {
-                    Button("Today") {
-                        manager.resetDisplayedMonthToCurrent()
-                        manager.selectDate(Date())
-                    }
-                    .buttonStyle(IslandButtonStyle())
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.label)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.1))
-                    .clipShape(Capsule())
-                }
-
-                monthButton(icon: "chevron.right") {
-                    manager.showNextMonth()
-                }
-            }
-            .frame(height: metrics.headerHeight)
-
-            LazyVGrid(columns: dayColumns, spacing: metrics.gridSpacing) {
-                ForEach(Array(orderedWeekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol)
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.secondary)
-                        .frame(maxWidth: .infinity, minHeight: metrics.weekdayHeight)
-                }
-            }
-
-            panelRows(scrollsTogether: metrics.scrollsTogether) {
-                LazyVGrid(columns: dayColumns, spacing: metrics.gridSpacing) {
-                    ForEach(Array(gridDays.enumerated()), id: \.offset) { _, day in
-                        if let date = day {
-                            dayCell(for: date, height: metrics.dayCellHeight)
-                        } else {
-                            Color.clear
-                                .frame(height: metrics.dayCellHeight)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    private func format(_ date: Date, _ template: String) -> String {
+        CalendarPresentation.formatted(date, template: template, timeZone: calendar.timeZone)
     }
 
-    // MARK: - Events Panel (Right)
-
-    private func eventsPanel(scrollsTogether: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                IslandSectionHeading(title: Text(selectedDateTitle))
-
-                Spacer()
-
-                Text(eventCountLabel)
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.tertiary)
-            }
-            .padding(.bottom, 8)
-
-            if manager.selectedDateEvents.isEmpty {
-                Spacer()
-                Text("No events")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(IslandPalette.tertiary)
-                    .frame(maxWidth: .infinity)
-                Spacer()
-            } else {
-                panelRows(scrollsTogether: scrollsTogether) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(manager.selectedDateEvents.enumerated()), id: \.offset) { _, event in
-                            calendarEventRow(event)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    // MARK: - Upcoming Panel (Right)
-
-    private func upcomingPanel(scrollsTogether: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            IslandSectionHeading(title: Text("Upcoming"))
-                .padding(.bottom, 8)
-
-            if manager.upcomingWeekEvents.isEmpty {
-                Spacer()
-                Text("Nothing this week")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(IslandPalette.tertiary)
-                    .frame(maxWidth: .infinity)
-                Spacer()
-            } else {
-                panelRows(scrollsTogether: scrollsTogether) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(manager.upcomingWeekEvents.enumerated()), id: \.offset) { _, group in
-                            upcomingDaySection(date: group.date, events: group.events)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func upcomingDaySection(date: Date, events: [CalendarEventSnapshot]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(upcomingDayLabel(for: date))
-                .font(IslandTypography.metadata)
-                .foregroundStyle(IslandPalette.secondary)
-
-            ForEach(Array(events.prefix(3).enumerated()), id: \.offset) { _, event in
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color(cgColor: event.calendar.color))
-                        .frame(width: 2, height: 14)
-
-                    Text(event.title ?? L10n.text("Untitled"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(IslandPalette.secondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-
-                    if event.isAllDay {
-                        Text("All Day")
-                            .font(IslandTypography.metadata)
-                            .foregroundStyle(IslandPalette.tertiary)
-                    } else {
-                        Text(CalendarPresentation.formatted(event.startDate, template: "jmm"))
-                            .font(IslandTypography.metadata)
-                            .foregroundStyle(IslandPalette.tertiary)
-                    }
-                }
-            }
-
-            if events.count > 3 {
-                Text("+\(events.count - 3) more")
-                    .font(IslandTypography.metadata)
-                    .foregroundStyle(IslandPalette.tertiary)
-                    .padding(.leading, 8)
-            }
-        }
-    }
-
-    private func upcomingDayLabel(for date: Date) -> String {
-        if calendar.isDateInTomorrow(date) {
-            return L10n.text("Tomorrow")
-        }
-        return Self.upcomingDayFormatter.string(from: date)
-    }
-
-    private func calendarEventRow(_ event: CalendarEventSnapshot) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color(cgColor: event.calendar.color))
-                .frame(width: 3, height: 28)
-                .padding(.top, 4)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title ?? L10n.text("Untitled"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(IslandPalette.label)
-                    .lineLimit(1)
-
-                if event.isAllDay {
-                    Text("All Day")
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.tertiary)
-                } else {
-                    Text(CalendarPresentation.timeRange(start: event.startDate, end: event.endDate))
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.tertiary)
-                }
-
-                if let location = event.location, !location.isEmpty {
-                    Text(location)
-                        .font(IslandTypography.metadata)
-                        .foregroundStyle(IslandPalette.tertiary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 4) {
-                if let url = manager.joinURL(for: event) {
-                    Button { appState.openExternalURL(url, for: .calendar) } label: {
-                        eventActionIcon("video.fill")
-                    }
-                    .buttonStyle(IslandButtonStyle())
-                    .help("Open meeting link")
-
-                    Button { copy(url: url) } label: {
-                        eventActionIcon("doc.on.doc")
-                    }
-                    .buttonStyle(IslandButtonStyle())
-                    .help("Copy meeting link")
-                }
-
-                Button { manager.hideCalendar(for: event) } label: {
-                    eventActionIcon("eye.slash")
-                }
-                .buttonStyle(IslandButtonStyle())
-                .help("Hide this calendar")
-            }
-            .padding(.top, 4)
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(isEventActive(event) ? 0.06 : 0))
-        )
-    }
-
-    private func isEventActive(_ event: CalendarEventSnapshot) -> Bool {
-        let now = Date()
-        return !event.isAllDay && event.startDate <= now && event.endDate > now
-    }
-
-    private func eventActionIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(IslandTypography.metadata)
-            .foregroundStyle(IslandPalette.label)
-            .frame(width: 24, height: 24)
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-    }
-
-    private func copy(url: URL) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
-
-    // MARK: - Day Cell
-
-    private func dayCell(for date: Date, height: CGFloat) -> some View {
-        let dayNumber = calendar.component(.day, from: date)
-        let isToday = calendar.isDateInToday(date)
-        let isSelected = calendar.isDate(date, inSameDayAs: manager.selectedDate)
-        let isInDisplayedMonth = calendar.isDate(date, equalTo: manager.displayedMonthStart, toGranularity: .month)
-        let hasEvents = manager.hasEvents(on: date)
-        let indicatorSize = height >= 18 ? CGFloat(4) : CGFloat(3)
-        let contentSpacing = height >= 18 ? CGFloat(2) : CGFloat(1)
-
-        return Button {
-            manager.selectDate(date)
-        } label: {
-            VStack(spacing: contentSpacing) {
-                Text("\(dayNumber)")
-                    .font(.system(size: 11, weight: isToday || isSelected ? .semibold : .regular))
-                    .foregroundColor(dayForeground(isInDisplayedMonth: isInDisplayedMonth, isToday: isToday, isSelected: isSelected))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-
-                Circle()
-                    .fill(hasEvents && isInDisplayedMonth ? Color.white.opacity(0.4) : Color.clear)
-                    .frame(width: indicatorSize, height: indicatorSize)
-            }
-            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(dayCellBackground(isToday: isToday, isSelected: isSelected))
-            )
-        }
-        .buttonStyle(IslandButtonStyle())
-    }
-
-    private func dayForeground(isInDisplayedMonth: Bool, isToday: Bool, isSelected: Bool) -> Color {
-        if !isInDisplayedMonth {
-            return .white.opacity(0.25)
-        }
-        if isSelected || isToday {
-            return .white
-        }
-        return .white.opacity(0.9)
-    }
-
-    private func dayCellBackground(isToday: Bool, isSelected: Bool) -> Color {
-        if isSelected {
-            return Color.blue.opacity(0.4)
-        }
-        if isToday {
-            return Color.white.opacity(0.12)
-        }
-        return .clear
-    }
-
-    private func monthButton(icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(IslandTypography.metadata)
-                .foregroundStyle(IslandPalette.primary)
-                .frame(width: 20, height: 20)
-                .background(Color.white.opacity(0.08))
-                .clipShape(Circle())
-        }
-        .buttonStyle(IslandButtonStyle())
-    }
-
-    // MARK: - Helpers
-
-    private var selectedDateTitle: String {
-        if calendar.isDateInToday(manager.selectedDate) {
-            return L10n.text("Today")
-        }
-        if calendar.isDateInYesterday(manager.selectedDate) {
-            return L10n.text("Yesterday")
-        }
-        if calendar.isDateInTomorrow(manager.selectedDate) {
-            return L10n.text("Tomorrow")
-        }
-        return Self.selectedDateFormatter.string(from: manager.selectedDate)
-    }
-
-    private var eventCountLabel: String {
-        let count = manager.selectedDateEvents.count
-        if count == 0 { return "" }
-        return count == 1 ? L10n.text("1 event") : L10n.format("%d events", count)
-    }
-
-    private var monthTitle: String {
-        Self.monthTitleFormatter.string(from: manager.displayedMonthStart)
-    }
-
-    private var isCurrentMonthVisible: Bool {
-        calendar.isDate(manager.displayedMonthStart, equalTo: Date(), toGranularity: .month)
-    }
-
-    private var orderedWeekdaySymbols: [String] {
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        let firstIndex = max(0, calendar.firstWeekday - 1)
-        return Array(symbols[firstIndex...] + symbols[..<firstIndex])
-    }
+    // MARK: - Month
 
     private var gridDays: [Date?] {
-        guard let monthInterval = calendar.dateInterval(of: .month, for: manager.displayedMonthStart),
-              let dayCount = calendar.range(of: .day, in: .month, for: monthInterval.start)?.count else {
-            return []
+        let start = manager.displayedMonthStart
+        let padding = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
+        let count = calendar.range(of: .day, in: .month, for: start)?.count ?? 0
+        var days = [Date?](repeating: nil, count: padding)
+        for index in 0..<count {
+            days.append(calendar.date(byAdding: .day, value: index, to: start))
         }
-
-        let firstWeekdayOfMonth = calendar.component(.weekday, from: monthInterval.start)
-        let leadingPadding = (firstWeekdayOfMonth - calendar.firstWeekday + 7) % 7
-
-        var days: [Date?] = Array(repeating: nil, count: leadingPadding)
-        for offset in 0..<dayCount {
-            if let date = calendar.date(byAdding: .day, value: offset, to: monthInterval.start) {
-                days.append(date)
-            }
-        }
-
-        while days.count % 7 != 0 {
-            days.append(nil)
-        }
+        while days.count % 7 != 0 { days.append(nil) }
         return days
     }
 
-    private var dayColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: 7)
+    private func monthPanel(_ days: [Date?], combined: Bool) -> some View {
+        var localized = calendar
+        localized.locale = L10n.locale
+        let symbols = localized.veryShortStandaloneWeekdaySymbols
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 2), count: 7)
+        return VStack(spacing: 4) {
+            HStack(spacing: 2) {
+                Button { manager.showPreviousMonth() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel(Text("Previous month"))
+                Text(format(manager.displayedMonthStart, "MMMyyyy"))
+                    .font(IslandTypography.heading).lineLimit(1).minimumScaleFactor(0.85)
+                Button { manager.showNextMonth() } label: { Image(systemName: "chevron.right") }
+                    .accessibilityLabel(Text("Next month"))
+                Spacer(minLength: 0)
+                Button("Today") { manager.selectToday() }
+                    .buttonStyle(IslandButtonStyle(.secondary))
+                    .fixedSize()
+            }
+            .buttonStyle(IslandButtonStyle(.icon))
+            LazyVGrid(columns: columns, spacing: 0) {
+                ForEach(0..<7, id: \.self) { offset in
+                    Text(symbols[(offset + calendar.firstWeekday - 1) % 7])
+                        .font(IslandTypography.metadata)
+                        .foregroundStyle(IslandPalette.secondary)
+                }
+            }
+            columnScroll(combined) {
+                LazyVGrid(columns: columns, spacing: 2) {
+                    ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                        if let day { dayCell(day).id(AgendaAnchor.day(day)) }
+                        else { Color.clear.frame(height: 22) }
+                    }
+                }
+            }
+        }
     }
 
-    private var calendarRowCount: Int {
-        max(1, gridDays.count / 7)
+    private func dayCell(_ day: Date) -> some View {
+        let today = calendar.isDate(day, inSameDayAs: manager.clockNow)
+        let selected = calendar.isDate(day, inSameDayAs: manager.selectedDate)
+        let hasEvents = manager.hasEvents(on: day)
+        let state = manager.loaded.contains(.month) ? (hasEvents ? L10n.text("Has events") : L10n.text("No events"))
+            : (manager.issue?.message ?? L10n.text("Fetching events…"))
+        return Button { manager.selectDate(day) } label: {
+            Text(verbatim: String(calendar.component(.day, from: day)))
+                .font(.system(size: 11, weight: today || selected ? .semibold : .regular))
+                .padding(.bottom, 3)
+                .frame(maxWidth: .infinity, minHeight: 22)
+                .overlay(alignment: .bottom) {
+                    if hasEvents { Circle().frame(width: 3, height: 3).padding(.bottom, 2) }
+                }
+                .overlay {
+                    if today { RoundedRectangle(cornerRadius: 6).strokeBorder(IslandPalette.primary, lineWidth: 1) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IslandButtonStyle(.quiet, selected: selected))
+        .accessibilityLabel(Text(format(day, "yMMMMdEEEE")))
+        .accessibilityValue(Text([today ? L10n.text("Today") : nil, state].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .focused($focusedDate, equals: day)
+        .onMoveCommand { direction in
+            let offset: Int
+            switch direction {
+            case .left: offset = -1
+            case .right: offset = 1
+            case .up: offset = -7
+            case .down: offset = 7
+            @unknown default: return
+            }
+            if let date = calendar.date(byAdding: .day, value: offset, to: day) {
+                manager.selectDate(date)
+                focusedDate = date
+            }
+        }
+        .onKeyPress("t") {
+            manager.selectToday()
+            focusedDate = manager.selectedDate
+            return .handled
+        }
     }
 
-    private func calendarGridMetrics(for availableHeight: CGFloat) -> CalendarGridMetrics {
-        let headerHeight: CGFloat = 22
-        let weekdayHeight: CGFloat = 12
-        let sectionSpacing: CGFloat = 5
-        let gridSpacing: CGFloat = 3
-        let verticalPadding: CGFloat = 2
-        let rowCount = CGFloat(calendarRowCount)
-        let totalSpacing = (sectionSpacing * 2) + (gridSpacing * max(0, rowCount - 1))
-        let usableHeight = max(0, availableHeight - headerHeight - weekdayHeight - totalSpacing - verticalPadding)
-        let dayCellHeight = max(14, floor(usableHeight / rowCount))
+    // MARK: - Selected date
 
-        return CalendarGridMetrics(
-            headerHeight: headerHeight,
-            weekdayHeight: weekdayHeight,
-            sectionSpacing: sectionSpacing,
-            gridSpacing: gridSpacing,
-            dayCellHeight: dayCellHeight,
-            scrollsTogether: availableHeight < headerHeight + weekdayHeight + 2 * sectionSpacing + FullExpandedLayout.minimumReadingHeight
-        )
+    private func agenda(combined: Bool) -> some View {
+        let events = manager.selectedDateEvents
+        let title = manager.isTodaySelected ? L10n.text("Today") + " · " + format(manager.selectedDate, "MMMd")
+            : format(manager.selectedDate, "EEEMMMd")
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                IslandSectionHeading(title: Text(title))
+                Spacer(minLength: 0)
+                if manager.refreshingSelection {
+                    ProgressView().controlSize(.mini).accessibilityLabel(Text("Fetching events…"))
+                }
+                if manager.selectionLoaded && !events.isEmpty {
+                    Text(events.count == 1 ? L10n.text("1 event") : L10n.format("%d events", events.count))
+                        .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+                }
+            }
+            .frame(minHeight: 24)
+            columnScroll(combined) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !combined { Color.clear.frame(height: 0).id(AgendaAnchor.start) }
+                    if !manager.selectionLoaded {
+                        status(L10n.text("Fetching events…"))
+                    } else if events.isEmpty {
+                        status(L10n.text("No events on this day"))
+                    } else {
+                        ForEach(events.filter(\.isAllDay) + events.filter { !$0.isAllDay }) { event in
+                            CalendarAgendaRow(manager: manager, event: event, revision: manager.selectionRevision,
+                                              expanded: $expanded)
+                                .id(AgendaAnchor.event(event.id))
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    private var headerDate: String {
-        CalendarPresentation.formatted(Date(), template: "EEEE MMMM d")
+    private func status(_ message: String) -> some View {
+        Text(message).font(IslandTypography.secondary)
+            .foregroundStyle(IslandPalette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private static var monthTitleFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.locale
-        formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
-        return formatter
+    // MARK: - Upcoming
+
+    private func upcoming(combined: Bool) -> some View {
+        let days = manager.lookaheadDays
+        return VStack(alignment: .leading, spacing: 6) {
+            IslandSectionHeading(title: Text(days == 1 ? L10n.text("Tomorrow") : L10n.format("Next %d days", days)))
+                .frame(minHeight: 24)
+            columnScroll(combined) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !manager.loaded.contains(.upcoming) {
+                        status(L10n.text("Fetching events…"))
+                    } else if manager.upcomingWeekEvents.isEmpty {
+                        status(days == 1 ? L10n.text("No events tomorrow") : L10n.format("No events in the next %d days", days))
+                    } else {
+                        ForEach(manager.upcomingWeekEvents, id: \.date) { group in
+                            upcomingDay(group.date, events: group.events)
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    private static var selectedDateFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.locale
-        formatter.setLocalizedDateFormatFromTemplate("EEE, d MMM")
-        return formatter
+    private func upcomingTime(_ event: CalendarEventSnapshot, on date: Date) -> String {
+        if event.isAllDay { return L10n.text("All Day") }
+        if event.startDate < date { return L10n.text("Continues") }
+        return format(event.startDate, "jmm")
     }
 
-    private static var upcomingDayFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.locale
-        formatter.setLocalizedDateFormatFromTemplate("EEEE, d MMM")
-        return formatter
+    private func upcomingDay(_ date: Date, events: [CalendarEventSnapshot]) -> some View {
+        let selected = calendar.isDate(date, inSameDayAs: manager.selectedDate)
+        let title = calendar.isDateInTomorrow(date) ? L10n.text("Tomorrow") + " · " + format(date, "Md") : format(date, "EEEMMMd")
+        return VStack(alignment: .leading, spacing: 3) {
+            Button { manager.selectDate(date) } label: {
+                HStack {
+                    Text(title).font(IslandTypography.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(IslandTypography.metadata)
+                }
+                .padding(3).contentShape(Rectangle())
+            }
+            .buttonStyle(IslandButtonStyle(.row, selected: selected))
+            .accessibilityLabel(Text(format(date, "yMMMMdEEEE")))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            ForEach(events.prefix(3)) { event in
+                Button {
+                    guard manager.allows(event, in: .upcoming(date)) else { return }
+                    manager.selectDate(date, event: event)
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(Color(cgColor: event.calendar.color)).frame(width: 5, height: 5)
+                        Text(upcomingTime(event, on: date))
+                            .monospacedDigit().foregroundStyle(IslandPalette.secondary).fixedSize()
+                        Text(event.displayTitle).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .font(IslandTypography.metadata)
+                    .frame(minHeight: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(IslandButtonStyle(.row))
+                .accessibilityLabel(Text(event.displayTitle + ", " + event.timeLabel(calendar: calendar)))
+            }
+            if events.count > 3 {
+                Button(L10n.format("%d more", events.count - 3)) { manager.selectDate(date) }
+                    .accessibilityLabel(Text(L10n.format("%d more events on %@", events.count - 3, format(date, "yMMMMdEEEE"))))
+                    .buttonStyle(IslandButtonStyle())
+                    .font(IslandTypography.metadata)
+            }
+        }
     }
 }
 
-private struct CalendarGridMetrics {
-    let headerHeight: CGFloat
-    let weekdayHeight: CGFloat
-    let sectionSpacing: CGFloat
-    let gridSpacing: CGFloat
-    let dayCellHeight: CGFloat
-    let scrollsTogether: Bool
+private struct CalendarAgendaRow: View {
+    @ObservedObject var manager: CalendarManager
+    let event: CalendarEventSnapshot
+    let revision: UUID
+    @Binding var expanded: CalendarEventSnapshot.ID?
+
+    var body: some View {
+        let links = CalendarEventLinks(event)
+        let open = expanded == event.id
+        let active = !event.isAllDay && event.startDate <= manager.clockNow && event.endDate > manager.clockNow
+        let ended = event.endDate <= manager.clockNow
+        let time = event.timeLabel(calendar: manager.calendar)
+        let countdown = active || event == manager.nextEvent ? event.countdown(at: manager.clockNow) : nil
+        HStack(alignment: .top, spacing: 4) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(cgColor: event.calendar.color)).frame(width: 3)
+            Button {
+                guard manager.allows(event, in: .selected(revision)) else { return }
+                expanded = open ? nil : event.id
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.displayTitle)
+                        .font(IslandTypography.secondary).fontWeight(.medium)
+                        .foregroundStyle(ended ? IslandPalette.secondary : IslandPalette.primary)
+                        .lineLimit(open ? nil : 2)
+                    Text([time, countdown].compactMap { $0 }.joined(separator: " · "))
+                        .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+                    if open {
+                        Text(CalendarPresentation.formatted(event.startDate, template: "yMMMMdEEEE", timeZone: manager.calendar.timeZone))
+                        Text([event.calendar.sourceTitle, event.calendar.title].joined(separator: " · "))
+                        if let location = event.location, !location.isEmpty { Text(location) }
+                        if let url = links.meeting { Text(url.absoluteString) }
+                        if let url = links.webpage { Text(url.absoluteString) }
+                    }
+                }
+                .font(IslandTypography.metadata)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(IslandButtonStyle(.row))
+            .accessibilityHint(Text(open ? L10n.text("Collapse event") : L10n.text("Show event details")))
+            CalendarEventActions(manager: manager, event: event, scope: .selected(revision), links: links)
+        }
+        .padding(4)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(active ? IslandPalette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+    }
 }

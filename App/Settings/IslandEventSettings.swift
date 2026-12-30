@@ -43,14 +43,27 @@ struct PendingIslandEventsMenu: View {
     @EnvironmentObject private var appState: AppState
     var body: some View {
         if !appState.pendingIslandEvents.isEmpty {
-            IslandMenuButton(label: L10n.text("Pending island events"), symbol: "bell.badge.fill", module: nil,
-                items: appState.pendingIslandEvents.map { event in
-                    IslandMenuItem(title: L10n.text(event.title)) { appState.viewPendingEvent(event) }
-                }, usesSharedBezel: false)
-            .basicControlSize(.small)
-            .fixedSize()
-            .help("View reminders without interrupting the current activity")
+            PendingEventButton(calendar: appState.calendarManager)
         }
+    }
+}
+
+private struct PendingEventButton: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var calendar: CalendarManager
+
+    var body: some View {
+        IslandMenuButton(label: L10n.text("Pending island events"), symbol: "bell.badge.fill", module: nil,
+            items: appState.pendingIslandEvents.map { event in
+                let reminder = calendar.reminderEvent?.id
+                return IslandMenuItem(title: L10n.text(event.title), isEnabled: event != .calendarReminder || reminder != nil) {
+                    guard event != .calendarReminder || reminder == calendar.reminderEvent?.id else { return }
+                    appState.viewPendingEvent(event)
+                }
+            }, usesSharedBezel: false)
+        .basicControlSize(.small)
+        .fixedSize()
+        .help("View reminders without interrupting the current activity")
     }
 }
 
