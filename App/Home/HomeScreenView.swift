@@ -1,67 +1,28 @@
 import SwiftUI
 
-struct HomeScreenView: View {
+struct HomeColumns {
+    static let spacing: CGFloat = 10
     let panels: [HomePanel]
-    let weatherPreferences: WeatherPreferences
     let availableWidth: CGFloat
 
-    private let spacing: CGFloat = 14
-
-    private var stacked: Bool {
-        guard !panels.isEmpty else { return false }
-        let required = panels.reduce(CGFloat.zero) { $0 + $1.minimumWidth }
-        return availableWidth < required + CGFloat(panels.count - 1) * (2 * spacing + 1)
+    private var usable: CGFloat {
+        max(0, availableWidth - CGFloat(max(0, panels.count - 1)) * (2 * Self.spacing + 1))
     }
 
-    var body: some View {
-        Group {
-            if panels.isEmpty {
-                IslandEmptyState(
-                    icon: "square.grid.2x2",
-                    title: Text("No home modules enabled"),
-                    subtitle: Text("Enable modules in Settings to show them here."),
-                    fillsAvailableSpace: true
-                )
-            } else {
-                let vertical = stacked
-                let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
-                                      : AnyLayout(HStackLayout(alignment: .top, spacing: spacing))
-                layout {
-                    ForEach(Array(panels.enumerated()), id: \.element.id) { index, panel in
-                        let fixed = !vertical && panels.count == 3 && panel != .calendar
-                        panelView(for: panel)
-                            .frame(minWidth: vertical ? nil : panel.minimumWidth,
-                                   maxWidth: fixed ? panel.minimumWidth : .infinity, alignment: .topLeading)
-                        if index < panels.count - 1 {
-                            if vertical { IslandDivider() }
-                            else { homeDivider }
-                        }
-                    }
-                }
+    private var minimum: CGFloat { panels.reduce(0) { $0 + $1.minimumWidth } }
+    var stacked: Bool { panels.count > 1 && usable < minimum }
+
+    func width(for panel: HomePanel) -> CGFloat {
+        if panels.count == 2 {
+            guard panels.contains(.weather) else {
+                let music = stacked ? usable / 2 : max(usable / 2, HomePanel.nowPlaying.minimumWidth)
+                return panel == .nowPlaying ? music : usable - music
             }
+            let other = minimum - HomePanel.weather.minimumWidth
+            let weather = stacked ? usable * 0.4 : min(usable * 0.4, usable - other)
+            return panel == .weather ? weather : usable - weather
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    @ViewBuilder
-    private func panelView(for panel: HomePanel) -> some View {
-        switch panel {
-        case .none:
-            EmptyView()
-        case .nowPlaying:
-            HomeNowPlayingPanel()
-        case .calendar:
-            HomeCalendarPanel()
-        case .weather:
-            HomeWeatherPanel(preferences: weatherPreferences)
-        }
-    }
-
-    private var homeDivider: some View {
-        Rectangle()
-            .fill(IslandPalette.separator)
-            .frame(width: 1)
-            .padding(.vertical, 4)
+        return usable * panel.minimumWidth / max(1, minimum)
     }
 }
 
@@ -69,277 +30,92 @@ extension HomePanel {
     var minimumWidth: CGFloat {
         switch self {
         case .nowPlaying: 228
-        case .calendar, .weather: 150
+        case .calendar: 186
+        case .weather: 138
         case .none: 0
         }
     }
 }
 
-/// Rendering receives values and actions; it does not start players or observe global state.
-struct HomeMusicPresentation {
-    var title: String
-    var subtitle: String
-    var isPlaying: Bool
-    var canControlPlayback: Bool
-    var progress: Double
-    var elapsedText: String
-    var durationText: String
-    var emptyTitle: String = ""
-    var emptySubtitle: String = ""
-    var albumArt: NSImage? = nil
-    var sourceAppIcon: NSImage? = nil
-    var duration: TimeInterval = 0
-    var canSeek = false
-    var isSeeking = false
-    var trackID = ""
-    var sourceName = ""
-    var canOpenPlayer = false
-    var shuffleMode: PlaybackShuffleMode?
-    var repeatMode: PlaybackRepeatMode?
-    var favoriteContext: String?
-    var isControlPending = false
-    var isPresentationPending = false
-    var canChangeMode = false
-    var artworkGlowEnabled = true
-    var reduceAnimations = false
-    var contentAnimation: Animation? = nil
-    var feedbackAnimation: Animation? = nil
-}
-
-extension HomeMusicPresentation {
-    @MainActor init(manager: NowPlayingManager, appState: AppState) {
-        let secondaryLine = [manager.artist, manager.album].filter { !$0.isEmpty }.joined(separator: " · ")
-        self.init(title: manager.title,
-                  subtitle: manager.playbackStatusDescription ?? (secondaryLine.isEmpty ? L10n.text("Media") : secondaryLine),
-                  isPlaying: manager.isPlaying, canControlPlayback: manager.canControlPlayback,
-                  progress: manager.progress, elapsedText: manager.formattedElapsedTime,
-                  durationText: manager.formattedDuration, emptyTitle: manager.emptyTitle,
-                  emptySubtitle: manager.emptySubtitle, albumArt: manager.albumArt, sourceAppIcon: manager.sourceAppIcon,
-                  duration: manager.duration, canSeek: manager.canSeek, isSeeking: manager.isSeeking,
-                  trackID: manager.presentationTrackID, sourceName: manager.sourceName,
-                  canOpenPlayer: manager.canOpenCurrentPlayer, shuffleMode: manager.shuffleMode,
-                  repeatMode: manager.repeatMode, favoriteContext: manager.favoriteContext, isControlPending: manager.isControlPending, isPresentationPending: manager.isPresentationPending, canChangeMode: manager.canChangePlaybackMode,
-                  artworkGlowEnabled: appState.musicArtworkGlowEnabled,
-                  reduceAnimations: appState.shouldReduceMotion,
-                  contentAnimation: appState.contentSwapAnimation,
-                  feedbackAnimation: appState.motion.feedback)
-    }
-}
-
-struct HomeNowPlayingPanel: View {
-    @ObservedObject private var manager = NowPlayingManager.shared
+struct HomeScreenView: View {
+    let panels: [HomePanel]
+    let weatherPreferences: WeatherPreferences
+    let availableWidth: CGFloat
     @EnvironmentObject private var appState: AppState
-    var isDetailed = false
 
     var body: some View {
-        HomeNowPlayingContent(data: HomeMusicPresentation(manager: manager, appState: appState), isDetailed: isDetailed,
-            previousTrack: { interact(manager.previousTrack) }, togglePlayPause: { interact(manager.togglePlayPause) },
-            nextTrack: { interact(manager.nextTrack) }, seek: { manager.seek(to: manager.duration * $0) },
-            openPlayer: { manager.openCurrentPlayer(fromIsland: appState) }, openPlayback: appState.presentNowPlaying,
-            toggleShuffle: { interact(manager.toggleShuffle) }, cycleRepeat: { interact(manager.cycleRepeatMode) },
-            beginInteraction: { appState.beginCompactControlInteraction() })
+        let columns = HomeColumns(panels: panels, availableWidth: availableWidth)
+        let vertical = columns.stacked
+        let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                              : AnyLayout(HStackLayout(alignment: .top, spacing: HomeColumns.spacing))
+        Group {
+            if panels.isEmpty, let reason = appState.moduleConfiguration.homeLayout.emptyReason {
+                emptyState(reason)
+            } else {
+                layout {
+                    ForEach(panels) { panel in
+                        if panel != panels.first {
+                            if vertical { IslandDivider() }
+                            else { Rectangle().fill(IslandPalette.separator).frame(width: 1).padding(.vertical, 4) }
+                        }
+                        let width = vertical ? availableWidth : columns.width(for: panel)
+                        panelView(for: panel, width: width)
+                            .frame(width: width, alignment: .topLeading)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func interact(_ action: () -> Void) {
-        appState.beginCompactControlInteraction()
-        action()
+    private func emptyState(_ reason: HomeLayout.EmptyReason) -> some View {
+        VStack(spacing: 12) {
+            IslandEmptyState(icon: "square.grid.2x2", title: Text(reason.title))
+            HStack {
+                if reason != .disabled {
+                    Button("Configure Home") { openSettings(.home) }
+                }
+                if reason != .unconfigured {
+                    Button("Module management") { openSettings(.modules) }
+                }
+            }
+            .buttonStyle(IslandButtonStyle(.secondary))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func openSettings(_ pane: SettingsPane) {
+        SettingsNavigation.shared.selectedPane = pane
+        AppDelegate.showSettingsWindow(fromIsland: appState)
+    }
+
+    @ViewBuilder
+    private func panelView(for panel: HomePanel, width: CGFloat) -> some View {
+        switch panel {
+        case .none: EmptyView()
+        case .nowPlaying: HomeNowPlayingPanel(availableWidth: width)
+        case .calendar: HomeCalendarPanel(wide: width >= 390)
+        case .weather: HomeWeatherPanel(preferences: weatherPreferences, wide: width >= 360)
+        }
     }
 }
 
-/// Shared composition for the Home card and the full playback page. Controls
-/// stay in place across track changes; only confirmed metadata fades between songs.
-struct HomeNowPlayingContent: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let data: HomeMusicPresentation
-    var isDetailed = false
-    var previousTrack: () -> Void = {}
-    var togglePlayPause: () -> Void = {}
-    var nextTrack: () -> Void = {}
-    var seek: (Double) -> Void = { _ in }
-    var openPlayer: () -> Void = {}
-    var openPlayback: () -> Void = {}
-    var toggleShuffle: () -> Void = {}
-    var cycleRepeat: () -> Void = {}
-    var beginInteraction: () -> Void = {}
-
-    private var trackAnimation: Animation? {
-        reduceMotion || data.reduceAnimations ? .easeOut(duration: 0.1) : data.contentAnimation
-    }
+struct HomePanelHeading: View {
+    let title: String
+    let action: () -> Void
 
     var body: some View {
-        Group {
-            if data.title.isEmpty {
-                IslandEmptyState(icon: "music.note.house", title: Text(data.emptyTitle), subtitle: Text(data.emptySubtitle))
-            } else if isDetailed {
-                HStack(spacing: 24) {
-                    artwork(size: 112)
-                    VStack(alignment: .leading, spacing: 8) {
-                        metadata
-                        seekBar
-                        HStack {
-                            controlsRow
-                            Spacer(minLength: 8)
-                            Button(action: openPlayer) {
-                                Label(data.sourceName, systemImage: "arrow.up.forward.app")
-                                    .font(IslandTypography.secondary)
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(IslandButtonStyle())
-                            .disabled(!data.canOpenPlayer)
-                            .help(L10n.format("Open %@", data.sourceName))
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    IslandSectionHeading(title: Text("Now Playing"))
-                    metadata
-                    HStack(spacing: 18) {
-                        artwork(size: 68)
-                        controlsRow.frame(maxWidth: .infinity)
-                    }
-                    seekBar
-                }
-            }
-        }
-    }
-
-    private var metadata: some View {
-        ZStack(alignment: .leading) {
-            VStack(alignment: .leading, spacing: 2) {
-                if isDetailed {
-                    titleLabel
-                } else {
-                    Button(action: openPlayback) {
-                        HStack(spacing: 4) {
-                            titleLabel
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(IslandButtonStyle())
-                    .help(L10n.text("Open playback page"))
-                }
-                Text(data.subtitle)
-                    .font(HomeTypography.secondaryFont)
-                    .foregroundStyle(HomeTypography.secondaryText)
-                    .lineLimit(1)
-                    .help(data.subtitle)
-            }
-            .id(data.trackID + "||" + data.title)
-            .transition(.opacity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(trackAnimation, value: data.trackID + "||" + data.title)
-    }
-
-    private var titleLabel: some View {
-        Text(data.title)
-            .font(isDetailed ? .system(size: 16, weight: .semibold) : HomeTypography.panelTitleFont)
-            .foregroundStyle(HomeTypography.primaryText)
-            .lineLimit(1)
-            .help(data.title)
-    }
-
-    private func artwork(size: CGFloat) -> some View {
-        ZStack {
-            Button(action: openPlayer) {
-                ZStack(alignment: .bottomTrailing) {
-                    AlbumArtView(image: data.albumArt, size: size, glowEnabled: data.artworkGlowEnabled)
-                    if let icon = data.sourceAppIcon {
-                        Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .offset(x: 3, y: 3)
-                    }
-                }
-                .frame(width: size, height: size)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(IslandButtonStyle())
-            .disabled(!data.canOpenPlayer)
-            .help(L10n.format("Open %@", data.sourceName))
-            .accessibilityLabel(L10n.format("Open %@", data.sourceName))
-        }
-        .frame(width: size, height: size)
-    }
-
-    private var seekBar: some View {
-        PlaybackSeekBar(progress: data.progress, duration: data.duration, elapsedText: data.elapsedText,
-                        durationText: data.durationText, canSeek: data.canSeek, isSeeking: data.isSeeking,
-                        trackID: data.trackID, onSeek: seek)
-    }
-
-    private var controlsRow: some View {
-        HStack(spacing: 10) {
-            if isDetailed, let context = data.favoriteContext {
-                PlaybackFavoriteButton(context: context, controlsPending: data.isControlPending || data.isPresentationPending, beginInteraction: beginInteraction)
-                    .padding(.trailing, 10)
-            }
-            if isDetailed, let mode = data.shuffleMode {
-                Button(action: toggleShuffle) {
-                    Image(systemName: "shuffle").foregroundStyle(mode == .off ? IslandPalette.icon : IslandPalette.primary)
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(IslandButtonStyle())
-                .disabled(!data.canChangeMode)
-                .help(shuffleDescription(mode))
-                .accessibilityLabel(L10n.text("Shuffle"))
-            }
-            transportButton("backward.fill", label: "Previous track", action: previousTrack)
-            transportButton(data.isPlaying ? "pause.fill" : "play.fill",
-                            label: data.isPlaying ? "Pause" : "Play", emphasized: true, action: togglePlayPause)
-            transportButton("forward.fill", label: "Next track", action: nextTrack)
-            if isDetailed, let mode = data.repeatMode {
-                Button(action: cycleRepeat) {
-                    Image(systemName: mode == .track ? "repeat.1" : "repeat")
-                        .foregroundStyle(mode == .off ? IslandPalette.icon : IslandPalette.primary)
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(IslandButtonStyle())
-                .disabled(!data.canChangeMode)
-                .help(repeatDescription(mode))
-                .accessibilityLabel(repeatDescription(mode))
-            }
-        }
-        .disabled(!data.canControlPlayback && !data.isControlPending)
-        .allowsHitTesting(!data.isControlPending)
-    }
-
-    private func transportButton(_ symbol: String, label: String, emphasized: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ZStack {
-                Image(systemName: symbol)
-                    .id(symbol)
-                    .transition(.opacity)
+            HStack(spacing: 4) {
+                Text(title).font(IslandTypography.heading).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(IslandTypography.metadata)
+                    .foregroundStyle(IslandPalette.secondary).accessibilityHidden(true)
             }
-            .font(.system(size: 14, weight: .semibold))
-            .frame(width: emphasized ? nil : 32, height: emphasized ? nil : 32)
+            .frame(minHeight: 24)
             .contentShape(Rectangle())
-            .animation(reduceMotion || data.reduceAnimations ? .easeOut(duration: 0.08) : data.feedbackAnimation, value: symbol)
         }
-        .buttonStyle(IslandButtonStyle(emphasized ? .primary : .icon))
-        .help(L10n.text(label))
-        .accessibilityLabel(L10n.text(label))
-    }
-
-    private func repeatDescription(_ mode: PlaybackRepeatMode) -> String {
-        switch mode {
-        case .off: return L10n.text("Repeat off — repeat all next")
-        case .playlist: return L10n.text("Repeat all — repeat one next")
-        case .track: return L10n.text("Repeat one — turn repeat off next")
-        }
-    }
-
-    private func shuffleDescription(_ mode: PlaybackShuffleMode) -> String {
-        switch mode {
-        case .off: return L10n.text("Shuffle off — enable shuffle")
-        case .albums: return L10n.text("Shuffle albums — disable shuffle")
-        case .tracks: return L10n.text("Shuffle tracks — disable shuffle")
-        }
+        .buttonStyle(IslandButtonStyle(.row))
     }
 }
 
@@ -347,27 +123,20 @@ private struct HomeCalendarPanel: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.islandContentActive) private var active
     @ObservedObject private var manager = CalendarManager.shared
+    let wide: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
+            let today = CalendarPresentation.formatted(manager.clockNow, template: "MMMd")
+            HomePanelHeading(title: L10n.text("Today") + " · " + today) {
                 manager.selectToday()
                 appState.presentFullExpandedModule(.calendar)
-            } label: {
-                HStack {
-                    Text(CalendarPresentation.formatted(manager.clockNow, template: "EEEMMMd"))
-                        .font(HomeTypography.panelTitleFont)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(IslandTypography.metadata)
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(IslandButtonStyle(.row))
             .accessibilityHint(Text("Show today’s events"))
             if let issue = manager.issue {
                 CalendarAccessView(issue: issue)
             } else if let message = manager.todayMessage {
-                Text(message).font(HomeTypography.secondaryFont).foregroundStyle(HomeTypography.secondaryText)
+                Text(message).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
                 if manager.loaded.contains(.today), let group = manager.upcomingWeekEvents.first,
                    let event = group.events.first {
                     Button {
@@ -378,7 +147,7 @@ private struct HomeCalendarPanel: View {
                         let date = manager.calendar.isDateInTomorrow(group.date) ? L10n.text("Tomorrow")
                             : CalendarPresentation.formatted(group.date, template: "MMMd")
                         Text([date, event.timeLabel(calendar: manager.calendar), event.displayTitle].joined(separator: " · "))
-                            .font(HomeTypography.secondaryFont).lineLimit(2)
+                            .font(IslandTypography.secondary).lineLimit(2)
                     }
                     .buttonStyle(IslandButtonStyle(.row))
                 }
@@ -402,14 +171,17 @@ private struct HomeCalendarPanel: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Circle().fill(Color(cgColor: event.calendar.color)).frame(width: 6, height: 6)
-                    VStack(alignment: .leading, spacing: 3) {
+                    let layout = wide ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                    layout {
                         Text(event.displayTitle)
-                            .font(primary ? HomeTypography.bodyTitleFont : HomeTypography.secondaryFont)
-                            .lineLimit(primary ? 2 : 1)
+                            .font(primary ? IslandTypography.heading : IslandTypography.secondary)
+                            .lineLimit(primary ? 2 : 1).help(event.displayTitle)
+                        if wide { Spacer(minLength: 0) }
                         let countdown = primary || event == manager.nextEvent ? event.countdown(at: manager.clockNow) : nil
                         Text([event.timeLabel(calendar: manager.calendar), countdown].compactMap { $0 }.joined(separator: " · "))
-                            .monospacedDigit().font(HomeTypography.badgeFont)
-                            .foregroundStyle(HomeTypography.secondaryText).lineLimit(2)
+                            .monospacedDigit().font(IslandTypography.metadata)
+                            .foregroundStyle(IslandPalette.secondary).lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -422,102 +194,75 @@ private struct HomeCalendarPanel: View {
 }
 
 private struct HomeWeatherPanel: View {
+    @EnvironmentObject private var appState: AppState
     @ObservedObject private var manager = WeatherManager.shared
     @ObservedObject var preferences: WeatherPreferences
+    let wide: Bool
 
-    private func formattedTemp(_ celsius: Double) -> String {
+    private func temperature(_ celsius: Double) -> String {
         preferences.temperatureUnit.formatted(celsius, showsUnit: false)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            WeatherFreshnessView(manager: manager)
-            if !manager.hasWeatherData {
+        VStack(alignment: .leading, spacing: 8) {
+            HomePanelHeading(title: L10n.text("Weather")) {
+                appState.presentFullExpandedModule(.weather)
+            }
+            if manager.hasWeatherData {
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 24))
+                                  : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                layout {
+                    conditions
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            extreme(L10n.text("High"), value: manager.weather.temperatureHigh, symbol: "arrow.up", tint: .orange)
+                            extreme(L10n.text("Low"), value: manager.weather.temperatureLow, symbol: "arrow.down", tint: .cyan)
+                        }
+                        WeatherFreshnessView(manager: manager)
+                    }
+                }
+                if let error = manager.errorMessage {
+                    Text(error).font(IslandTypography.metadata).foregroundStyle(.orange)
+                }
+            } else {
                 IslandEmptyState(
                     icon: "cloud.sun",
                     title: manager.isLoading ? Text("Fetching weather") : Text("Weather unavailable"),
-                    subtitle: manager.isLoading ? Text("Getting your local conditions.") : Text(manager.errorMessage ?? L10n.text("Allow location access to fetch local weather."))
+                    subtitle: Text(weatherStatus)
                 )
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: manager.weather.conditionIcon)
-                            .font(.system(size: 22, weight: .medium))
-                            .symbolRenderingMode(.multicolor)
-                            .frame(width: 34, height: 34)
-                            .background(
-                                Circle()
-                                    .fill(Color.white.opacity(0.06))
-                            )
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(formattedTemp(manager.weather.temperature))
-                                .font(HomeTypography.temperatureFont)
-                                .foregroundStyle(HomeTypography.primaryText)
-
-                            Text(manager.weather.condition)
-                                .font(HomeTypography.secondaryFont)
-                                .foregroundStyle(HomeTypography.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    if !manager.weather.locationName.isEmpty {
-                        Text(manager.weather.locationName)
-                            .font(HomeTypography.bodyTitleFont)
-                            .foregroundStyle(HomeTypography.secondaryText)
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 8) {
-                        weatherStat(
-                            title: Text("High"),
-                            value: formattedTemp(manager.weather.temperatureHigh),
-                            icon: "arrow.up.circle.fill",
-                            tint: Color.orange.opacity(0.88)
-                        )
-                        weatherStat(
-                            title: Text("Low"),
-                            value: formattedTemp(manager.weather.temperatureLow),
-                            icon: "arrow.down.circle.fill",
-                            tint: Color.cyan.opacity(0.88)
-                        )
-                    }
-                }
             }
         }
     }
 
-    private func weatherStat(title: Text, value: String, icon: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(tint)
-
-                title
-                    .font(HomeTypography.badgeFont)
-                    .foregroundStyle(HomeTypography.tertiaryText)
-            }
-
-            Text(value)
-                .font(HomeTypography.valueFont)
-                .foregroundStyle(HomeTypography.secondaryText)
+    private var weatherStatus: String {
+        if let city = manager.selectedCity {
+            return [city.label, manager.errorMessage].compactMap { $0 }.joined(separator: " · ")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        if manager.isLoading { return L10n.text("Getting your local conditions.") }
+        return manager.errorMessage ?? L10n.text("Allow location access to fetch local weather.")
     }
-}
 
-private enum HomeTypography {
-    static let heroFont = Font.system(size: 18, weight: .semibold)
-    static let temperatureFont = Font.system(size: 24, weight: .semibold)
-    static let panelTitleFont = Font.system(size: 15, weight: .semibold)
-    static let bodyTitleFont = IslandTypography.heading
-    static let valueFont = Font.system(size: 14, weight: .semibold)
-    static let secondaryFont = IslandTypography.secondary
-    static let badgeFont = IslandTypography.metadata
+    private var conditions: some View {
+        let weather = manager.weather
+        let description = [weather.locationName, weather.condition].filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: weather.conditionIcon).font(.system(size: 22)).symbolRenderingMode(.multicolor)
+                    .accessibilityHidden(true)
+                Text(temperature(weather.temperature)).font(.system(size: 24, weight: .semibold))
+            }
+            Text(description).font(IslandTypography.secondary).lineLimit(2).help(description)
+        }
+    }
 
-    static let primaryText = IslandPalette.primary
-    static let secondaryText = IslandPalette.secondary
-    static let tertiaryText = IslandPalette.tertiary
+    private func extreme(_ title: String, value: Double, symbol: String, tint: Color) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text(temperature(value))
+        }
+        .font(IslandTypography.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(temperature(value))
+    }
 }

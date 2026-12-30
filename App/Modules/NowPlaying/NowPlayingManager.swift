@@ -42,9 +42,18 @@ final class NowPlayingManager: ObservableObject {
     @Published private(set) var repeatMode: PlaybackRepeatMode?
     @Published var playbackRate: Double = 0
     @Published var sourceName: String = "" // "Spotify", "Apple Music", "Chrome", etc.
-    @Published private(set) var controlError = ""
-    @Published private(set) var isControlPending = false
-    @Published private(set) var isPresentationPending = false
+    @Published private var commandError = ""
+    @Published private var playerOpenFailed = false
+    private var playerOpenRequestID: UUID?
+
+    var controlError: String {
+        guard playerOpenFailed else { return commandError }
+        let failure = L10n.text("Unable to open the current player.")
+        return commandError.isEmpty ? failure : commandError + " " + failure
+    }
+    @Published private var isSendingControl = false
+    @Published private(set) var pendingModeCommand: PlaybackModeCommand?
+    @Published private var isPresentationPending = false
     @Published private(set) var pendingSeek: PendingPlaybackSeek?
     @Published var providerStatus: NowPlayingProviderStatus = .idle
 
@@ -65,17 +74,21 @@ final class NowPlayingManager: ObservableObject {
     }
 
     var hasControllableTrack: Bool { !title.isEmpty && providerStatus.canControlPlayback }
-    var canControlPlayback: Bool { hasControllableTrack && !isControlPending }
-    var canSeek: Bool {
-        hasControllableTrack && duration.isFinite && duration > 0 &&
+    var isTransportPending: Bool { isSendingControl && pendingModeCommand == nil }
+    var canControlPlayback: Bool { isEnabled && hasControllableTrack && !isSendingControl && pendingModeCommand == nil }
+    // NetEase may still be publishing a new song when the player can already accept another skip.
+    var canControlTrack: Bool { canControlPlayback && !isPresentationPending }
+    var supportsSeeking: Bool {
+        isEnabled && hasControllableTrack && duration.isFinite && duration > 0 && duration < Double(Int.max) &&
             (shouldUseMediaRemoteControls || sourceName == "Spotify" || sourceName == "Apple Music")
     }
+    var canSeek: Bool { supportsSeeking && canControlTrack }
     var presentationTrackID: String {
-        currentTrackIdentifier.isEmpty ? currentTrackSignature : currentBundleIdentifier + "||" + currentTrackIdentifier
+        currentTrackIdentifier.isEmpty ? currentTrackSignature : currentBundleIdentifier + "||" + currentTrackIdentifier + "||" + title
     }
     var displayedElapsedTime: TimeInterval { pendingSeek?.position(at: Date()) ?? elapsedTime }
     var isSeeking: Bool { pendingSeek != nil }
-    var canChangePlaybackMode: Bool { canControlPlayback && shouldUseMediaRemoteControls }
+    var canChangePlaybackMode: Bool { canControlTrack && shouldUseMediaRemoteControls }
     var canOpenCurrentPlayer: Bool { isEnabled && !currentBundleIdentifier.isEmpty && !title.isEmpty }
     var favoriteContext: String? {
         guard isEnabled, currentBundleIdentifier == NetEaseFavoriteAccess.bundleID,
@@ -84,7 +97,6 @@ final class NowPlayingManager: ObservableObject {
     }
 
     var playbackStatusDescription: String? {
-        if !controlError.isEmpty { return controlError }
         switch providerStatus {
         case .stale, .unavailable: return providerStatus.title
         default: return nil
@@ -128,6 +140,8 @@ final class NowPlayingManager: ObservableObject {
     private var setElapsedTimeFunc: MRMediaRemoteSetElapsedTimeFunction?
 
     private let scheduler: ModuleRefreshScheduler
+    private let sourceIsRunning: (String) -> Bool
+    private let runAdapter: (@MainActor ([String]) async throws -> Data)?
     private var sourceRefreshToken: ModuleRefreshToken?
     private var isEnabled = false
     private var lifecycleGeneration = UUID()
@@ -154,7 +168,6 @@ final class NowPlayingManager: ObservableObject {
     private var adapterReadTask: Task<Void, Never>?
     private var adapterControlTask: Task<Void, Never>?
     private var modeConfirmationTask: Task<Void, Never>?
-    private var pendingModeCommand: PlaybackModeCommand?
     private var seekTask: Task<Void, Never>?
     private var endpointCalibrationKey: String?
     private var adapterDidDeliverUpdate = false
@@ -167,15 +180,22 @@ final class NowPlayingManager: ObservableObject {
 
     private init() {
         scheduler = .shared
+        sourceIsRunning = { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { !$0.isTerminated }
+        }
+        runAdapter = MediaRemoteAdapter.bundled()?.run
         loadMediaRemote()
     }
 
 #if DEBUG
     /// Drive the normal playback and scheduling path without connecting to system players.
-    init(testing update: NowPlayingUpdate, scheduler: ModuleRefreshScheduler) {
+    init(testing updates: NowPlayingUpdate..., scheduler: ModuleRefreshScheduler,
+         runAdapter: (@MainActor ([String]) async throws -> Data)? = nil) {
         self.scheduler = scheduler
+        self.sourceIsRunning = { _ in true }
+        self.runAdapter = runAdapter
         isEnabled = true
-        handleAdapterUpdate(update, settled: true)
+        for update in updates { handleAdapterUpdate(update) }
     }
 #endif
 
@@ -262,9 +282,7 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private var currentSourceIsRunning: Bool {
-        currentBundleIdentifier.isEmpty || NSRunningApplication.runningApplications(
-            withBundleIdentifier: currentBundleIdentifier
-        ).contains { !$0.isTerminated }
+        currentBundleIdentifier.isEmpty || sourceIsRunning(currentBundleIdentifier)
     }
 
     private func invalidateCurrentSource() {
@@ -476,12 +494,12 @@ final class NowPlayingManager: ObservableObject {
             return
         }
 
-        if trackChanged || resolvedTrackIdentifier != currentTrackIdentifier {
+        let sourceChanged = currentBundleIdentifier != bundleIdentifier
+        if trackChanged || sourceChanged || resolvedTrackIdentifier != currentTrackIdentifier {
             artwork.cancel()
-            cancelSeek()
-            controlError = ""
+            cancelControls()
         }
-        if currentBundleIdentifier != bundleIdentifier { cancelControls() }
+        if trackChanged || sourceChanged { albumArt = nil }
         mediaRemoteActive = !resolvedTitle.isEmpty || !bundleIdentifier.isEmpty
         currentBundleIdentifier = bundleIdentifier
         currentAlbumArtist = resolvedAlbumArtist
@@ -577,10 +595,10 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func requestAdapterCalibration() {
-        guard isEnabled, adapterReadTask == nil, let adapter = MediaRemoteAdapter.bundled() else { return }
+        guard isEnabled, adapterReadTask == nil, let runAdapter else { return }
         adapterReadTask = Task { [weak self] in
             do {
-                let data = try await adapter.run(["get"])
+                let data = try await runAdapter(["get"])
                 guard let self, !Task.isCancelled else { return }
                 let payload = try JSONDecoder().decode(NowPlayingPayload?.self, from: data)
                 self.adapterReadTask = nil
@@ -593,7 +611,7 @@ final class NowPlayingManager: ObservableObject {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.adapterReadTask = nil
-                self.controlError = L10n.text("Unable to refresh playback. Waiting for the player.")
+                self.commandError = L10n.text("Unable to refresh playback. Waiting for the player.")
             }
         }
     }
@@ -608,68 +626,73 @@ final class NowPlayingManager: ObservableObject {
         adapterControlTask = nil
         cancelModeConfirmation()
         cancelSeek()
-        isControlPending = false
-        controlError = ""
+        isSendingControl = false
+        commandError = ""
+        playerOpenRequestID = nil
+        playerOpenFailed = false
         endpointCalibrationKey = nil
     }
 
     private func sendAdapterControl(_ arguments: [String], confirming mode: PlaybackModeCommand? = nil) {
-        guard let adapter = MediaRemoteAdapter.bundled() else {
+        guard let runAdapter else {
             publication.cancelPlaybackIntent()
-            controlError = L10n.text("Playback command failed. Please try again.")
+            commandError = L10n.text("Playback command failed. Please try again.")
             return
         }
         adapterControlTask?.cancel()
         cancelModeConfirmation()
         let source = currentBundleIdentifier
-        isControlPending = true
-        controlError = ""
+        isSendingControl = true
+        pendingModeCommand = mode
+        commandError = ""
         adapterControlTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             do {
-                _ = try await adapter.run(arguments)
+                _ = try await runAdapter(arguments)
                 guard let self, !Task.isCancelled, self.currentBundleIdentifier == source else { return }
                 self.adapterControlTask = nil
-                self.isControlPending = false
+                self.isSendingControl = false
                 self.endpointCalibrationKey = nil
-                if let mode { self.waitForPlaybackMode(mode, source: source, generation: self.lifecycleGeneration) }
+                if let pending = self.pendingModeCommand {
+                    self.waitForPlaybackMode(pending, source: source, generation: self.lifecycleGeneration)
+                }
                 self.requestAdapterCalibration()
             } catch {
                 guard let self, !Task.isCancelled, self.currentBundleIdentifier == source else { return }
                 self.adapterControlTask = nil
                 self.publication.cancelPlaybackIntent()
-                self.isControlPending = false
-                self.controlError = L10n.text("Playback command failed. Please try again.")
+                self.pendingModeCommand = nil
+                self.isSendingControl = false
+                self.commandError = L10n.text("Playback command failed. Please try again.")
                 self.requestAdapterCalibration()
             }
         }
     }
 
     private func waitForPlaybackMode(_ command: PlaybackModeCommand, source: String, generation: UUID) {
-        guard !command.isConfirmed(shuffle: shuffleMode, repeatMode: repeatMode) else { return }
-        pendingModeCommand = command
-        isControlPending = true
+        // The stream may already have confirmed the mode while the command was running.
+        confirmPlaybackModeIfNeeded()
+        guard pendingModeCommand != nil else { return }
         modeConfirmationTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self, self.isEnabled, self.lifecycleGeneration == generation,
                   self.currentBundleIdentifier == source, self.pendingModeCommand == command else { return }
             self.cancelModeConfirmation()
-            self.controlError = L10n.text("The player did not confirm this playback mode.")
+            self.commandError = L10n.text("The player did not confirm this playback mode.")
         }
     }
 
     private func confirmPlaybackModeIfNeeded() {
-        guard let command = pendingModeCommand,
+        guard !isSendingControl, let command = pendingModeCommand,
               command.isConfirmed(shuffle: shuffleMode, repeatMode: repeatMode) else { return }
         cancelModeConfirmation()
-        controlError = ""
+        commandError = ""
     }
 
     private func cancelModeConfirmation() {
         modeConfirmationTask?.cancel()
         modeConfirmationTask = nil
-        if pendingModeCommand != nil { isControlPending = false }
-        pendingModeCommand = nil
+        if pendingModeCommand != nil { pendingModeCommand = nil }
     }
 
     // MARK: - AppleScript Fallback
@@ -765,18 +788,17 @@ final class NowPlayingManager: ObservableObject {
     private func applySnapshot(_ snapshot: NowPlayingSnapshot, stale: Bool = false) {
         guard isEnabled else { return }
         cancelPendingPublication()
-        if stale || currentBundleIdentifier != snapshot.bundleIdentifier { cancelControls() }
-        else { cancelModeConfirmation() }
         shuffleMode = nil
         repeatMode = nil
         let incomingSignature = trackSignature(
             title: snapshot.title, artist: snapshot.artist, album: snapshot.album, bundleIdentifier: snapshot.bundleIdentifier
         ) + "||" + snapshot.trackIdentifier
-        let retainedElapsed = stale && currentTrackSignature == incomingSignature
-            ? projectedElapsedTime(at: Date()) : nil
-        if currentTrackSignature != incomingSignature {
+        let trackChanged = currentTrackSignature != incomingSignature
+        let retainedElapsed = stale && !trackChanged ? projectedElapsedTime(at: Date()) : nil
+        if stale || trackChanged { cancelControls() }
+        else { cancelModeConfirmation() }
+        if trackChanged {
             artwork.cancel()
-            cancelSeek()
             albumArt = nil
         }
         currentChromeTabURL = snapshot.browserTabURL
@@ -790,11 +812,15 @@ final class NowPlayingManager: ObservableObject {
         album = snapshot.album
         duration = snapshot.duration
         hasKnownPosition = snapshot.hasKnownPosition
-        elapsedTime = retainedElapsed ?? PlaybackPosition(
-            elapsed: snapshot.elapsedTime, capturedAt: snapshot.capturedAt,
-            duration: snapshot.duration, rate: snapshot.playbackRate,
-            isPlaying: snapshot.isPlaying && !stale
-        ).elapsed(at: Date())
+        if duration > 0 {
+            elapsedTime = retainedElapsed ?? PlaybackPosition(
+                elapsed: snapshot.elapsedTime, capturedAt: snapshot.capturedAt,
+                duration: duration, rate: snapshot.playbackRate,
+                isPlaying: snapshot.isPlaying && !stale
+            ).elapsed(at: Date())
+        } else {
+            elapsedTime = snapshot.elapsedTime
+        }
         playbackRate = snapshot.playbackRate
         isPlaying = stale ? false : snapshot.isPlaying
         sourceName = snapshot.sourceName
@@ -940,7 +966,7 @@ final class NowPlayingManager: ObservableObject {
     // MARK: - Playback Controls
 
     func togglePlayPause() {
-        guard isEnabled, canControlPlayback else { return }
+        guard canControlPlayback else { return }
         cancelSeek()
         if sourceName == "Spotify", !isApplicationRunning("Spotify") {
             refreshPreferredSource()
@@ -962,6 +988,7 @@ final class NowPlayingManager: ObservableObject {
         // injection talks to the element directly.
         if isBrowserPlaybackSource {
             if controlChromePlayback(shouldPlay: shouldPlay) {
+                commandError = ""
                 refreshPlaybackStateAfterControlAction(preferChromeRefresh: true)
                 return
             }
@@ -976,7 +1003,7 @@ final class NowPlayingManager: ObservableObject {
     func previousTrack() { skipTrack(forward: false) }
 
     func skipTrack(forward: Bool) {
-        guard isEnabled, canControlPlayback else { return }
+        guard canControlPlayback else { return }
         publication.expectTrackChange(at: Date())
         schedulePublication(generation: lifecycleGeneration)
         cancelSeek()
@@ -989,25 +1016,27 @@ final class NowPlayingManager: ObservableObject {
             return
         }
 
-        switch sourceName {
-        case "Spotify":
-            _ = NowPlayingScriptSource.runAppleScript("tell application \"Spotify\" to \(script)")
-        case "Apple Music":
-            _ = NowPlayingScriptSource.runAppleScript("tell application \"Music\" to \(script)")
-        default:
-            _ = sendCommandFunc?(command, nil)
+        let sent: Bool
+        if sourceName == "Spotify" || sourceName == "Apple Music" {
+            let player = sourceName == "Spotify" ? "Spotify" : "Music"
+            let commandScript = "tell application \"\(player)\" to \(script)\nreturn \"OK\""
+            sent = NowPlayingScriptSource.runAppleScript(commandScript) == "OK"
+        } else {
+            sent = sendCommandFunc?(command, nil) == true
         }
+        if !sent { publication.cancelPlaybackIntent() }
+        commandError = sent ? "" : L10n.text("Playback command failed. Please try again.")
         refreshPlaybackStateAfterControlAction()
     }
 
-    func seek(to time: TimeInterval) {
-        guard isEnabled, canSeek, !isControlPending, !isPresentationPending else { return }
+    func seek(to time: TimeInterval, for trackID: String) {
+        guard canSeek, trackID == presentationTrackID else { return }
         guard time.isFinite else { return }
         cancelSeek()
         let request = PendingPlaybackSeek(trackID: presentationTrackID, target: max(0, min(time, duration)),
                                           requestedAt: Date(), duration: duration, rate: playbackRate, isPlaying: isPlaying)
         pendingSeek = request
-        controlError = ""
+        commandError = ""
         let generation = lifecycleGeneration
         let useMediaRemote = shouldUseMediaRemoteControls
         let player = sourceName
@@ -1020,9 +1049,9 @@ final class NowPlayingManager: ObservableObject {
                     // interpreted its return value as command success/failure.
                     if let setElapsedTime = self.setElapsedTimeFunc {
                         setElapsedTime(request.target)
-                    } else if let adapter = MediaRemoteAdapter.bundled() {
+                    } else if let runAdapter = self.runAdapter {
                         let micros = Int64(min(request.target * 1_000_000, Double(Int64.max - 1024)))
-                        _ = try await adapter.run(["seek", String(micros)])
+                        _ = try await runAdapter(["seek", String(micros)])
                     } else {
                         throw NowPlayingProviderError.unsupported
                     }
@@ -1044,12 +1073,12 @@ final class NowPlayingManager: ObservableObject {
                 guard self.isCurrentSeek(request, generation: generation) else { return }
                 self.pendingSeek = nil
                 self.seekTask = nil
-                self.controlError = L10n.text("The player did not confirm the new position.")
+                self.commandError = L10n.text("The player did not confirm the new position.")
             } catch {
                 guard self.isCurrentSeek(request, generation: generation) else { return }
                 self.pendingSeek = nil
                 self.seekTask = nil
-                self.controlError = L10n.text("Unable to change playback position. Please try again.")
+                self.commandError = L10n.text("Unable to change playback position. Please try again.")
             }
         }
     }
@@ -1063,7 +1092,7 @@ final class NowPlayingManager: ObservableObject {
         guard let pendingSeek,
               pendingSeek.accepts(position: position, trackID: presentationTrackID, sampledAt: sampledAt, now: Date()) else { return }
         cancelSeek()
-        controlError = ""
+        commandError = ""
     }
 
     private func cancelSeek() {
@@ -1086,16 +1115,16 @@ final class NowPlayingManager: ObservableObject {
 
     func openCurrentPlayer(fromIsland appState: AppState) {
         guard canOpenCurrentPlayer else { return }
-        let source = currentBundleIdentifier
-        guard let applicationURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source) else {
-            controlError = L10n.text("Unable to open the current player.")
+        let requestID = UUID()
+        playerOpenRequestID = requestID
+        guard let applicationURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: currentBundleIdentifier) else {
+            playerOpenFailed = true
             return
         }
-        let generation = lifecycleGeneration
         appState.openExternalApplication(at: applicationURL, for: .nowPlaying, isCurrent: { [weak self] in
-            self?.isEnabled == true && self?.lifecycleGeneration == generation && self?.currentBundleIdentifier == source
+            self?.playerOpenRequestID == requestID
         }, completion: { [weak self] succeeded in
-            if !succeeded { self?.controlError = L10n.text("Unable to open the current player.") }
+            self?.playerOpenFailed = !succeeded
         })
     }
 
@@ -1106,12 +1135,12 @@ final class NowPlayingManager: ObservableObject {
     }
 
     var formattedDuration: String {
-        formatTime(duration)
+        duration.isFinite && duration > 0 ? formatTime(duration) : ""
     }
 
-    var progress: Double {
-        guard duration > 0 else { return 0 }
-        return displayedElapsedTime / duration
+    var progress: Double? {
+        guard duration.isFinite, duration > 0, hasKnownPosition || isSeeking else { return nil }
+        return min(1, max(0, displayedElapsedTime / duration))
     }
 
     var browserTargets: [NowPlayingBrowserTarget] {
@@ -1170,6 +1199,7 @@ final class NowPlayingManager: ObservableObject {
     }
 
     private func formatTime(_ time: TimeInterval) -> String {
+        guard time.isFinite, time >= 0, time < Double(Int.max) else { return "—:—" }
         let minutes = Int(time) / 60
         let seconds = Int(time) % 60
         return String(format: "%d:%02d", minutes, seconds)

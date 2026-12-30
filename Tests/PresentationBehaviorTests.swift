@@ -150,6 +150,201 @@ final class PresentationBehaviorTests: XCTestCase {
         }
     }
 
+    func testHomePreviewExplainsFilteredSlotsAndRestoresChoicesAfterRelaunch() {
+        withState { state, defaults, _ in
+            state.open()
+            state.setHomePanel(.nowPlaying, for: .center)
+            state.weatherEnabled = false
+            let layout = state.moduleConfiguration.homeLayout
+            XCTAssertEqual(layout.panels, [.nowPlaying])
+            XCTAssertEqual(layout.states, [.leading: .visible, .center: .duplicate, .trailing: .disabled])
+            XCTAssertFalse(state.activityState.isVisible(.builtIn(.weather)))
+            let before = defaults.dictionaryRepresentation() as NSDictionary
+            let preview = HomeLayoutSettingsView().environmentObject(state).frame(width: 500)
+            XCTAssertGreaterThan(NSHostingView(rootView: preview).fittingSize.height, 0)
+            XCTAssertEqual(defaults.dictionaryRepresentation() as NSDictionary, before)
+
+            let restored = AppState(preferenceStore: defaults)
+            XCTAssertEqual(restored.moduleConfiguration.homeLayout.states, layout.states)
+            restored.weatherEnabled = true
+            XCTAssertEqual(restored.homePanels, [.nowPlaying, .weather])
+            restored.nowPlayingEnabled = false
+            restored.weatherEnabled = false
+            XCTAssertEqual(restored.moduleConfiguration.homeLayout.emptyReason, .disabled)
+            restored.setHomePanel(.none, for: .center)
+            XCTAssertEqual(restored.moduleConfiguration.homeLayout.emptyReason, .mixed)
+            restored.setHomePanel(.none, for: .leading)
+            restored.setHomePanel(.none, for: .trailing)
+            XCTAssertEqual(restored.moduleConfiguration.homeLayout.emptyReason, .unconfigured)
+            restored.setHomePanel(.calendar, for: .trailing)
+            XCTAssertEqual(restored.homePanels, [.calendar])
+        }
+    }
+
+    func testPlaybackActionsStaySeparateAndCenteredAsModesChange() async throws {
+        let domain = "app.notchx.tests.playback-actions.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        var data = HomeMusicPresentation(title: "",
+            subtitle: "Artist", isPlaying: true, canControlPlayback: true, progress: 0,
+            elapsedText: "0:00", durationText: "4:00", duration: 240, canSeek: true,
+            sourceName: "Player", canOpenPlayer: true, canChangeMode: true)
+        var actions: [String] = []
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
+        for (width, detail) in [(CGFloat(228), false), (594, false), (380, true), (586, true)] {
+            var frames: [CGRect] = []
+            let chinese = width == 228 || width == 586
+            let language = chinese ? "zh-Hans" : "en"
+            let localized = arguments.merging([L10n.preferenceKey: language]) { _, value in value }
+            UserDefaults.standard.setVolatileDomain(localized, forName: UserDefaults.argumentDomain)
+            data.title = chinese ? "很长的歌曲标题 · 现场特别演出版本（节选）" : "A very long song title with a live recording"
+            for modes in [false, true] {
+                data.shuffleMode = modes ? .tracks : nil
+                data.repeatMode = modes ? .playlist : nil
+                let view = HomeNowPlayingContent(data: data, isDetailed: detail, availableWidth: width,
+                    togglePlayPause: { actions.append("pause") }, seek: { _ in actions.append("seek") },
+                    openPlayer: { actions.append("player") },
+                    openPlayback: { actions.append("detail") }, toggleShuffle: { actions.append("shuffle") },
+                    cycleRepeat: { actions.append("repeat") })
+                    .frame(width: width).padding(12).background(.black)
+                    .environmentObject(state).environment(\.colorScheme, .dark).environment(\.locale, L10n.locale)
+                let host = NSHostingView(rootView: view)
+                let window = NativeUI.offscreenWindow(host, size: host.fittingSize)
+                defer { window.close() }
+                func button(_ label: String) -> AnyObject? {
+                    NativeUI.elements(in: host).first {
+                        $0.accessibilityRole?() == .button && $0.accessibilityLabel?() == label
+                    }
+                }
+                let pause = L10n.text("Pause")
+                try await NativeUI.waitFor("playback controls", in: host) { button(pause) != nil }
+                let playFrame = try XCTUnwrap(button(pause)?.accessibilityFrame?())
+                frames.append(playFrame)
+                XCTAssertEqual(playFrame.size, CGSize(width: 40, height: 40))
+                if detail && modes && width == 586 {
+                    let shuffle = try XCTUnwrap(button(L10n.text("Shuffle tracks — disable shuffle")))
+                    let repeatButton = try XCTUnwrap(button(L10n.text("Repeat all — repeat one next")))
+                    let left = try XCTUnwrap(shuffle.accessibilityFrame?())
+                    let right = try XCTUnwrap(repeatButton.accessibilityFrame?())
+                    XCTAssertEqual(left.size, CGSize(width: 32, height: 32))
+                    XCTAssertEqual(left.size, right.size)
+                    XCTAssertEqual((left.midX + right.midX) / 2, playFrame.midX, accuracy: 0.5)
+                    actions.removeAll()
+                    XCTAssertEqual(shuffle.accessibilityPerformPress?(), true)
+                    XCTAssertEqual(repeatButton.accessibilityPerformPress?(), true)
+                    XCTAssertEqual(actions, ["shuffle", "repeat"])
+                }
+                actions.removeAll()
+                XCTAssertEqual(button(pause)?.accessibilityPerformPress?(), true)
+                XCTAssertEqual(actions, ["pause"])
+                if !detail {
+                    XCTAssertEqual(button(data.title)?.accessibilityPerformPress?(), true)
+                    XCTAssertEqual(button(L10n.format("Open %@", data.sourceName))?.accessibilityPerformPress?(), true)
+                    XCTAssertEqual(actions, ["pause", "detail", "player"])
+                }
+                XCTAssertFalse(window.isVisible)
+                if !detail && !modes {
+                    actions.removeAll()
+                    let slider = try XCTUnwrap(NativeUI.elements(in: host).first { $0.accessibilityRole?() == .slider })
+                    _ = slider.accessibilityPerformIncrement?()
+                    await NativeUI.drainMainQueue()
+                    XCTAssertEqual(actions, ["seek"])
+                }
+            }
+            XCTAssertEqual(frames[0].midX, frames[1].midX, accuracy: 0.5)
+            XCTAssertEqual(frames[0].midY, frames[1].midY, accuracy: 0.5)
+        }
+    }
+
+    func testUnknownPositionAllowsExplicitSeekingAndReadOnlyProgressHasNoSlider() async throws {
+        let domain = "app.notchx.tests.seek.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        var seeks: [Double] = []
+        for writable in [false, true] {
+            func bar(progress: Double?, track: String = "track") -> some View {
+                PlaybackSeekBar(progress: progress, duration: 240,
+                                elapsedText: progress == nil ? "—:—" : "1:00", durationText: "4:00",
+                                canSeek: writable, isSeeking: false, trackID: track) { seeks.append($0) }
+                    .frame(width: 228).environmentObject(state)
+            }
+            let host = NSHostingView(rootView: bar(progress: writable ? nil : 0.25))
+            let window = NativeUI.offscreenWindow(host, size: CGSize(width: 228, height: 60))
+            defer { window.close() }
+            func element(_ role: NSAccessibility.Role) -> AnyObject? {
+                NativeUI.elements(in: host).first { $0.accessibilityRole?() == role }
+            }
+            try await NativeUI.waitFor("seek capability", in: host) {
+                element(writable ? .button : .progressIndicator) != nil
+            }
+            XCTAssertNil(element(.slider))
+            if writable {
+                XCTAssertEqual(element(.button)?.accessibilityPerformPress?(), true)
+                try await NativeUI.waitFor("explicit target", in: host) { element(.slider) != nil }
+                host.rootView = bar(progress: 0.25)
+                await NativeUI.drainMainQueue()
+                host.layoutSubtreeIfNeeded()
+                XCTAssertNotNil(element(.button), "Cancel remains available when the same track reports its position")
+                XCTAssertTrue(seeks.isEmpty)
+                _ = element(.slider)?.accessibilityPerformIncrement?()
+                await NativeUI.drainMainQueue()
+                XCTAssertEqual(seeks.count, 1)
+                XCTAssertGreaterThan(try XCTUnwrap(seeks.first), 0.5)
+                host.rootView = bar(progress: nil)
+                try await NativeUI.waitFor("unknown position", in: host) { element(.slider) == nil }
+                XCTAssertEqual(element(.button)?.accessibilityPerformPress?(), true)
+                try await NativeUI.waitFor("second explicit target", in: host) { element(.slider) != nil }
+                host.rootView = bar(progress: 0.25)
+                await NativeUI.drainMainQueue()
+                XCTAssertEqual(element(.button)?.accessibilityPerformPress?(), true)
+                try await NativeUI.waitFor("cancel returns to reported position", in: host) {
+                    element(.button) == nil && element(.slider) != nil
+                }
+                XCTAssertEqual(seeks.count, 1)
+                host.rootView = bar(progress: nil)
+                try await NativeUI.waitFor("position lost", in: host) { element(.slider) == nil }
+                XCTAssertEqual(element(.button)?.accessibilityPerformPress?(), true)
+                try await NativeUI.waitFor("explicit target before track change", in: host) { element(.slider) != nil }
+                host.rootView = bar(progress: nil, track: "next")
+                try await NativeUI.waitFor("track change cancels target", in: host) { element(.slider) == nil }
+                XCTAssertEqual(seeks.count, 1)
+            }
+        }
+    }
+
+    func testHomeHeadingsWorkWithoutContent() async throws {
+        let domain = "app.notchx.tests.home-headings.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.open()
+        defer { state.endCompactControlInteraction() }
+        let layout = IslandViewport().layout(for: state)
+        let view = HomeScreenView(panels: state.homePanels, weatherPreferences: state.weatherPreferences,
+                                  availableWidth: layout.pageWidth)
+            .frame(width: layout.pageWidth).padding(16).background(.black)
+            .environmentObject(state).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        let window = NativeUI.offscreenWindow(host, size: host.fittingSize)
+        defer { window.close() }
+        for (label, module) in [(L10n.text("Now Playing"), ModuleType.nowPlaying),
+                                (L10n.text("Today"), .calendar), (L10n.text("Weather"), .weather)] {
+            func heading() -> AnyObject? {
+                NativeUI.elements(in: host).first {
+                    $0.accessibilityRole?() == .button && $0.accessibilityLabel?().hasPrefix(label) == true
+                }
+            }
+            try await NativeUI.waitFor(label, in: host) { heading() != nil }
+            XCTAssertEqual(heading()?.accessibilityPerformPress?(), true)
+            XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(module)))
+            state.showHomeTab()
+        }
+        XCTAssertFalse(window.isVisible)
+    }
+
     func testNarrowHomeStacksTheThreeConfiguredPanels() {
         withState { state, _, _ in
             state.open()
@@ -1038,7 +1233,7 @@ final class MusicLayoutTests: XCTestCase {
                     let viewport = IslandViewport()
                     let layout = viewport.layout(for: state)
                     let width = detailed ? layout.pageWidth : HomePanel.nowPlaying.minimumWidth
-                    let panel = HomeNowPlayingContent(data: data, isDetailed: detailed)
+                    let panel = HomeNowPlayingContent(data: data, isDetailed: detailed, availableWidth: width)
                         .environmentObject(state)
                         .environment(\.locale, Locale(identifier: language))
                         .environment(\.colorScheme, .dark)

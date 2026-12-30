@@ -11,6 +11,140 @@ func playingTrackFixture(scheduler: ModuleRefreshScheduler) throws -> NowPlaying
 }
 
 final class NowPlayingLifecycleTests: XCTestCase {
+    @MainActor
+    func testNetEaseLoadingAllowsAnotherSkipAndPauseButGuardsTrackActions() async throws {
+        let playing = #"{"bundleIdentifier":"com.netease.163music","title":"Song","duration":210,"playing":true,"shuffleMode":1}"#
+        let loading = #"{"bundleIdentifier":"com.netease.163music","title":"Song","duration":210,"playing":false,"shuffleMode":1}"#
+        let payload = try JSONDecoder().decode(NowPlayingPayload.self, from: Data(playing.utf8))
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        var commands: [[String]] = []
+        var reads = 0
+        let manager = NowPlayingManager(testing: NowPlayingUpdate(payload: payload, diff: false), scheduler: scheduler) { command in
+            if command == ["get"] {
+                reads += 1
+                return Data(loading.utf8)
+            }
+            commands.append(command)
+            return Data()
+        }
+        defer { manager.setEnabled(false) }
+        XCTAssertTrue(manager.canSeek)
+        XCTAssertTrue(manager.canChangePlaybackMode)
+        manager.nextTrack()
+        XCTAssertTrue(manager.isTransportPending)
+        XCTAssertFalse(manager.canControlPlayback)
+        XCTAssertTrue(manager.supportsSeeking)
+        manager.nextTrack()
+        try await NativeUI.waitFor("loading pause after first skip") { reads == 1 }
+        XCTAssertTrue(manager.isPlaying)
+        XCTAssertTrue(manager.canControlPlayback)
+        XCTAssertFalse(manager.isTransportPending)
+        XCTAssertTrue(manager.supportsSeeking)
+        XCTAssertFalse(manager.canSeek)
+        XCTAssertFalse(manager.canControlTrack)
+        XCTAssertFalse(manager.canChangePlaybackMode)
+        manager.toggleShuffle()
+        manager.seek(to: 60, for: manager.presentationTrackID)
+        XCTAssertNil(manager.pendingSeek)
+        manager.skipTrack(forward: false)
+        try await NativeUI.waitFor("second skip readback") { reads == 2 }
+        manager.togglePlayPause()
+        try await NativeUI.waitFor("confirmed pause releases loading hold") { reads == 3 && !manager.isPlaying }
+        XCTAssertEqual(commands, [["send", "4"], ["send", "5"], ["send", "1"]])
+        XCTAssertTrue(manager.canSeek)
+        XCTAssertTrue(manager.canChangePlaybackMode)
+    }
+
+    @MainActor
+    func testPlayerOpenRetryAndLateResultsRespectLatestHandoffAndOtherErrors() throws {
+        let domain = "app.notchx.tests.player-open.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.presentFullExpandedModule(.nowPlaying)
+        state.lockFullExpandedInPlace = true
+        var launches: [@MainActor (Bool) -> Void] = []
+        state.launchApplication = { _, finish in launches.append(finish) }
+        let frame = #"{"payload":{"bundleIdentifier":"com.apple.finder","title":"Song","playing":true}}"#
+        let update = try JSONDecoder().decode(NowPlayingUpdate.self, from: Data(frame.utf8))
+        let manager = NowPlayingManager(testing: update, scheduler: ModuleRefreshScheduler(isolatedForTesting: true))
+        defer { manager.setEnabled(false) }
+        func open() throws -> @MainActor (Bool) -> Void {
+            manager.openCurrentPlayer(fromIsland: state)
+            return try XCTUnwrap(launches.popLast())
+        }
+
+        try open()(false)
+        XCTAssertEqual(manager.controlError, L10n.text("Unable to open the current player."))
+        let lateFailure = try open()
+        try open()(true)
+        lateFailure(false)
+        XCTAssertTrue(manager.controlError.isEmpty)
+        XCTAssertEqual(state.currentState, .fullExpanded)
+
+        let superseded = try open()
+        state.presentFullExpandedModule(.calendar)
+        superseded(false)
+        XCTAssertTrue(manager.controlError.isEmpty)
+        XCTAssertTrue(state.presentationHandoffs.isEmpty)
+
+        state.presentFullExpandedModule(.nowPlaying)
+        state.lockFullExpandedInPlace = false
+        let lateSuccess = try open()
+        try open()(false)
+        lateSuccess(true)
+        XCTAssertEqual(state.currentState, .fullExpanded)
+        XCTAssertFalse(manager.controlError.isEmpty)
+        let retry = try open()
+        manager.nextTrack()
+        retry(true)
+        XCTAssertEqual(manager.controlError, L10n.text("Playback command failed. Please try again."))
+        XCTAssertEqual(state.currentState, .compact)
+        XCTAssertTrue(state.presentationHandoffs.isEmpty)
+    }
+
+    @MainActor
+    func testMissingPositionAndTrackReplacementDoNotImplyZeroOrReuseArtwork() throws {
+        XCTAssertEqual(NowPlayingScriptSource.seconds("0"), 0)
+        for missing in ["", "missing value", "NaN", "Infinity", "-1"] {
+            XCTAssertNil(NowPlayingScriptSource.seconds(missing))
+        }
+        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
+        func frame(_ fields: [String: Any]) throws -> NowPlayingUpdate {
+            let data = try JSONSerialization.data(withJSONObject: ["payload": fields])
+            return try JSONDecoder().decode(NowPlayingUpdate.self, from: data)
+        }
+        let image = NSImage(size: CGSize(width: 8, height: 8), flipped: false) { rect in
+            NSColor.orange.setFill()
+            rect.fill()
+            return true
+        }
+        let art = try XCTUnwrap(image.tiffRepresentation).base64EncodedString()
+        let first = try frame(["title": "One", "duration": 180, "elapsedTime": 0, "artworkData": art, "uniqueIdentifier": "id"])
+        let zero = NowPlayingManager(testing: first, scheduler: scheduler)
+        XCTAssertNotNil(zero.albumArt)
+        XCTAssertEqual(zero.progress, 0)
+        XCTAssertEqual(zero.formattedElapsedTime, "0:00")
+
+        let second = try frame(["title": "Two", "duration": 180, "uniqueIdentifier": "id"])
+        let changed = NowPlayingManager(testing: first, second, scheduler: scheduler)
+        XCTAssertTrue(changed.canSeek)
+        XCTAssertNil(changed.albumArt)
+        XCTAssertNil(changed.progress)
+        XCTAssertEqual(changed.formattedElapsedTime, "—:—")
+        XCTAssertEqual(changed.formattedDuration, "3:00")
+        changed.seek(to: 45, for: zero.presentationTrackID)
+        XCTAssertNil(changed.pendingSeek)
+        changed.setEnabled(false)
+        XCTAssertFalse(changed.canSeek)
+
+        let live = NowPlayingManager(testing: try frame(["title": "Stream", "elapsedTime": 75]), scheduler: scheduler)
+        XCTAssertFalse(live.canSeek)
+        XCTAssertNil(live.progress)
+        XCTAssertEqual(live.formattedElapsedTime, "1:15")
+        XCTAssertTrue(live.formattedDuration.isEmpty)
+    }
+
     func testAdapterLoadsBothComponentsFromTheRunningHost() throws {
         let resources = try XCTUnwrap(Bundle.main.resourceURL)
         let adapter = try XCTUnwrap(MediaRemoteAdapter.bundled())

@@ -133,7 +133,10 @@ class HomeLocalizationTests(unittest.TestCase):
     """Guard the Home source boundary; native QA still verifies rendered text."""
 
     def setUp(self):
-        self.source = (ROOT / 'Home/HomeScreenView.swift').read_text()
+        self.source = '\n'.join((ROOT / path).read_text() for path in (
+            'Home/HomeScreenView.swift', 'Home/HomeLayoutPreferences.swift',
+            'Application/ModuleConfiguration.swift', 'Modules/NowPlaying/PlaybackContent.swift',
+        ))
 
     def test_empty_state_preserves_localized_text(self):
         self.assertIn('IslandEmptyState(', self.source)
@@ -146,7 +149,9 @@ class HomeLocalizationTests(unittest.TestCase):
     def test_builtin_home_copy_uses_localization_entry_points(self):
         keys = {decode(match.group(1)) for match in CALL.finditer(self.source)}
         expected = {
-            'No home modules enabled', 'Enable modules in Settings to show them here.',
+            'Home is not configured', 'Home panels are disabled', 'No panels to show',
+            'Configure Home', 'Module management', 'This module is disabled.',
+            'Already shown in an earlier slot.', 'Home preview', 'Sample track',
             'Show today’s events', 'Tomorrow',
             'Fetching weather', 'Weather unavailable',
             'Getting your local conditions.', 'Allow location access to fetch local weather.',
@@ -161,9 +166,11 @@ class HomeLocalizationTests(unittest.TestCase):
         # Providers already format localized messages; data may match a catalog
         # key by coincidence and must not be sent through a second lookup.
         for value in ('data.emptyTitle', 'data.emptySubtitle', 'data.title',
-                      'data.subtitle', 'manager.weather.condition', 'manager.weather.locationName'):
-            self.assertIn('Text(' + value + ')', self.source)
+                      'data.subtitle', 'data.album', 'weather.condition', 'weather.locationName'):
+            self.assertIn(value, self.source)
             self.assertNotIn('L10n.text(' + value, self.source)
+        for value in ('data.emptyTitle', 'data.emptySubtitle', 'data.title', 'secondary', 'description'):
+            self.assertIn('Text(' + value + ')', self.source)
         self.assertIn("Text(event.displayTitle)", self.source)
 
 

@@ -11,10 +11,18 @@ struct WeatherFreshnessView: View {
         }
     }
     private func label(updated: Date, now: Date) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { freshness(updated: updated, now: now) }
+            VStack(alignment: .leading, spacing: 2) { freshness(updated: updated, now: now) }
+        }
+        .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+    }
+
+    @ViewBuilder private func freshness(updated: Date, now: Date) -> some View {
         HStack(spacing: 4) {
             Text("Updated")
             Text(updated, style: .time)
-            if manager.isStale(at: now) { Text("Outdated forecast").foregroundStyle(.orange) }
-        }.font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary)
+        }
+        if manager.isStale(at: now) { Text("Outdated forecast").foregroundStyle(.orange) }
     }
 }

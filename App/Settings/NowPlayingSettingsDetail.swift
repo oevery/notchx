@@ -79,7 +79,7 @@ struct NowPlayingSettingsDetail: View {
             Text("Current player").font(.headline)
             Text(nowPlayingManager.hasControllableTrack ? nowPlayingManager.sourceName : L10n.text("No active player"))
             if nowPlayingManager.hasControllableTrack {
-                SettingSupportingText(L10n.text("Playback controls") + (nowPlayingManager.canSeek ? " · " + L10n.text("Seek") : ""))
+                SettingSupportingText(L10n.text("Playback controls") + (nowPlayingManager.supportsSeeking ? " · " + L10n.text("Seek") : ""))
                 if nowPlayingManager.shuffleMode != nil || nowPlayingManager.repeatMode != nil {
                     SettingSupportingText("Playback modes reported by this player are shown automatically.")
                 }

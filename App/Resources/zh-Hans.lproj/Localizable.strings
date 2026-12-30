@@ -207,7 +207,6 @@
 "Enable Low Power" = "启用省电模式";
 "Enable browser media detection first." = "请先启用浏览器媒体检测。";
 "Enable browser media detection for Chrome playback." = "启用浏览器媒体检测以控制 Chrome 播放。";
-"Enable modules in Settings to show them here." = "在设置中启用模块后即可在此显示。";
 "Energy Diagnostics" = "能耗诊断";
 "English" = "English";
 "Event" = "日程";
@@ -312,7 +311,6 @@
 "No emoji found" = "未找到表情符号";
 "No events" = "没有日程";
 "No events scheduled today" = "今天没有安排日程";
-"No home modules enabled" = "未启用主页模块";
 "No matches" = "没有匹配项";
 "No more events today" = "今天没有更多日程";
 "No notifications" = "没有通知";
@@ -622,6 +620,7 @@
 "Unable to open the current player." = "无法打开当前播放器。";
 "Playback position unavailable" = "暂时无法获取播放进度";
 "The player did not confirm this playback mode." = "播放器未确认播放模式，请在播放器中检查。";
+"Updating playback mode…" = "正在切换播放模式…";
 "Shuffle off — enable shuffle" = "随机播放已关闭，点击开启";
 "Shuffle albums — disable shuffle" = "正在随机播放专辑，点击关闭";
 "Shuffle tracks — disable shuffle" = "正在随机播放歌曲，点击关闭";
@@ -1249,3 +1248,15 @@
 "Could not open System Settings." = "无法打开系统设置。";
 "Join via %@" = "通过 %@ 加入会议";
 "%d more events on %@" = "还有 %d 项日程，%@";
+
+// Home layout and playback
+"Home is not configured" = "尚未配置主页";
+"Home panels are disabled" = "主页中的模块已停用";
+"No panels to show" = "当前没有可显示的主页内容";
+"Configure Home" = "配置主页";
+"This module is disabled." = "该模块已停用。";
+"Already shown in an earlier slot." = "已在前面的槽位显示。";
+"Home preview" = "主页预览";
+"Sample track" = "示例歌曲";
+"10:00 · Team meeting" = "10:00 · 团队会议";
+"Jump to…" = "跳转到…";

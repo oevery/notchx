@@ -53,6 +53,13 @@ enum NowPlayingScriptSource {
         return runAppleScript("tell application \"Spotify\" to return artwork url of current track")
     }
 
+    // Browser streams may return NaN or Infinity. Only an actual zero means the start.
+    static func seconds(_ field: String) -> TimeInterval? {
+        guard let value = TimeInterval(field), value.isFinite, value >= 0,
+              value < Double(Int.max) else { return nil }
+        return value
+    }
+
     private static func spotifySnapshotViaAppleScript() -> NowPlayingSnapshot? {
         guard PermissionsManager.hasAutomationAccess(to: "com.spotify.client"),
               PermissionsManager.hasAutomationAccess(to: "com.apple.systemevents"),
@@ -87,14 +94,15 @@ enum NowPlayingScriptSource {
         let parts = result.components(separatedBy: "||")
         guard parts.count >= 7 else { return nil }
 
+        let position = seconds(parts[5])
         let trackURL = parts[6]
         return NowPlayingSnapshot(
             providerID: "spotify",
             title: parts[1],
             artist: parts[2],
             album: parts[3],
-            duration: TimeInterval(parts[4]) ?? 0,
-            elapsedTime: TimeInterval(parts[5]) ?? 0,
+            duration: seconds(parts[4]) ?? 0,
+            elapsedTime: position ?? 0,
             playbackRate: parts[0] == "playing" ? 1 : 0,
             isPlaying: parts[0] == "playing",
             sourceName: "Spotify",
@@ -104,7 +112,8 @@ enum NowPlayingScriptSource {
             trackIdentifier: trackURL,
             isLocalFile: trackURL.isEmpty,
             browserTabURL: "",
-            capturedAt: Date()
+            capturedAt: Date(),
+            hasKnownPosition: position != nil
         )
     }
 
@@ -149,14 +158,15 @@ enum NowPlayingScriptSource {
 
         let parts = result.components(separatedBy: "||")
         guard parts.count >= 9 else { return nil }
+        let position = seconds(parts[5])
 
         return NowPlayingSnapshot(
             providerID: "appleMusic",
             title: parts[1],
             artist: parts[2],
             album: parts[3],
-            duration: TimeInterval(parts[4]) ?? 0,
-            elapsedTime: TimeInterval(parts[5]) ?? 0,
+            duration: seconds(parts[4]) ?? 0,
+            elapsedTime: position ?? 0,
             playbackRate: parts[0] == "playing" ? 1 : 0,
             isPlaying: parts[0] == "playing",
             sourceName: "Apple Music",
@@ -166,7 +176,8 @@ enum NowPlayingScriptSource {
             trackIdentifier: parts[7],
             isLocalFile: !parts[8].isEmpty,
             browserTabURL: "",
-            capturedAt: Date()
+            capturedAt: Date(),
+            hasKnownPosition: position != nil
         )
     }
 
@@ -257,14 +268,9 @@ enum NowPlayingScriptSource {
         let playbackState = parts[3]
         let artworkURL = parts.count >= 7 ? parts[6] : ""
 
-        var mediaCurrentTime: TimeInterval = 0
-        var mediaDuration: TimeInterval = 0
+        let position = seconds(parts[4])
+        let mediaDuration = parts.count >= 6 ? seconds(parts[5]) : nil
         let mediaIsPlaying = playbackState == "PLAYING"
-
-        mediaCurrentTime = TimeInterval(parts[4]) ?? 0
-        if parts.count >= 6 {
-            mediaDuration = TimeInterval(parts[5]) ?? 0
-        }
 
         // Parse YouTube title format: "Song Name - Artist - YouTube"
         let parsed = parseYouTubeTitle(rawTitle)
@@ -275,8 +281,8 @@ enum NowPlayingScriptSource {
             title: parsed.title,
             artist: parsed.artist,
             album: "",
-            duration: mediaDuration,
-            elapsedTime: mediaCurrentTime,
+            duration: mediaDuration ?? 0,
+            elapsedTime: position ?? 0,
             playbackRate: mediaIsPlaying ? 1 : 0,
             isPlaying: mediaIsPlaying,
             sourceName: chromeSourceName,
@@ -286,7 +292,8 @@ enum NowPlayingScriptSource {
             trackIdentifier: url,
             isLocalFile: url.hasPrefix("file://"),
             browserTabURL: url,
-            capturedAt: Date()
+            capturedAt: Date(),
+            hasKnownPosition: position != nil
         )
     }
 

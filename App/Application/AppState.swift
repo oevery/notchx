@@ -209,6 +209,7 @@ final class AppState: ObservableObject {
     @Published private(set) var presentationHandoffs: [UUID: IslandPresentationHandoff] = [:]
     @Published private(set) var presentationHandoffRevision = UUID()
     private var latestHandoffID: UUID?
+    var launchApplication: (URL, @escaping @MainActor (Bool) -> Void) -> Void = AppState.launchWithWorkspace
     private(set) var presentationRevision = UUID()
     @Published private var handoffSurfaceEvent: UUID?
     // A collapse must not bounce open from a geometry-only resample under the
@@ -1603,18 +1604,22 @@ extension AppState {
         performExternalAction(for: module) { NSWorkspace.shared.open(url) }
     }
 
-    func openExternalApplication(at url: URL, for module: ModuleType,
-                                 isCurrent: @escaping () -> Bool, completion: @escaping (Bool) -> Void = { _ in }) {
-        guard let session = beginPresentationHandoff(.external, for: module) else { return }
+    private static func launchWithWorkspace(_ url: URL, finish: @escaping @MainActor (Bool) -> Void) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { application, error in
-            Task { @MainActor in
-                let valid = isCurrent()
-                let succeeded = application != nil && error == nil
-                self.finishPresentationHandoff(session, outcome: valid && succeeded ? .completed : .failed)
-                if valid { completion(succeeded) }
-            }
+            let succeeded = application != nil && error == nil
+            Task { @MainActor in finish(succeeded) }
+        }
+    }
+
+    func openExternalApplication(at url: URL, for module: ModuleType,
+                                 isCurrent: @escaping () -> Bool, completion: @escaping (Bool) -> Void = { _ in }) {
+        guard let session = beginPresentationHandoff(.external, for: module) else { return }
+        launchApplication(url) { succeeded in
+            let valid = isCurrent()
+            let current = self.finishPresentationHandoff(session, outcome: valid && succeeded ? .completed : .failed)
+            if current && valid { completion(succeeded) }
         }
     }
 

@@ -1,8 +1,52 @@
+import SwiftUI
 import XCTest
 @testable import NotchX
 
 @MainActor
 final class PlaybackFavoriteTests: XCTestCase {
+    func testLockedHeartHandsSettingsOffOnlyOnSuccessAndRespectsPinnedIsland() async throws {
+        let domain = "app.notchx.tests.favorite-settings.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(preferenceStore: defaults)
+        state.presentFullExpandedModule(.nowPlaying)
+        let access = FakeFavoriteAccess()
+        await access.setAuthorized(false)
+        var succeeds = false
+        var attempts = 0
+        let button = PlaybackFavoriteButton(context: "song", openSystemSettings: {
+            XCTAssertEqual(state.presentationHandoffs.values.first?.module, .nowPlaying)
+            attempts += 1
+            return succeeds
+        }, controller: PlaybackFavoriteController(access: access))
+        let host = NSHostingView(rootView: button.environmentObject(state))
+        let window = NativeUI.offscreenWindow(host, size: CGSize(width: 48, height: 48))
+        defer { window.close() }
+        func press(_ expected: PlaybackFavoriteState) async throws {
+            func heart() -> AnyObject? {
+                NativeUI.elements(in: host).first {
+                    $0.accessibilityRole?() == .button && $0.accessibilityLabel?() == expected.label
+                }
+            }
+            try await NativeUI.waitFor(expected.label, in: host) { heart() != nil }
+            XCTAssertEqual(heart()?.accessibilityPerformPress?(), true)
+            await NativeUI.drainMainQueue()
+            XCTAssertTrue(state.presentationHandoffs.isEmpty)
+        }
+        try await press(.locked)
+        XCTAssertEqual(state.currentState, .fullExpanded)
+        succeeds = true
+        state.lockFullExpandedInPlace = true
+        try await press(.settingsFailed)
+        XCTAssertEqual(state.currentState, .fullExpanded)
+        state.lockFullExpandedInPlace = false
+        try await press(.locked)
+        XCTAssertEqual(state.currentState, .compact)
+        XCTAssertEqual(attempts, 3)
+        let writes = await access.writeCount()
+        XCTAssertEqual(writes, 0)
+    }
+
     func testOnlyKnownMenuActionsDescribeFavoriteState() {
         XCTAssertEqual(NetEaseFavoriteAccess.state(for: "喜欢歌曲"), false)
         XCTAssertEqual(NetEaseFavoriteAccess.state(for: "取消喜欢"), true)

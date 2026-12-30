@@ -207,7 +207,6 @@
 "Enable Low Power" = "Enable Energy saver";
 "Enable browser media detection first." = "Enable browser media detection first.";
 "Enable browser media detection for Chrome playback." = "Enable browser media detection for Chrome playback.";
-"Enable modules in Settings to show them here." = "Enable modules in Settings to show them here.";
 "Energy Diagnostics" = "Energy Diagnostics";
 "English" = "English";
 "Event" = "Event";
@@ -312,7 +311,6 @@
 "No emoji found" = "No emoji found";
 "No events" = "No events";
 "No events scheduled today" = "No events scheduled today";
-"No home modules enabled" = "No home modules enabled";
 "No matches" = "No matches";
 "No more events today" = "No more events today";
 "No notifications" = "No notifications";
@@ -622,6 +620,7 @@
 "Unable to open the current player." = "Unable to open the current player.";
 "Playback position unavailable" = "Playback position unavailable";
 "The player did not confirm this playback mode." = "The player did not confirm this playback mode.";
+"Updating playback mode…" = "Updating playback mode…";
 "Shuffle off — enable shuffle" = "Shuffle off — enable shuffle";
 "Shuffle albums — disable shuffle" = "Shuffle albums — disable shuffle";
 "Shuffle tracks — disable shuffle" = "Shuffle tracks — disable shuffle";
@@ -1249,3 +1248,15 @@
 "Could not open System Settings." = "Could not open System Settings.";
 "Join via %@" = "Join via %@";
 "%d more events on %@" = "%d more events on %@";
+
+// Home layout and playback
+"Home is not configured" = "Home is not configured";
+"Home panels are disabled" = "Home panels are disabled";
+"No panels to show" = "No panels to show";
+"Configure Home" = "Configure Home";
+"This module is disabled." = "This module is disabled.";
+"Already shown in an earlier slot." = "Already shown in an earlier slot.";
+"Home preview" = "Home preview";
+"Sample track" = "Sample track";
+"10:00 · Team meeting" = "10:00 · Team meeting";
+"Jump to…" = "Jump to…";

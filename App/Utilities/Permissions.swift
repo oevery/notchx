@@ -459,9 +459,10 @@ final class PermissionsManager {
 
     // MARK: - Open System Settings
 
-    func openAccessibilitySettings() {
+    @discardableResult
+    func openAccessibilitySettings() -> Bool {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-        NSWorkspace.shared.open(url)
+        return NSWorkspace.shared.open(url)
     }
 
     func openScreenRecordingSettings() {

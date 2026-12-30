@@ -3,12 +3,15 @@ import SwiftUI
 struct NowPlayingExpandedView: View {
     @ObservedObject private var manager = NowPlayingManager.shared
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var viewport: IslandViewport
     @Environment(\.islandPresentationState) private var presentationState
 
     var body: some View {
         if (presentationState ?? appState.currentState) == .fullExpanded {
-            HomeNowPlayingPanel(isDetailed: true)
+            HomeNowPlayingPanel(isDetailed: true, availableWidth: viewport.layout(for: appState).pageWidth)
         } else {
+            let trackID = manager.presentationTrackID
+            let duration = manager.duration
             HStack(spacing: 12) {
                 NowPlayingSourceButton {
                     AlbumArtView(image: manager.albumArt, size: 56, glowEnabled: appState.musicArtworkGlowEnabled)
@@ -32,19 +35,17 @@ struct NowPlayingExpandedView: View {
                     PlaybackSeekBar(progress: manager.progress, duration: manager.duration,
                                     elapsedText: manager.formattedElapsedTime, durationText: manager.formattedDuration,
                                     canSeek: manager.canSeek, isSeeking: manager.isSeeking,
-                                    trackID: manager.presentationTrackID, showsTimes: false) {
-                        manager.seek(to: manager.duration * $0)
+                                    trackID: trackID, showsTimes: false) {
+                        manager.seek(to: duration * $0, for: trackID)
+                    }
+                    if !manager.controlError.isEmpty {
+                        Text(manager.controlError).font(IslandTypography.metadata).foregroundStyle(.orange)
+                            .lineLimit(1).help(manager.controlError)
                     }
                 }
-                Button(action: manager.togglePlayPause) {
-                    Image(systemName: manager.isPlaying ? "pause.fill" : "play.fill")
-                        .contentTransition(.opacity)
-                        .animation(appState.motion.feedback, value: manager.isPlaying)
-                        .font(.system(size: 18))
-                }
-                .buttonStyle(IslandButtonStyle())
-                .disabled(!manager.hasControllableTrack)
-                .allowsHitTesting(!manager.isControlPending)
+                PlaybackToggleButton(isPlaying: manager.isPlaying, pending: manager.isTransportPending,
+                                     action: manager.togglePlayPause)
+                    .disabled(!manager.canControlPlayback)
             }
         }
     }
@@ -71,7 +72,7 @@ struct NowPlayingSourceButton<Label: View>: View {
 /// owns only a local preview; the manager owns pending and confirmed positions.
 struct PlaybackSeekBar: View {
     @EnvironmentObject private var appState: AppState
-    let progress: Double
+    let progress: Double?
     let duration: TimeInterval
     let elapsedText: String
     let durationText: String
@@ -81,6 +82,7 @@ struct PlaybackSeekBar: View {
     var showsTimes = true
     var onSeek: (Double) -> Void
 
+    @State private var choosingTarget = false
     @State private var draggedProgress: Double?
     @State private var editingTrackID: String?
     @State private var interaction: IslandInteractionToken?
@@ -88,23 +90,40 @@ struct PlaybackSeekBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Slider(value: Binding(
-                get: { min(1, max(0, draggedProgress ?? progress)) },
-                set: { draggedProgress = $0 }
-            ), in: 0...1, onEditingChanged: editingChanged)
-            .controlSize(.small)
-            .tint(Color(white: 0.9))
-            .disabled(!canSeek)
-            .accessibilityLabel(L10n.text("Playback position"))
-            .islandLocalGestures()
-            .accessibilityValue(draggedProgress.map { formattedTime($0 * duration) } ?? elapsedText)
+            if canSeek {
+                if choosingTarget {
+                    HStack(spacing: 6) {
+                        Text("Jump to…").font(IslandTypography.metadata)
+                        slider(at: 0.5)
+                        Button { endEditing() } label: { Image(systemName: "xmark") }
+                            .buttonStyle(IslandButtonStyle(.icon)).basicControlSize(.small)
+                            .accessibilityLabel(Text("Cancel"))
+                    }
+                } else if let progress {
+                    slider(at: progress)
+                } else {
+                    Button("Jump to…") { choosingTarget = true }
+                        .buttonStyle(IslandButtonStyle(.row))
+                        .accessibilityHint(Text("Playback position unavailable"))
+                }
+            } else if let progress {
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(IslandPalette.secondary)
+                    .frame(height: 16)
+                    .accessibilityLabel(L10n.text("Playback position"))
+                    .accessibilityValue(elapsedText)
+            } else if !showsTimes {
+                Text(durationText.isEmpty && elapsedText != "—:—" ? elapsedText : L10n.text("Playback position unavailable"))
+                    .font(IslandTypography.metadata).foregroundStyle(IslandPalette.secondary).lineLimit(1)
+            }
             if showsTimes {
                 HStack {
-                    Text(draggedProgress.map { formattedTime($0 * duration) } ?? elapsedText)
+                    Text(displayedTime)
                     Spacer(minLength: 4)
                     if isSeeking { Text(L10n.text("Seeking…")) }
                     Spacer(minLength: 4)
-                    Text(durationText)
+                    if !durationText.isEmpty { Text(durationText) }
                 }
                 .font(IslandTypography.time)
                 .foregroundStyle(IslandPalette.secondary)
@@ -113,17 +132,41 @@ struct PlaybackSeekBar: View {
         }
         .onChange(of: trackID) { _, _ in endEditing() }
         .onChange(of: canSeek) { _, enabled in if !enabled { endEditing() } }
+        .onChange(of: progress == nil) { _, missing in
+            if missing && !choosingTarget { endEditing() }
+        }
+        .onChange(of: duration) { _, _ in endEditing() }
         .onChange(of: contentActive) { _, active in if !active { endEditing() } }
         .onDisappear { endEditing() }
     }
 
+    private func slider(at position: Double) -> some View {
+        Slider(value: Binding(
+            get: { draggedProgress ?? position },
+            set: { draggedProgress = $0 }
+        ), in: 0...1, onEditingChanged: editingChanged)
+        .controlSize(.small)
+        .tint(Color(white: 0.9))
+        .islandLocalGestures()
+        .accessibilityLabel(L10n.text(choosingTarget ? "Jump to…" : "Playback position"))
+        .accessibilityValue(displayedTime)
+    }
+
+    private var displayedTime: String {
+        if let draggedProgress { return formattedTime(draggedProgress * duration) }
+        if choosingTarget { return formattedTime(duration / 2) }
+        return elapsedText
+    }
+
     private func editingChanged(_ editing: Bool) {
         if editing {
+            guard contentActive, canSeek, progress != nil || choosingTarget else { return }
             editingTrackID = trackID
-            if draggedProgress == nil { draggedProgress = progress }
             if interaction == nil { interaction = appState.beginControlInteraction(for: .nowPlaying) }
         } else {
-            if editingTrackID == trackID, canSeek, let draggedProgress { onSeek(draggedProgress) }
+            if contentActive, editingTrackID == trackID, canSeek, let draggedProgress {
+                onSeek(draggedProgress)
+            }
             endEditing()
         }
     }
@@ -131,6 +174,7 @@ struct PlaybackSeekBar: View {
     private func endEditing() {
         let wasEditing = editingTrackID != nil
         editingTrackID = nil
+        choosingTarget = false
         draggedProgress = nil
         if wasEditing {
             if let interaction { appState.endControlInteraction(interaction) }

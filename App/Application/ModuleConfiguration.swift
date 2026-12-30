@@ -82,6 +82,33 @@ enum HomeSlot: String, CaseIterable {
     }
 }
 
+struct HomeLayout {
+    enum SlotState: Equatable {
+        case empty, disabled, duplicate, visible
+    }
+
+    let panels: [HomePanel]
+    let states: [HomeSlot: SlotState]
+
+    enum EmptyReason {
+        case unconfigured, disabled, mixed
+
+        var title: String {
+            switch self {
+            case .unconfigured: return L10n.text("Home is not configured")
+            case .disabled: return L10n.text("Home panels are disabled")
+            case .mixed: return L10n.text("No panels to show")
+            }
+        }
+    }
+
+    var emptyReason: EmptyReason? {
+        guard panels.isEmpty else { return nil }
+        guard states.values.contains(.disabled) else { return .unconfigured }
+        return states.values.contains(.empty) ? .mixed : .disabled
+    }
+}
+
 @MainActor
 final class ModuleConfiguration {
     private let defaults: UserDefaults
@@ -128,13 +155,28 @@ final class ModuleConfiguration {
         }
     }
 
-    var homePanels: [HomePanel] {
-        var seen = Set<HomePanel>()
-        return HomeSlot.allCases.map { self[$0] }.filter { panel in
-            guard let module = panel.module, enabled.contains(module) else { return false }
-            return seen.insert(panel).inserted
+    var homeLayout: HomeLayout {
+        var panels: [HomePanel] = []
+        var states: [HomeSlot: HomeLayout.SlotState] = [:]
+        for slot in HomeSlot.allCases {
+            let panel = self[slot]
+            if let module = panel.module {
+                if !enabled.contains(module) {
+                    states[slot] = .disabled
+                } else if panels.contains(panel) {
+                    states[slot] = .duplicate
+                } else {
+                    panels.append(panel)
+                    states[slot] = .visible
+                }
+            } else {
+                states[slot] = .empty
+            }
         }
+        return HomeLayout(panels: panels, states: states)
     }
+
+    var homePanels: [HomePanel] { homeLayout.panels }
 
     func setOrder(_ modules: [ModuleType]) {
         guard order != modules else { return }
