@@ -21,7 +21,8 @@ final class VolumeManager: ObservableObject {
     @Published private(set) var muteAvailable = false
     var volumeText: String { volumeAvailable ? "\(volumePercentage)%" : "—" }
     @Published var isMuted: Bool = false
-    @Published var outputDeviceName: String = "Unknown"
+    @Published private(set) var outputDeviceName: String?
+    var outputDisplayName: String { outputDeviceName ?? L10n.text("Unknown") }
     @Published private(set) var canSetVolume = false
     @Published private(set) var canMute = false
     @Published private(set) var outputDevices: [AudioOutputDevice] = []
@@ -79,7 +80,7 @@ final class VolumeManager: ObservableObject {
         muteAvailable = false
         volume = 0
         isMuted = false
-        outputDeviceName = L10n.text("Unknown")
+        outputDeviceName = nil
         canSetVolume = false
         canMute = false
         controlError = nil
@@ -250,9 +251,12 @@ final class VolumeManager: ObservableObject {
             defaultDeviceID, &address, 0, nil, &size, &name
         )
 
-        if status == noErr, let name {
-            outputDeviceName = name.takeRetainedValue() as String
+        guard status == noErr, let name else {
+            outputDeviceName = nil
+            return
         }
+        let value = name.takeRetainedValue() as String
+        outputDeviceName = value.isEmpty ? nil : value
     }
 
     // MARK: - Volume Control

@@ -1,7 +1,7 @@
 import XCTest
 @testable import NotchX
 
-private final class MagpieFixture: URLProtocol {
+final class MagpieFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -36,7 +36,11 @@ private final class MagpieFixture: URLProtocol {
             {"calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12,"cache_hit_rate":0.5,
              "agents":[{"id":"codex","name":"Codex","icon":"codex-color"},
                        {"id":"future-cli","name":"New Agent","icon":"commandcode"}],
-             "series":[{"label":"08","calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12}],
+             "series":[{"label":"08","calls":1,"input":320,"output":24,"cache_read":600,"cache_write":4},
+                       {"label":"09","calls":0,"input":0,"output":0},
+                       {"label":"10","calls":0,"input":0,"output":0},
+                       {"label":"11","calls":0,"input":0,"output":0},
+                       {"label":"12","calls":1,"input":704,"output":40,"cache_read":1400,"cache_write":8}],
              "by":{"model":[{"id":"group/auto","calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12}]},
              "rows":[
               {"agent":"codex","session":"alias","native_session":"ed5ac045-635e-4937-826b-bfa482d135c7","session_role":"main",
@@ -126,7 +130,7 @@ final class AgentExperienceTests: XCTestCase {
                                               model: nil, effort: nil, ms: 20)
         XCTAssertEqual(manager.target(for: direct).url, group.target.url)
         XCTAssertEqual(manager.usage?.totalTokens, 3100)
-        XCTAssertEqual(manager.usage?.series?.first?.totalTokens, 3100)
+        XCTAssertEqual(manager.usage?.series?.map(\.totalTokens), [948, 0, 0, 0, 2152])
         XCTAssertEqual(manager.usage?.by?.model?.first?.totalTokens, 3100)
         manager.setPanel(nil, owner: second)
         XCTAssertNil(manager.usage)

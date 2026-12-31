@@ -4,7 +4,7 @@ import AppKit
 @testable import NotchX
 
 @MainActor
-private final class TestAwakeAssertion: KeepAwakeAsserting {
+final class TestAwakeAssertion: KeepAwakeAsserting {
     var acquireSucceeds = true
     var releaseSucceeds = true
     var acquisitions = 0
@@ -14,7 +14,7 @@ private final class TestAwakeAssertion: KeepAwakeAsserting {
 }
 
 @MainActor
-private final class TestKeyboardBlocker: KeyboardInputBlocking {
+final class TestKeyboardBlocker: KeyboardInputBlocking {
     var hasAccessibility = true
     var hasPressedKeys = false
     var isHealthy = true

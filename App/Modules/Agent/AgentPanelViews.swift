@@ -140,7 +140,7 @@ struct AgentExpandedView: View {
 struct AgentFullExpandedView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.islandContentActive) private var active
-    @ObservedObject private var manager = AgentManager.shared
+    @ObservedObject var manager = AgentManager.shared
     @ObservedObject private var alerts = AgentAlertSettings.shared
     @State private var panelID = UUID()
     @State private var section = AgentManager.Section.activity

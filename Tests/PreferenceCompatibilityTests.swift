@@ -20,6 +20,11 @@ final class PreferenceCompatibilityTests: XCTestCase {
         let oldItem = ["kind": "image", "displayName": "original.png", "path": original.path]
         defaults.set(try JSONSerialization.data(withJSONObject: [oldItem]), forKey: "module.shelf.items")
         defaults.set("weather,removed,calendar,weather", forKey: "modules.displayOrder")
+        defaults.set(true, forKey: "general.hideSideSlots")
+        defaults.set(false, forKey: "module.volumeHUD.enabled")
+        defaults.set(["headset"], forKey: "connectivity.ignoredDeviceIDs")
+        let city = WeatherCity(name: "Tokyo", latitude: 35.7, longitude: 139.7)
+        defaults.set(try JSONEncoder().encode(city), forKey: WeatherCity.defaultsKey)
         defaults.set("weather", forKey: "home.leadingPanel")
         defaults.set("nowPlaying", forKey: "home.trailingPanel")
         let script = "Heading\n第二段"
@@ -45,6 +50,11 @@ final class PreferenceCompatibilityTests: XCTestCase {
         let reopened = try XCTUnwrap(UserDefaults(suiteName: domain))
         let next = AppState(preferenceStore: reopened, preferenceDomainName: domain)
         XCTAssertEqual(next.orderedModules, order)
+        XCTAssertTrue(next.hideSideSlots)
+        XCTAssertFalse(next.volumeHUDEnabled)
+        XCTAssertTrue(next.presentationPreferences[ignoringBluetooth: "headset"])
+        let weather = WeatherManager(preferenceStore: reopened, locationManager: WeatherLocationProbe())
+        XCTAssertEqual(weather.selectedCity?.name, city.name)
         XCTAssertEqual(next.homePanels, [.weather, .calendar, .nowPlaying])
         XCTAssertNil(reopened.object(forKey: "home.centerPanel"))
         XCTAssertNil(reopened.object(forKey: "module.agent.enabled"))

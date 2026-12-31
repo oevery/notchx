@@ -10,17 +10,17 @@ struct ModuleContent: View {
     @ViewBuilder var body: some View {
         switch module {
         case .builtIn(.volumeHUD):
-            scrollSummary { SystemHUDExpandedView() }
+            scrollSummary { SystemHUDExpandedView(media: appState.mediaAppVolumeManager) }
         case .builtIn(.battery):
             IslandReadingArea(alignment: full ? .top : .center) { BatteryExpandedView() }
         case .builtIn(.shelf):
             if full { ShelfFullExpandedView(shelf: shelf) }
             else { IslandReadingArea(alignment: .center) { ShelfExpandedView() } }
         case .builtIn(.calendar):
-            scrollSummary { CalendarExpandedView() }
+            scrollSummary { CalendarExpandedView(manager: appState.calendarManager) }
         case .builtIn(.weather):
             scrollSummary {
-                WeatherExpandedView(preferences: appState.weatherPreferences)
+                WeatherExpandedView(manager: appState.weatherManager, preferences: appState.weatherPreferences)
             }
         case .builtIn(.notifications):
             scrollSummary { NotificationExpandedView(manager: appState.notificationFeed ?? .shared) }

@@ -94,8 +94,8 @@ struct HomeScreenView: View {
         switch panel {
         case .none: EmptyView()
         case .nowPlaying: HomeNowPlayingPanel(availableWidth: width)
-        case .calendar: HomeCalendarPanel(wide: width >= 390)
-        case .weather: HomeWeatherPanel(preferences: weatherPreferences, wide: width >= 360)
+        case .calendar: HomeCalendarPanel(manager: appState.calendarManager, wide: width >= 390)
+        case .weather: HomeWeatherPanel(manager: appState.weatherManager, preferences: weatherPreferences, wide: width >= 360)
         }
     }
 }
@@ -114,7 +114,7 @@ struct HomePanelHeading: View {
 private struct HomeCalendarPanel: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.islandContentActive) private var active
-    @ObservedObject private var manager = CalendarManager.shared
+    @ObservedObject var manager: CalendarManager
     let wide: Bool
 
     var body: some View {
@@ -188,7 +188,7 @@ private struct HomeCalendarPanel: View {
 private struct HomeWeatherPanel: View {
     @Environment(\.islandContentActive) private var contentActive
     @EnvironmentObject private var appState: AppState
-    @ObservedObject private var manager = WeatherManager.shared
+    @ObservedObject var manager: WeatherManager
     @ObservedObject var preferences: WeatherPreferences
     let wide: Bool
 

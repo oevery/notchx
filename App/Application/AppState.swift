@@ -691,6 +691,8 @@ final class AppState: ObservableObject {
     }
 
     lazy var calendarManager = CalendarManager.shared
+    lazy var weatherManager = WeatherManager.shared
+    lazy var mediaAppVolumeManager = MediaAppVolumeManager.shared
 
     func viewPendingEvent(_ event: IslandEventKind) {
         guard pendingIslandEvents.contains(event), !isKeyboardCleaningActive else { return }

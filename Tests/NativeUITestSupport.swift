@@ -21,6 +21,21 @@ enum NativeUI {
     private struct WaitFailure: Error {}
     static let captureImages = ProcessInfo.processInfo.environment["NOTCHX_CAPTURE_TEST_IMAGES"] == "1"
 
+    static func loadHourlyForecast(into manager: WeatherManager) throws {
+        let start = Date().timeIntervalSince1970
+        let times = (0..<25).map { start + Double($0 * 3600) }
+        let forecast: [String: Any] = [
+            "current": ["temperature_2m": -10.0, "apparent_temperature": -18.0, "relative_humidity_2m": 80,
+                        "weather_code": 71, "wind_speed_10m": 7.0] as [String: Any],
+            "daily": ["temperature_2m_max": [-2.0], "temperature_2m_min": [-15.0], "uv_index_max": [1.0],
+                      "time": [start], "weather_code": [71]] as [String: Any],
+            "hourly": ["time": times, "temperature_2m": Array(repeating: -10.0, count: 25),
+                       "weather_code": Array(repeating: 71, count: 25),
+                       "precipitation_probability": Array(repeating: 90, count: 25)] as [String: Any]
+        ]
+        XCTAssertTrue(manager.parseWeatherResponse(forecast))
+    }
+
     static func offscreenWindow(_ host: NSView, appearance: NSAppearance? = nil, size: CGSize) -> NSWindow {
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: .borderless, backing: .buffered, defer: true)
@@ -29,6 +44,14 @@ enum NativeUI {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         return window
+    }
+
+    static func snapshotPNG(of host: NSView, in bounds: NSRect) throws -> Data {
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds))
+        host.cacheDisplay(in: bounds, to: bitmap)
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     }
 
     static func waitFor(_ description: String, in view: NSView? = nil, timeout: Duration = .seconds(3),
@@ -82,15 +105,22 @@ enum NativeUI {
         }
     }
 
-    static func dragLeft(in window: NSWindow, from point: NSPoint) throws {
+    static func postKey(_ code: UInt16, modifiers: NSEvent.ModifierFlags = [], to window: NSWindow) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        NSApp.postEvent(event, atStart: false)
+    }
+
+    static func dragLeft(in window: NSWindow, from point: NSPoint) async throws {
         let start = window.convertPoint(fromScreen: point)
-        let time = ProcessInfo.processInfo.systemUptime
         let events: [NSEvent.EventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseDragged,
                                            .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
         for (step, type) in events.enumerated() {
+            // Let AppKit deliver each movement in its own frame before releasing the drag.
+            if step > 0 { try await Task.sleep(for: .milliseconds(20)) }
             let position = NSPoint(x: start.x - CGFloat(step) * 20, y: start.y)
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: position,
-                modifierFlags: [], timestamp: time + Double(step) * 0.02, windowNumber: window.windowNumber,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: step, clickCount: 1, pressure: 1))
             NSApp.sendEvent(event)
         }

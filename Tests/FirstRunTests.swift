@@ -9,23 +9,57 @@ final class FirstRunTests: XCTestCase {
         let domain = "app.notchx.tests.first-run.\(UUID())"
         let store = AutomationStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         lazy var defaults = UserDefaults(suiteName: domain)!
-        lazy var state = AppState(preferenceStore: defaults, preferenceDomainName: domain)
+        let output = TestOutput()
+        let wifi = TestNetwork()
+        lazy var state = makeState()
+        private(set) lazy var registry = makeRegistry()
+
+        private func makeState() -> AppState {
+            let automation = AutomationController(audio: { [output] in output }, network: { [wifi] in wifi })
+            return AppState(preferenceStore: defaults, preferenceDomainName: domain, automation: automation)
+        }
+
         lazy var feed = NotificationManager(state: state)
         lazy var weather = WeatherManager(session: network, preferenceStore: defaults, locationManager: WeatherLocationProbe())
         let network: URLSession
         var starts: [ObjectIdentifier: Int] = [:]
         var requests = 0
         private let previousPane = SettingsNavigation.shared.selectedPane
-        lazy var delegate: AppDelegate = {
-            let registry = NativeModuleRegistry(updateManager: { [unowned self] type, enabled in
+        lazy var delegate = makeDelegate()
+        lazy var permissions = makePermissions()
+
+        private func makePermissions() -> PermissionState {
+            PermissionState(read: { PermissionSnapshot(granted: [.bluetooth]) },
+                            request: { [unowned self] _ in requests += 1 })
+        }
+
+        private func makeRegistry() -> NativeModuleRegistry {
+            NativeModuleRegistry(updateManager: { [unowned self] type, enabled in
                 if enabled { starts[ObjectIdentifier(type), default: 0] += 1 }
                 if type == WeatherManager.self { weather.setEnabled(enabled) }
                 if type == NotificationManager.self { feed.setEnabled(enabled) }
                 return true
-            }, bluetoothAllowed: { false }, refreshCalendarAccess: {}, configureWiFi: { _, _ in })
-            let permissions = PermissionState(read: { PermissionSnapshot() }, request: { [unowned self] _ in requests += 1 })
+            }, bluetoothAllowed: { [unowned self] in
+                permissions.snapshot?.granted.contains(.bluetooth) == true
+            }, refreshCalendarAccess: {}, configureWiFi: { _, _ in })
+        }
+
+        private func makeDelegate() -> AppDelegate {
+            state.weatherManager = weather
             return AppDelegate(state: state, registry: registry, store: store, permissions: permissions)
-        }()
+        }
+
+        func restart() {
+            terminate()
+            defaults = UserDefaults(suiteName: domain)!
+            state = makeState()
+            feed = NotificationManager(state: state)
+            weather = WeatherManager(session: network, preferenceStore: defaults, locationManager: WeatherLocationProbe())
+            permissions = makePermissions()
+            registry = makeRegistry()
+            delegate = makeDelegate()
+            launch()
+        }
 
         init() {
             let config = URLSessionConfiguration.ephemeral
@@ -130,15 +164,23 @@ final class FirstRunTests: XCTestCase {
 
         let controller = host.state.automation
         XCTAssertEqual(controller.session.status, .stopped)
-        let rule = AutomationRule(name: "Preview", hours: .init(start: 0, end: 1439), idleLockMinutes: 5)
+        let rule = AutomationRule(name: "Preview", wifi: "Studio", outputUID: "speaker", outputName: "Speaker", volume: 20)
+        host.wifi.identity = .network("Studio")
+        await host.permissions.refresh()
+        XCTAssertEqual(host.permissions.snapshot?.granted, [.bluetooth])
         if ProcessInfo.processInfo.environment["NOTCHX_AUTOMATION_INTEGRATION"] == "1" {
             XCTContext.runActivity(named: "First-run embedded engine preview") { _ in controller.preview(rule) }
             try await NativeUI.waitFor("first-run embedded engine preview", timeout: .seconds(10)) {
-                controller.previewResult != nil
+                controller.previewResult?.match == .matched
             }
         }
         XCTAssertTrue(controller.save(.init(rules: [rule])))
         XCTAssertEqual(try host.store.load().rules, [rule])
+        XCTAssertTrue(host.output.writes.isEmpty)
+        SettingsNavigation.shared.selectedPane = .automation
+        let content = try XCTUnwrap(settings.contentView)
+        _ = try await NativeUI.waitForElement(in: content, id: "rule-" + rule.id.uuidString)
+        SettingsNavigation.shared.selectedPane = .general
         WeatherFixtureProtocol.respond { _ in
             (200, Data(#"{"results":[{"name":"Tokyo","latitude":35.7,"longitude":139.7}]}"#.utf8))
         }
@@ -150,12 +192,33 @@ final class FirstRunTests: XCTestCase {
         XCTAssertTrue(host.weather.cityResults.isEmpty)
         XCTAssertEqual(host.weather.citySearchError, L10n.text("City search failed. Try again."))
 
-        host.terminate()
-        host.state = AppState(preferenceStore: host.defaults, preferenceDomainName: host.domain)
-        host.delegate = AppDelegate(state: host.state, registry: NativeModuleRegistry(updateManager: { _, _ in true }),
-                                    store: host.store, permissions: PermissionState(read: { PermissionSnapshot() },
-                                        request: { _ in XCTFail("Restart requested access") }))
-        host.launch()
+        // Change all three preferences in the same session as the saved rule.
+        let original = host.state
+        original.nowPlayingEnabled = true
+        original.connectivityEnabled = true
+        let bluetooth = ObjectIdentifier(BluetoothManager.self)
+        XCTAssertEqual(host.starts[bluetooth], 1)
+        original.moveModule(.weather, to: .nowPlaying)
+        original.setHomePanel(.weather, for: .leading)
+        original.setHomePanel(.nowPlaying, for: .trailing)
+        original.updateDisplayTargets([IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                                                            notch: NSRect(x: 630, y: 868, width: 180, height: 32))])
+        try await press("settings-hide-side-slots", in: settings)
+        XCTAssertTrue(original.hideSideSlots)
+        let order = original.orderedModules
+        XCTAssertEqual(order.first, .weather)
+        XCTAssertEqual(original.homePanels, [.weather, .nowPlaying])
+        host.restart()
+        XCTAssertTrue(host.state.connectivityEnabled)
+        XCTAssertEqual(host.starts[bluetooth], 1)
+        await host.permissions.refresh()
+        try await NativeUI.waitFor("restored Bluetooth permission activates its service") {
+            host.starts[bluetooth] == 2
+        }
+        XCTAssertEqual(host.state.orderedModules, order)
+        XCTAssertEqual(host.state.homePanels, [.weather, .nowPlaying])
+        XCTAssertTrue(host.state.hideSideSlots)
+        XCTAssertTrue(host.state.onboardingCompleted)
         XCTAssertNil(host.delegate.onboardingWindowController)
         XCTAssertNil(host.delegate.settings.window)
         XCTAssertNil(host.delegate.statusItem)
@@ -163,6 +226,37 @@ final class FirstRunTests: XCTestCase {
         XCTAssertEqual(host.state.notificationPanel?.visible, false)
         host.reopen()
         XCTAssertTrue(host.delegate.settings.window?.isVisible == true)
+        host.state.showMenuBarIcon = true
+        try await NativeUI.waitFor("restored menu") { host.delegate.statusItem != nil }
+        let modules = try XCTUnwrap(try host.menu().items.compactMap(\.submenu).first)
+        XCTAssertEqual(modules.items.compactMap { $0.representedObject as? String }, order.map(\.rawValue))
+        host.state.presentNowPlaying()
+        try send(modules.item(withTitle: L10n.text("Now Playing")))
+        XCTAssertEqual(host.state.fullExpandedSelectedTab, .home)
+        XCTAssertFalse(try host.menu().items[1].isEnabled)
+        XCTAssertEqual(host.state.homePanels, [.weather])
+        XCTAssertEqual(host.state.automation.preferences.rules, [rule])
+        host.state.nowPlayingEnabled = true
+        XCTAssertEqual(host.state.homePanels, [.weather, .nowPlaying])
+        if ProcessInfo.processInfo.environment["NOTCHX_AUTOMATION_INTEGRATION"] == "1" {
+            host.state.volumeHUDEnabled = true
+            let restored = host.state.automation
+            XCTAssertTrue(restored.save(.init(enabled: true, rules: [rule])))
+            try await NativeUI.waitFor("rule restored without performing its action", timeout: .seconds(10)) {
+                restored.policy.volumeWinner == rule
+            }
+            XCTAssertEqual(host.registry.owners[.volumeHUD], [.module, .rule(rule.id)])
+            host.state.volumeHUDEnabled = false
+            host.state.connectivityEnabled = false
+            XCTAssertEqual(host.registry.owners[.volumeHUD], [.rule(rule.id)])
+            XCTAssertEqual(host.registry.owners[.connectivity], [.rule(rule.id)])
+            XCTAssertEqual(host.output.observationCount, 1)
+            XCTAssertTrue(host.output.writes.isEmpty)
+            XCTAssertTrue(restored.save(.init(rules: [rule])))
+            XCTAssertNil(host.registry.owners[.volumeHUD])
+            XCTAssertNil(host.registry.owners[.connectivity])
+            XCTAssertEqual(host.output.cancellationCount, 1)
+        }
     }
 
     func testDemoIsLocalAndWelcomeOpensHomeOnce() async throws {
@@ -186,7 +280,7 @@ final class FirstRunTests: XCTestCase {
             setup.window.isKeyWindow && NSApp.isActive
         }
         let home = try NativeUI.frame(in: root, id: "demo-home")
-        try NativeUI.dragLeft(in: setup.window, from: NSPoint(x: setup.window.frame.midX, y: home.midY))
+        try await NativeUI.dragLeft(in: setup.window, from: NSPoint(x: setup.window.frame.midX, y: home.midY))
         try await NativeUI.waitFor("demo surface changes page") { setup.session.page == .battery }
         setup.session.notched = false
         try await press("demo-toggle", in: setup.window)

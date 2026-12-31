@@ -37,6 +37,8 @@
     "AgentInteractionViewTests",
     "CompactSlotLayoutTests",
     "FirstRunTests",
+    "InterfaceIntegrationTests",
+    "InterfaceReviewTests",
     "IslandAppearanceTests",
     "IslandPointerInputTests",
     "MusicLayoutTests",

@@ -35,7 +35,7 @@ struct SystemHUDExpandedView: View {
             speaker
             VStack(spacing: 6) {
                 HStack {
-                    Text(volumeManager.outputDeviceName).lineLimit(1).truncationMode(.middle)
+                    Text(volumeManager.outputDisplayName).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     percentage
                 }
@@ -90,13 +90,13 @@ struct SystemHUDExpandedView: View {
             HStack {
                 let devices = volumeManager.outputDevices
                 let selected = devices.firstIndex { $0.id == volumeManager.selectedOutputDeviceID }
-                IslandMenuButton(label: L10n.text("Output device"), title: volumeManager.outputDeviceName,
+                IslandMenuButton(label: L10n.text("Output device"), title: volumeManager.outputDisplayName,
                     identifier: "volume-output-device", module: .volumeHUD,
                     items: devices.map { device in
                         IslandMenuItem(title: device.name, symbol: device.icon) { volumeManager.selectOutputDevice(device) }
                     }, selectedIndex: selected, limitToAvailableWidth: true)
                     .islandInputChrome(insetsContent: false)
-                    .help(volumeManager.outputDeviceName)
+                    .help(volumeManager.outputDisplayName)
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(volumeManager.isMuted ? L10n.text("Unmute") : L10n.text("Mute")) { volumeManager.toggleMute() }

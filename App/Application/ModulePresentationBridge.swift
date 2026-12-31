@@ -113,7 +113,7 @@ final class ModulePresentationBridge {
         let next = state.moduleConfiguration.enabled
         if eventModules.contains(.volumeHUD), !next.contains(.volumeHUD) {
             VolumeManager.shared.onVolumeChanged = nil
-            MediaAppVolumeManager.shared.stop()
+            state.mediaAppVolumeManager.stop()
         }
         var added = next.subtracting(eventModules)
         // Losing Bluetooth permission stops its manager without disabling Wi-Fi.
@@ -179,7 +179,7 @@ final class ModulePresentationBridge {
         publishActivity()
         if eventModules.contains(.volumeHUD) {
             VolumeManager.shared.onVolumeChanged = nil
-            MediaAppVolumeManager.shared.stop()
+            state?.mediaAppVolumeManager.stop()
         }
         if eventModules.contains(.connectivity) { BluetoothManager.shared.onConnectionChanged = nil }
         eventModules.removeAll()

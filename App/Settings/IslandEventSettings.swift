@@ -55,7 +55,8 @@ private struct PendingEventButton: View {
     let width: CGFloat
 
     var body: some View {
-        IslandIconMenu(label: L10n.text("Pending island events"), symbol: "bell.badge.fill", module: nil,
+        IslandIconMenu(label: L10n.text("Pending island events"), symbol: "bell.badge.fill",
+            identifier: "island-pending-events", module: nil,
             items: appState.pendingIslandEvents.map { event in
                 let reminder = calendar.reminderEvent?.id
                 return IslandMenuItem(title: L10n.text(event.title), isEnabled: event != .calendarReminder || reminder != nil) {

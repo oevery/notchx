@@ -308,11 +308,11 @@ final class IslandPointerInputTests: XCTestCase {
                 !state.isSurfaceMotionActive && !panel.viewport.hasPendingLayout(for: state)
             }
             let settings = try NativeUI.frame(in: content, id: "island-settings")
-            try NativeUI.dragLeft(in: panel, from: NSPoint(x: settings.midX, y: settings.midY))
+            try await NativeUI.dragLeft(in: panel, from: NSPoint(x: settings.midX, y: settings.midY))
             await NativeUI.drainMainQueue()
             XCTAssertEqual(state.fullExpandedSelectedTab, .home)
             let surfaceBottom = panel.frame.maxY - panel.viewport.layout(for: state).currentSize.height
-            try NativeUI.dragLeft(in: panel, from: NSPoint(x: panel.frame.midX, y: surfaceBottom + 6))
+            try await NativeUI.dragLeft(in: panel, from: NSPoint(x: panel.frame.midX, y: surfaceBottom + 6))
             await NativeUI.drainMainQueue()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
 
@@ -331,7 +331,7 @@ final class IslandPointerInputTests: XCTestCase {
                 return row != nil && !state.isSurfaceMotionActive
             }
             let headline = try XCTUnwrap(row)
-            try NativeUI.dragLeft(in: panel, from: NSPoint(x: headline.midX, y: headline.midY))
+            try await NativeUI.dragLeft(in: panel, from: NSPoint(x: headline.midX, y: headline.midY))
             try await NativeUI.waitFor("row handles the swipe", in: content) { manager.recentNotifications.isEmpty }
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.notifications)))
         }

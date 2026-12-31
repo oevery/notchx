@@ -948,7 +948,7 @@ private struct VolumeTestPage: View {
 }
 
 @MainActor
-private final class TestOutput: AutomationAudio {
+final class TestOutput: AutomationAudio {
     let changes = PassthroughSubject<Void, Never>()
     var observationCount = 0
     var cancellationCount = 0
@@ -984,7 +984,7 @@ private final class TestOutput: AutomationAudio {
 }
 
 @MainActor
-private final class TestNetwork: AutomationNetwork {
+final class TestNetwork: AutomationNetwork {
     @Published var identity: WiFiIdentity = .disconnected
     var observationCount = 0
     var cancellationCount = 0

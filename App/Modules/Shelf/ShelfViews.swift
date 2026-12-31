@@ -235,7 +235,6 @@ struct ShelfFullExpandedView: View {
         if searchFocused {
             guard modifiers.isEmpty, [36, 76, 125, 53].contains(event.keyCode) else { return false }
             searchFocused = false
-            window.makeFirstResponder(nil)
             if event.keyCode != 53 {
                 if selection.ids.isEmpty { selection.move(1, in: filteredItems.map(\.id), extending: false) }
                 scrollTarget = selection.focusedItem(in: selectedItems)?.id

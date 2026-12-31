@@ -55,7 +55,8 @@ struct GeneralSettingsView: View {
                 SettingToggleRow(title: "Show on all Spaces", isOn: $appState.showOnAllSpaces)
                 if appState.hasNotchedTarget {
                     SettingRowDivider()
-                    SettingToggleRow(title: "Hide side slots", description: "Only affects displays with a notch.", isOn: $appState.hideSideSlots)
+                    SettingToggleRow(title: "Hide side slots", description: "Only affects displays with a notch.", isOn: $appState.hideSideSlots,
+                                     identifier: "settings-hide-side-slots")
                 }
                 SettingRowDivider()
                 SettingToggleRow(title: "Hide on fullscreen", isOn: $appState.hideOnFullscreen)

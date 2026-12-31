@@ -423,18 +423,7 @@ final class PresentationBehaviorTests: XCTestCase {
         state.presentFullExpandedModule(.weather)
         let manager = WeatherManager(preferenceStore: defaults)
         manager.selectCity(WeatherCity(name: "Shanghai", latitude: 31.2, longitude: 121.5))
-        let start = Date().timeIntervalSince1970
-        let times = (0..<25).map { start + Double($0 * 3600) }
-        let forecast: [String: Any] = [
-            "current": ["temperature_2m": -10.0, "apparent_temperature": -18.0, "relative_humidity_2m": 80,
-                        "weather_code": 71, "wind_speed_10m": 7.0] as [String: Any],
-            "daily": ["temperature_2m_max": [-2.0], "temperature_2m_min": [-15.0], "uv_index_max": [1.0],
-                      "time": [start], "weather_code": [71]] as [String: Any],
-            "hourly": ["time": times, "temperature_2m": Array(repeating: -10.0, count: 25),
-                       "weather_code": Array(repeating: 71, count: 25),
-                       "precipitation_probability": Array(repeating: 90, count: 25)] as [String: Any]
-        ]
-        XCTAssertTrue(manager.parseWeatherResponse(forecast))
+        try NativeUI.loadHourlyForecast(into: manager)
         manager.weather.locationName = String(repeating: "Long district name 很长的区县名称 ", count: 4)
         for language in ["en", "zh-Hans"] {
             UserDefaults.standard.setVolatileDomain(arguments.merging([L10n.preferenceKey: language]) { _, new in new },
@@ -1373,11 +1362,12 @@ final class MusicLayoutTests: XCTestCase {
                     let height = viewport.layout(for: state).pageSize.height
                     XCTAssertLessThanOrEqual(required, height, "\(language) status=\(index) width=\(width)")
                     guard NativeUI.captureImages else { continue }
-                    let renderer = ImageRenderer(content: panel.frame(height: height, alignment: .top).clipped().padding(8).background(Color.black))
-                    renderer.scale = 2
-                    let image = try XCTUnwrap(renderer.nsImage)
-                    let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    let snapshot = NSHostingView(rootView: panel.frame(height: height, alignment: .top)
+                        .clipped().padding(8).background(Color.black))
+                    let captureWindow = NativeUI.offscreenWindow(snapshot, appearance: NSAppearance(named: .darkAqua),
+                                                                size: CGSize(width: width + 16, height: height + 16))
+                    defer { captureWindow.close() }
+                    let png = try NativeUI.snapshotPNG(of: snapshot, in: snapshot.bounds)
                     try png.write(to: root.appendingPathComponent("\(language)-\(index)-\(Int(width)).png"))
                 }
             }

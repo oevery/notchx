@@ -114,12 +114,12 @@ final class ShelfLayoutTests: XCTestCase {
         try await withShelf(count: 30, height: 270) { store, _, host, window, items in
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-file-scroll")
             let scroll = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first)
-            try postKey(124, to: window) // first item
+            try NativeUI.postKey(124, to: window) // first item
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-remove-selected")
-            try postKey(125, to: window) // same column, second row (index 3)
-            try postKey(125, modifiers: .shift, to: window) // extend to index 6
+            try NativeUI.postKey(125, to: window) // same column, second row (index 3)
+            try NativeUI.postKey(125, modifiers: .shift, to: window) // extend to index 6
             try await NativeUI.waitFor("keyboard focus scrolls into view", in: host) { scroll.contentView.bounds.minY > 0 }
-            try postKey(51, to: window)
+            try NativeUI.postKey(51, to: window)
             try await NativeUI.waitFor("only the grid keyboard range is removed", in: host) { store.visibleItems.count == 26 }
             XCTAssertEqual(store.pendingRemoval?.itemIDs, Set(items[3...6].map(\.id)))
             let undo = try await NativeUI.waitForElement(in: host, id: "shelf-undo")
@@ -138,7 +138,7 @@ final class ShelfLayoutTests: XCTestCase {
             await fulfillment(of: [imported], timeout: 3)
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-import-results")
             XCTAssertEqual(try NativeUI.frame(in: host, id: "shelf-file-scroll"), before)
-            try postKey(0, modifiers: .command, to: window)
+            try NativeUI.postKey(0, modifiers: .command, to: window)
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-remove-selected")
             XCTAssertEqual(try NativeUI.frame(in: host, id: "shelf-file-scroll"), before, "Selection must not add a row above the files")
             let field = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }.first)
@@ -162,7 +162,7 @@ final class ShelfLayoutTests: XCTestCase {
             state.isHovering = true
             state.endCompactControlInteraction()
             window.makeKeyAndOrderFront(nil)
-            try postKey(3, modifiers: .command, to: window)
+            try NativeUI.postKey(3, modifiers: .command, to: window)
             try await NativeUI.waitFor("search owns focus and prevents dismissal", in: host) {
                 window.firstResponder is NSTextView && state.isControlInteractionActive
             }
@@ -178,15 +178,15 @@ final class ShelfLayoutTests: XCTestCase {
             XCTAssertTrue(window.firstResponder === editor)
             state.handlePointerSample(hovering: true, moved: true)
             store.requestRemoval([items[2]])
-            try postKey(6, modifiers: .command, to: window)
-            try postKey(53, to: window)
+            try NativeUI.postKey(6, modifiers: .command, to: window)
+            try NativeUI.postKey(53, to: window)
             try await NativeUI.waitFor("Esc returns keyboard to grid") {
                 !state.isControlInteractionActive && !(window.firstResponder is NSTextView)
             }
             XCTAssertEqual(store.pendingRemoval?.itemIDs, [items[2].id])
-            try postKey(6, modifiers: .command, to: window)
+            try NativeUI.postKey(6, modifiers: .command, to: window)
             try await NativeUI.waitFor("grid undo restores the file") { store.pendingRemoval == nil }
-            try postKey(3, modifiers: .command, to: window)
+            try NativeUI.postKey(3, modifiers: .command, to: window)
             try await NativeUI.waitFor("search reacquires hold") { state.isControlInteractionActive }
             let other = state.beginControlInteraction(for: .shelf)
             let handoff = try XCTUnwrap(state.beginPresentationHandoff(.fileSelection, for: .shelf, returnsToSource: true))
@@ -201,11 +201,11 @@ final class ShelfLayoutTests: XCTestCase {
     func testKeyboardSelectionAndRemovalStayInTheReceivingWindow() async throws {
         try await withShelf(count: 2) { first, _, firstHost, firstWindow, _ in
             try await withShelf(count: 2) { second, _, secondHost, secondWindow, _ in
-                try postKey(0, modifiers: .command, to: firstWindow)
+                try NativeUI.postKey(0, modifiers: .command, to: firstWindow)
                 _ = try await NativeUI.waitForElement(in: firstHost, id: "shelf-remove-selected")
-                try postKey(0, modifiers: .command, to: secondWindow)
+                try NativeUI.postKey(0, modifiers: .command, to: secondWindow)
                 _ = try await NativeUI.waitForElement(in: secondHost, id: "shelf-remove-selected")
-                try postKey(51, to: secondWindow)
+                try NativeUI.postKey(51, to: secondWindow)
                 try await NativeUI.waitFor("only the receiving shelf handles Delete") { second.pendingRemoval != nil }
                 XCTAssertNil(first.pendingRemoval)
             }
@@ -216,9 +216,9 @@ final class ShelfLayoutTests: XCTestCase {
         try await withShelf(count: 12, height: 270) { store, _, host, window, items in
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-file-scroll")
             let scroll = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first)
-            try postKey(124, to: window)
+            try NativeUI.postKey(124, to: window)
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-remove-selected")
-            try postKey(125, to: window) // index 3 in the three-column grid
+            try NativeUI.postKey(125, to: window) // index 3 in the three-column grid
             try await NativeUI.waitFor("selection reaches the second row before resize", in: host) { scroll.contentView.bounds.minY > 0 }
             window.setContentSize(NSSize(width: 498, height: 270))
             try await NativeUI.waitFor("grid reflows to two columns", in: host) {
@@ -226,8 +226,8 @@ final class ShelfLayoutTests: XCTestCase {
                       let third = NativeUI.find(in: host, id: "shelf-item-\(items[2].id)")?.accessibilityFrame?() else { return false }
                 return first.midY > third.midY + 80
             }
-            try postKey(125, to: window) // retained index 3 + two columns -> index 5
-            try postKey(51, to: window)
+            try NativeUI.postKey(125, to: window) // retained index 3 + two columns -> index 5
+            try NativeUI.postKey(51, to: window)
             try await NativeUI.waitFor("resized grid removes the focused item", in: host) { store.pendingRemoval != nil }
             XCTAssertEqual(store.pendingRemoval?.itemIDs, [items[5].id])
         }
@@ -236,9 +236,9 @@ final class ShelfLayoutTests: XCTestCase {
     func testRemovingLastItemKeepsBothDropPanesAndUndoAvailable() async throws {
         try await withShelf(count: 1) { store, _, host, window, items in
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-file-scroll")
-            try postKey(0, modifiers: .command, to: window)
+            try NativeUI.postKey(0, modifiers: .command, to: window)
             _ = try await NativeUI.waitForElement(in: host, id: "shelf-remove-selected")
-            try postKey(51, to: window)
+            try NativeUI.postKey(51, to: window)
             let undo = try await NativeUI.waitForElement(in: host, id: "shelf-undo")
             XCTAssertTrue(store.visibleItems.isEmpty)
             let left = try NativeUI.frame(in: host, id: "shelf-airdrop")
@@ -314,12 +314,6 @@ final class ShelfLayoutTests: XCTestCase {
             viewport.updateScreen(IslandScreenGeometry(screen: screen))
             XCTAssertLessThanOrEqual(viewport.layout(for: state).windowSize(for: .fullExpanded).height, screen.frame.maxY - screen.visibleFrame.minY)
         }
-    }
-
-    private func postKey(_ code: UInt16, modifiers: NSEvent.ModifierFlags = [], to window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
-        NSApp.postEvent(event, atStart: false)
     }
 
 }

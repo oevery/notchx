@@ -177,6 +177,7 @@ private struct FullExpandedTabButton: View {
         }
         .buttonStyle(IslandButtonStyle(.navigation, selected: isSelected))
         .accessibilityLabel(L10n.text(tab.title))
+        .accessibilityIdentifier("island-tab-" + tab.id)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .hoverPointer()
         .help(L10n.text(tab.title))
