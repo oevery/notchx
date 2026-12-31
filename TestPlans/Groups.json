@@ -36,6 +36,7 @@
   "desktopUISuites": [
     "AgentInteractionViewTests",
     "CompactSlotLayoutTests",
+    "FirstRunTests",
     "IslandAppearanceTests",
     "IslandPointerInputTests",
     "MusicLayoutTests",

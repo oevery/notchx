@@ -33,7 +33,7 @@ struct AutomationSettingsView: View {
     @State private var dragged = [AutomationRule]()
     @State private var proposed: [AutomationRule]?
     @State private var saveError = false
-    private static let dragType = UTType(exportedAs: "app.notchx.automation-order")
+    private static let dragType = UTType(exportedAs: "app.notchx.automation-order", conformingTo: .data)
     private var settings: AutomationPreferences { controller.preferences }
     private var rows: [AutomationRule] { proposed ?? settings.rules }
 

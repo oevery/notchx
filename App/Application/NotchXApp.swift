@@ -4,11 +4,18 @@ import SwiftUI
 struct NotchXApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
+    @AppStorage(L10n.preferenceKey) private var language = AppLanguage.system.rawValue
+
     var body: some Scene {
-        Settings {
-            SettingsView()
-                .environmentObject(AppState.shared)
-                .notchXLocalized()
-        }
+        // The delegate routes both the application command and the status menu
+        // to the same native window, including during first-run setup.
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button(L10n.text("Settings...")) { appDelegate.requestSettings() }
+                        .keyboardShortcut(",", modifiers: .command)
+                        .id(language)
+                }
+            }
     }
 }

@@ -640,6 +640,7 @@ final class AppState: ObservableObject {
     }
 
     private func refreshVisibility() {
+        notificationPanel?.dismissWelcomeIfBusy()
         refreshScheduler?.updateActivityState(activityState)
     }
 
@@ -761,6 +762,12 @@ final class AppState: ObservableObject {
         case .release:
             releasePresentationHold(for: module)
         }
+    }
+
+    func presentHome() {
+        guard !isKeyboardCleaningActive else { return }
+        beginCompactControlInteraction()
+        presentPage(.home, animation: notchAnimation)
     }
 
     func presentFullExpandedModule(_ module: ModuleType) {
@@ -1477,6 +1484,7 @@ extension AppState {
     func beginControlInteraction(for module: ModuleType? = nil) -> IslandInteractionToken {
         let token = IslandInteractionToken(module: module)
         controlInteractions.insert(token)
+        notificationPanel?.dismissWelcomeIfBusy()
         cancelAutoDismiss()
         cancelFullExpandedDismiss()
         cancelHoverActivation()

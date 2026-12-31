@@ -32,7 +32,9 @@ final class NotificationPanelController {
     private var expiry: Task<Void, Never>?
     private var expiryID = UUID()
     private var hovering = false
-    var interacting: Bool { hovering || window?.pressed == true }
+    private var welcoming = false
+    private var pointerEngaged: Bool { hovering || window?.pressed == true }
+    var interacting: Bool { !welcoming && pointerEngaged }
     var visible: Bool { window != nil }
     var targetViewportID: UUID? { target()?.viewport.owner }
 
@@ -50,22 +52,8 @@ final class NotificationPanelController {
         self.manager = sample == nil ? manager : nil
         generation = UUID()
         let current = generation
-        anchor = panel
-        spacing = style == .integrated ? 0 : 12
+        welcoming = false
         self.duration = duration ?? state.presentationPreferences[.notification].duration
-        let window = self.window ?? NotificationPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: false)
-        self.window = window
-        window.pressChanged = { [weak self] in self?.schedule() }
-        window.level = .statusBar
-        applyVisibilityPreferences()
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hidesOnDeactivate = false
-        window.hasShadow = style != .integrated
-        window.isReleasedWhenClosed = false
-        window.becomesKeyOnlyIfNeeded = true
-        window.animationBehavior = .none
         let view = NotificationBanner(manager: manager, itemID: item.id, sample: sample, style: style,
             hover: { [weak self] inside in
                 guard let self, self.generation == current else { return }
@@ -77,6 +65,67 @@ final class NotificationPanelController {
             .environmentObject(state)
             .environment(\.locale, L10n.locale)
             .environment(\.islandMotion, state.motion)
+        present(view, below: panel, integrated: style == .integrated)
+    }
+
+    private var canWelcome: Bool {
+        guard state.hasVisibleIsland, state.canFloatNotification, state.pendingIslandEvents.isEmpty else { return false }
+        guard let module = state.compactPresentationModule else { return true }
+        return module == state.presentationPreferences.idleContent.module.map(ActiveModule.builtIn)
+    }
+
+    func dismissWelcomeIfBusy() {
+        if welcoming && !canWelcome { close() }
+    }
+
+    func showWelcome() {
+        guard canWelcome, !visible, let panel = target() else { return }
+        welcoming = true
+        duration = 3
+        let current = generation
+        let hint = Button { [weak self] in
+            guard let self, current == self.generation, self.canWelcome else { return }
+            self.close()
+            self.state.presentHome()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: Constants.menuBarIconName).font(.title2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("NotchX is ready").font(.headline)
+                    Text("Hover over the island or click here to open Home.").font(.callout)
+                }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .background(Color(white: 0.1), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("first-run-home")
+        .environment(\.colorScheme, .dark)
+        .environment(\.locale, L10n.locale)
+        .onHover { [weak self] inside in
+            guard let self, current == self.generation else { return }
+            self.hovering = inside
+            self.schedule()
+        }
+        present(hint, below: panel, integrated: false)
+    }
+
+    private func present<Content: View>(_ view: Content, below panel: IslandPanel, integrated: Bool) {
+        anchor = panel
+        spacing = integrated ? 0 : 12
+        let window = self.window ?? NotificationPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        self.window = window
+        window.pressChanged = { [weak self] in self?.schedule() }
+        window.level = .statusBar
+        applyVisibilityPreferences()
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hidesOnDeactivate = false
+        window.hasShadow = !integrated
+        window.isReleasedWhenClosed = false
+        window.becomesKeyOnlyIfNeeded = true
+        window.animationBehavior = .none
         let host = FirstMouseHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         hovering = false
@@ -112,7 +161,7 @@ final class NotificationPanelController {
         expiry?.cancel()
         expiryID = UUID()
         window?.alphaValue = 1
-        guard !interacting else { return }
+        guard !pointerEngaged else { return }
         let delay = duration
         let current = expiryID
         expiry = Task { [weak self] in
@@ -132,6 +181,7 @@ final class NotificationPanelController {
     }
 
     func close() {
+        welcoming = false
         generation = UUID()
         expiry?.cancel()
         expiry = nil

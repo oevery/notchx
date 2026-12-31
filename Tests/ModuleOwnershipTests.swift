@@ -44,7 +44,8 @@ final class ModuleOwnershipTests: XCTestCase {
         enum Failure: Error { case registration }
         var actual = false
         var fails = true
-        let login = LaunchAtLoginState(read: { actual }, write: { value in
+        var pending = false
+        let login = LaunchAtLoginState(needsApproval: { pending }, read: { actual }, write: { value in
             if fails { throw Failure.registration }
             actual = value
         })
@@ -55,9 +56,19 @@ final class ModuleOwnershipTests: XCTestCase {
         login.setEnabled(true)
         XCTAssertTrue(login.isEnabled)
         XCTAssertNil(login.errorMessage)
+        fails = true
+        login.setEnabled(false)
+        XCTAssertTrue(login.isEnabled)
+        XCTAssertNotNil(login.statusMessage)
         actual = false
+        pending = true
         login.refresh()
         XCTAssertFalse(login.isEnabled)
+        XCTAssertTrue(login.requiresApproval)
+        XCTAssertNotNil(login.statusMessage)
+        pending = false
+        login.refresh()
+        XCTAssertNil(login.statusMessage)
     }
 
     func testIsolatedModuleTogglesOnlyCallTheirInstalledHostAndDoNotTouchSharedScheduling() async {

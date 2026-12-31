@@ -82,6 +82,20 @@ enum NativeUI {
         }
     }
 
+    static func dragLeft(in window: NSWindow, from point: NSPoint) throws {
+        let start = window.convertPoint(fromScreen: point)
+        let time = ProcessInfo.processInfo.systemUptime
+        let events: [NSEvent.EventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseDragged,
+                                           .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
+        for (step, type) in events.enumerated() {
+            let position = NSPoint(x: start.x - CGFloat(step) * 20, y: start.y)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: position,
+                modifierFlags: [], timestamp: time + Double(step) * 0.02, windowNumber: window.windowNumber,
+                context: nil, eventNumber: step, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+    }
+
     static func click(at screenPoint: NSPoint, in window: NSWindow) throws {
         let location = window.convertPoint(fromScreen: screenPoint)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

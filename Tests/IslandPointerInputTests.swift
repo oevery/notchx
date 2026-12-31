@@ -307,25 +307,12 @@ final class IslandPointerInputTests: XCTestCase {
             try await NativeUI.waitFor("settled page", in: content) {
                 !state.isSurfaceMotionActive && !panel.viewport.hasPendingLayout(for: state)
             }
-            @MainActor func dragLeft(from point: NSPoint) throws {
-                let start = panel.convertPoint(fromScreen: point)
-                let time = ProcessInfo.processInfo.systemUptime
-                let events: [NSEvent.EventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseDragged,
-                                                   .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
-                for (step, type) in events.enumerated() {
-                    let position = NSPoint(x: start.x - CGFloat(step) * 20, y: start.y)
-                    let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: position,
-                        modifierFlags: [], timestamp: time + Double(step) * 0.02, windowNumber: panel.windowNumber,
-                        context: nil, eventNumber: step, clickCount: 1, pressure: 1))
-                    NSApp.sendEvent(event)
-                }
-            }
             let settings = try NativeUI.frame(in: content, id: "island-settings")
-            try dragLeft(from: NSPoint(x: settings.midX, y: settings.midY))
+            try NativeUI.dragLeft(in: panel, from: NSPoint(x: settings.midX, y: settings.midY))
             await NativeUI.drainMainQueue()
             XCTAssertEqual(state.fullExpandedSelectedTab, .home)
             let surfaceBottom = panel.frame.maxY - panel.viewport.layout(for: state).currentSize.height
-            try dragLeft(from: NSPoint(x: panel.frame.midX, y: surfaceBottom + 6))
+            try NativeUI.dragLeft(in: panel, from: NSPoint(x: panel.frame.midX, y: surfaceBottom + 6))
             await NativeUI.drainMainQueue()
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.shelf)))
 
@@ -344,7 +331,7 @@ final class IslandPointerInputTests: XCTestCase {
                 return row != nil && !state.isSurfaceMotionActive
             }
             let headline = try XCTUnwrap(row)
-            try dragLeft(from: NSPoint(x: headline.midX, y: headline.midY))
+            try NativeUI.dragLeft(in: panel, from: NSPoint(x: headline.midX, y: headline.midY))
             try await NativeUI.waitFor("row handles the swipe", in: content) { manager.recentNotifications.isEmpty }
             XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.notifications)))
         }

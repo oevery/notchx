@@ -12,7 +12,7 @@ private actor WeatherTokenFixture: WeatherTokenStore {
     func delete() { value = nil }
 }
 
-private final class WeatherFixtureProtocol: URLProtocol {
+final class WeatherFixtureProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var handler: (URLRequest) -> (Int, Data) = { _ in (500, Data()) }
     private static var paths: [String] = []
@@ -70,7 +70,7 @@ private final class SuspendedCitySearchProtocol: URLProtocol {
     }
 }
 
-private final class WeatherLocationProbe: CLLocationManager {
+final class WeatherLocationProbe: CLLocationManager {
     private weak var testDelegate: (any CLLocationManagerDelegate)?
     // Do not let CLLocationManager emit a real initial authorization callback into the fixture.
     override var delegate: (any CLLocationManagerDelegate)? {

@@ -4,8 +4,10 @@
 
 ## 宿主与模块
 
-1. [AppDelegate](../App/Application/AppDelegate.swift) 在首次引导完成后调用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时先撤销宿主监听和待处理的偏好更新，隐藏岛并释放菜单，再停止自动化、呈现订阅、原生服务和公共调度器。
-2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 持有开关、顺序和主页三槽。`ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入，外部偏好经 `reloadModulePreferences()` 合并。两条路径共用停用检查和启停操作。菜单另行比较可见性、语言、开关和顺序。
+[AppDelegate](../App/Application/AppDelegate.swift) 根据完成标记进入引导或直接初始化。[引导窗口](../App/Onboarding/OnboardingWindowController.swift)持有当前步骤和[本地示例](../App/Onboarding/IslandDemo.swift)的页面，关闭、最小化与切页都取消延时交互。系统设置命令与重新打开事件经 `requestSettings()` 路由，引导结束后与菜单、岛内齿轮共用[原生设置窗口](../App/Settings/SettingsWindowController.swift)。
+
+1. 首次完成与常规启动共用 `bootstrapApp()`。`initializeManagers()` 连接宿主事件、自动化与权限观察，再创建岛窗口。退出时先撤销宿主监听和待处理的偏好更新，隐藏岛并释放菜单，再停止自动化、呈现订阅、原生服务和公共调度器。
+2. [ModuleConfiguration](../App/Application/ModuleConfiguration.swift) 持有开关、顺序和主页三槽。`ModuleType.definition` 声明管理器类型、默认开关、设置标题、轮换、侧槽和主页能力。设置和菜单经 `AppState.setModuleEnabled` 写入，外部偏好经 `reloadModulePreferences()` 合并。两条路径共用停用检查和启停操作。状态栏图标随偏好显示和隐藏，菜单在打开时读取语言、顺序、开关、退出快捷键和当前导航条件。
 3. `AppDelegate.activateModules` 先让 [ModulePresentationBridge](../App/Application/ModulePresentationBridge.swift) 协调订阅、连接事件，再让 [NativeModuleRegistry](../App/Application/NativeModuleRegistry.swift) 合并模块和 [AutomationServiceDemand](../App/Automation/AutomationRule.swift) 中的规则需求。注册表按使用者差异启停，分别判断 Wi-Fi 信号、规则监听、蓝牙授权和原生供电复用。
 4. [ModuleRefreshScheduler](../App/Utilities/ModuleRefreshScheduler.swift) 根据 `AppState.refreshEnergyState()` 给出的页面、活动和可见性调整刷新。区分调度回调耗时和后续异步请求耗时。排查停用后仍有工作时，先看剩余使用者，再检查模块持有的令牌。
 

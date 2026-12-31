@@ -19,7 +19,7 @@ struct GeneralSettingsView: View {
                 SettingRowDivider()
                 SettingToggleRow(title: "Launch at login", isOn: Binding(
                     get: { launchAtLogin.isEnabled }, set: { launchAtLogin.setEnabled($0) }))
-                if let error = launchAtLogin.errorMessage {
+                if let error = launchAtLogin.statusMessage {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
                 SettingRowDivider()

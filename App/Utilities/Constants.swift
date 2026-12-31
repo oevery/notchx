@@ -34,7 +34,7 @@ enum Constants {
     static let weatherRefreshInterval: TimeInterval = 1800 // 30 minutes
 
     // MARK: - Menu Bar
-    static let menuBarIconName = "rectangle.on.rectangle.angled"
+    static let menuBarIconName = "rectangle.topthird.inset.filled"
 }
 
 /// Content slots and decorative curves have independent dimensions.

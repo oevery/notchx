@@ -134,11 +134,15 @@ extension View {
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController(appState: .shared)
     private let appState: AppState
-    private let permissionReturn = SettingsPermissionReturn()
+    private let permissionReturn: SettingsPermissionReturn
     private var awaitingPermissionReturn = false
     private var handoff: (state: AppState, session: IslandPresentationHandoff)?
 
-    init(appState: AppState) { self.appState = appState; super.init(window: nil) }
+    init(appState: AppState) {
+        self.appState = appState
+        permissionReturn = SettingsPermissionReturn(defaults: appState.modulePreferenceStore)
+        super.init(window: nil)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(fromIsland appState: AppState? = nil, sourceWindow: NSWindow? = nil) {

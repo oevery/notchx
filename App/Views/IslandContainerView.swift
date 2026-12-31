@@ -280,7 +280,7 @@ struct IslandContainerView: View {
 
 }
 
-private struct IslandSurfaceSwipeModifier: ViewModifier {
+struct IslandSurfaceSwipeModifier: ViewModifier {
     let enabled: Bool
     let selection: IslandContentSelection
     let canNavigate: () -> Bool
