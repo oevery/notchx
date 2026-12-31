@@ -12,6 +12,8 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
     @Published var inputLevel: CGFloat = 0
     @Published var lastSpokenText: String = ""
     @Published var matchConfidenceLabel: String = ""
+    private(set) var isOffScript = false
+    private(set) var needsPermission = false
 
     private var recognitionGeneration = UUID()
     private var wantsRecognition = false
@@ -81,18 +83,22 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
         recentMatchPositions = []
         error = nil
         lastSpokenText = ""
+        isOffScript = false
+        needsPermission = false
         matchConfidenceLabel = ""
 
         guard !sourceText.isEmpty else { return }
 
         guard microphoneAccess() else {
             error = L10n.text("Microphone access is required for Word Tracking.")
+            needsPermission = true
             requestAccess()
             return
         }
 
         guard speechAccess() else {
             error = L10n.text("Speech Recognition access is required for Word Tracking.")
+            needsPermission = true
             requestAccess()
             return
         }
@@ -122,6 +128,9 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
         recognizedCharCount = target
         matchStartOffset = recognizedSourceOffset
         recentMatchPositions = []
+        isOffScript = false
+        needsPermission = false
+        matchConfidenceLabel = ""
         error = nil
         lastSpokenText = ""
     }
@@ -138,6 +147,8 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
         audioLevels = Array(repeating: 0, count: 30)
         inputLevel = 0
         lastSpokenText = ""
+        isOffScript = false
+        needsPermission = false
         matchConfidenceLabel = ""
         error = nil
     }
@@ -428,7 +439,8 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
         }
 
         guard candidate > recognizedSourceOffset else {
-            matchConfidenceLabel = recognizedSourceOffset > 0
+            isOffScript = best == 0
+            matchConfidenceLabel = !isOffScript
                 ? L10n.format("Matched %@", progressLabel(for: recognizedSourceOffset))
                 : L10n.text("No script match")
             return
@@ -447,12 +459,14 @@ final class TeleprompterSpeechRecognizer: ObservableObject {
         let confirmedStep = confirmed && (!cjkStep || step <= 8)
 
         if confirmedStep || smallStep || responsiveStep {
+            isOffScript = false
             recognizedSourceOffset = candidate
             recognizedCharCount = sourceDisplayOffsets.displayOffset(forSpeechOffset: candidate)
             matchConfidenceLabel = step > 72
                 ? L10n.format("Confirmed %@", progressLabel(for: candidate))
                 : L10n.format("Matched %@", progressLabel(for: candidate))
         } else {
+            isOffScript = true
             matchConfidenceLabel = L10n.text("Weak match")
         }
     }

@@ -27,8 +27,10 @@ struct ToolsSettingsDetail: View {
                         HStack {
                             Text(error).font(.caption).foregroundStyle(.red)
                             Spacer()
-                            Button("Retry") { appState.setModuleEnabled(.tools, enabled: false) }
-                                .accessibilityIdentifier("tools-stop-retry")
+                            Button(manager.pendingDisable ? L10n.text("Retry disabling Tools") : L10n.text("Retry turning off")) {
+                                manager.retryStopFromSettings()
+                            }
+                            .accessibilityIdentifier("tools-stop-retry")
                         }
                     }
                 }

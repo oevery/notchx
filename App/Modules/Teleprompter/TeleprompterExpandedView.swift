@@ -79,7 +79,7 @@ struct TeleprompterScrollingTextView: View {
     @State private var scrollGeneration = UUID()
     @State private var appliedNudge: CGFloat = 0
     @State private var appliedSeekID: UUID?
-    @State private var paragraphTops: [Int: CGFloat] = [:]
+    @State private var paragraphTops: [CGFloat] = []
 
     init(containerHeight: CGFloat, manager: TeleprompterManager? = nil) {
         self.containerHeight = containerHeight
@@ -87,18 +87,18 @@ struct TeleprompterScrollingTextView: View {
     }
 
     private var maxOffset: CGFloat {
-        max(0, textHeight - containerHeight)
+        textHeight
     }
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.width * min(1, max(0.5, manager.columnWidth))
+            let width = max(1, geo.size.width - (manager.showsReadingGuide ? 24 : 0)) * manager.columnWidth
             textBlock(width: width)
                 .offset(y: -offset)
                 .frame(width: geo.size.width, alignment: .top)
-                .onChange(of: manager.seekRequest) { _, _ in applySeek(width: width) }
-                .onChange(of: textHeight) { _, _ in applySeek(width: width) }
-                .onAppear { updateParagraphLayout(width: width); applySeek(width: width) }
+                .onChange(of: manager.seekRequest) { _, _ in applySeek() }
+                .onChange(of: textHeight) { _, _ in applySeek() }
+                .onAppear { updateParagraphLayout(width: width) }
                 .onChange(of: width) { _, _ in updateParagraphLayout(width: width) }
                 .onChange(of: manager.fontSize) { _, _ in updateParagraphLayout(width: width) }
                 .onChange(of: manager.scriptText) { _, _ in updateParagraphLayout(width: width) }
@@ -122,26 +122,34 @@ struct TeleprompterScrollingTextView: View {
         .onChange(of: manager.resetToken) { _, _ in
             stopScrolling()
             appliedNudge = manager.scrollNudge
-            withAnimation(.easeOut(duration: 0.25)) { offset = 0 }
+            offset = 0
         }
         .onChange(of: manager.scriptText) { _, _ in
-            offset = 0; textHeight = 0
+            offset = 0
             appliedNudge = manager.scrollNudge
         }
         .onChange(of: manager.scrollNudge) { _, total in
+            guard contentActive else { return }
             let delta = total - appliedNudge
             appliedNudge = total
             offset = max(0, min(maxOffset, offset + delta))
             reportScrollPosition()
         }
         .onChange(of: contentActive) { _, active in
+            if active {
+                appliedNudge = manager.scrollNudge
+                applySeek()
+            }
             if active && manager.isPlaying { startScrolling() } else { stopScrolling() }
         }
         .onAppear {
             appliedNudge = manager.scrollNudge
             if manager.isPlaying { startScrolling() }
         }
-        .onDisappear { stopScrolling(); manager.captureClassicViewPosition() }
+        .onDisappear {
+            stopScrolling()
+            manager.captureClassicViewPosition()
+        }
     }
 
     private func textBlock(width: CGFloat) -> some View {
@@ -160,20 +168,21 @@ struct TeleprompterScrollingTextView: View {
             .multilineTextAlignment(manager.textAlignment)
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: width, alignment: frameAlign)
-            .padding(.top, containerHeight * manager.readingGuidePosition)
-            .padding(.bottom, containerHeight * (1 - manager.readingGuidePosition))
             .background(
                 GeometryReader { g in
                     Color.clear.preference(key: TextHeightKey.self, value: g.size.height)
                 }
             )
+            .padding(.top, containerHeight * manager.readingGuidePosition)
+            .padding(.bottom, containerHeight * (1 - manager.readingGuidePosition))
     }
 
     private var bottomFade: some View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0.00),
-                .init(color: .black, location: 0.20),
+                .init(color: .black.opacity(0.55), location: manager.readingGuidePosition * 0.75),
+                .init(color: .black, location: manager.readingGuidePosition),
                 .init(color: .black, location: 0.74),
                 .init(color: .clear, location: 1.00)
             ],
@@ -194,7 +203,7 @@ struct TeleprompterScrollingTextView: View {
                 let next = min(offset + delta, maxOffset)
                 offset = next
                 reportScrollPosition()
-                if maxOffset > 0, next >= maxOffset { manager.pause() }
+                if next >= maxOffset { manager.pause() }
             }
         }
         scrollTimer?.tolerance = 0.01
@@ -207,55 +216,65 @@ struct TeleprompterScrollingTextView: View {
         scrollTimer = nil
     }
 
-    private func applySeek(width: CGFloat) {
+    private func applySeek() {
         let request = manager.seekRequest
-        guard appliedSeekID != request.id, width > 1, maxOffset > 0 else { return }
-        let position = TeleprompterLineLayout.position(forCharacterOffset: request.displayOffset, in: manager.wordTrackingDisplayText,
-                                                     width: width, fontSize: manager.fontSize, lineSpacing: manager.fontSize * 0.35, alignment: manager.textAlignment)
-        // Another screen may have continued reading since the last seek.
-        let joiningPlayback = appliedSeekID == nil && manager.isPlaying
-        let progress = joiningPlayback ? manager.classicProgress : request.progress
-        offset = progress.map { min(maxOffset, max(0, CGFloat($0) * maxOffset)) }
-            ?? min(maxOffset, max(0, position.top))
+        guard maxOffset > 0, !paragraphTops.isEmpty, manager.paragraphs.count == paragraphTops.count else { return }
+        // A newly mounted window joins the live position. Older checkpoints
+        // carry only overall progress, so keep that fallback when reflowing.
+        let live = appliedSeekID == request.id || (appliedSeekID == nil && manager.isPlaying)
+        let paragraph = live ? manager.classicParagraphOffset : request.displayOffset
+        let fraction = live ? manager.classicParagraphFraction : request.paragraphFraction
+        let progress = live ? manager.classicProgress : request.progress
+        let index = manager.paragraphs.firstIndex { $0.id == paragraph }
+        if let index, let fraction, progress != 1 {
+            let start = paragraphTops[index]
+            offset = min(maxOffset, start + paragraphHeight(at: index) * min(1, max(0, fraction)))
+        } else if let progress {
+            offset = maxOffset * progress
+        } else if let index {
+            offset = min(maxOffset, paragraphTops[index])
+        } else {
+            offset = 0
+        }
         appliedSeekID = request.id
-        reportScrollPosition()
     }
 
     private func updateParagraphLayout(width: CGFloat) {
         guard width > 1 else { return }
-        let text = manager.wordTrackingDisplayText
-        let offsets = manager.paragraphs.map(\.id)
-        let positions = TeleprompterLineLayout.positions(forCharacterOffsets: offsets, in: text,
-                                                       width: width, fontSize: manager.fontSize,
-                                                       lineSpacing: manager.fontSize * 0.35, alignment: manager.textAlignment)
-        paragraphTops = Dictionary(uniqueKeysWithValues: zip(offsets, positions).map { ($0.0, $0.1.top) })
-        reportScrollPosition()
+        let positions = TeleprompterLineLayout.positions(forCharacterOffsets: manager.paragraphs.map(\.id),
+            in: manager.wordTrackingDisplayText, width: width, fontSize: manager.fontSize,
+            lineSpacing: manager.fontSize * 0.35, alignment: manager.textAlignment)
+        paragraphTops = positions.map(\.top)
+        applySeek()
+    }
+
+    private func paragraphHeight(at index: Int) -> CGFloat {
+        let end = index + 1 < paragraphTops.count ? paragraphTops[index + 1] : maxOffset
+        return max(1, end - paragraphTops[index])
     }
 
     private func reportScrollPosition() {
-        guard maxOffset > 0, appliedSeekID == manager.seekRequest.id else { return }
-        let paragraph = manager.paragraphs.last { paragraph in
-            guard let top = paragraphTops[paragraph.id] else { return false }
-            return top <= offset + 0.5
-        }
-        manager.reportProgress(Double(offset / maxOffset), paragraphOffset: paragraph?.id)
+        guard contentActive, maxOffset > 0, appliedSeekID == manager.seekRequest.id,
+              paragraphTops.count == manager.paragraphs.count else { return }
+        let index = paragraphTops.lastIndex { $0 <= offset }
+        manager.reportProgress(offset / maxOffset, paragraphOffset: index.map { manager.paragraphs[$0].id },
+                               paragraphFraction: index.map { (offset - paragraphTops[$0]) / paragraphHeight(at: $0) })
     }
 }
 
 // MARK: - Compact expanded (408 × 88)
 
 private struct TeleprompterExpandedInner: View {
-    @Environment(\.islandContentActive) private var contentActive
-    @Environment(\.islandMotion) private var motion
+    @EnvironmentObject private var appState: AppState
     @ObservedObject var manager: TeleprompterManager
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "scroll")
-                .font(.system(size: 22))
-                .foregroundStyle(manager.isPlaying ? IslandPalette.label : IslandPalette.secondary)
-                .symbolEffect(.pulse, isActive: contentActive && manager.isPlaying && !motion.reduced)
-                .frame(width: 26)
+            Button { appState.fullyExpand() } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 24, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.text("Open Teleprompter"))
 
             GeometryReader { geo in
                 if manager.hasScript {
@@ -270,17 +289,19 @@ private struct TeleprompterExpandedInner: View {
             if manager.hasScript {
                 VStack(spacing: 8) {
                     iconButton("arrow.counterclockwise", size: 12) { manager.reset() }
-                    if manager.pendingResumePosition != nil {
+                        .accessibilityLabel(L10n.text("Start Over"))
+                    if manager.pendingResumePosition != nil && !manager.isFinished {
                         iconButton("arrow.up.left.and.arrow.down.right", size: 14, bold: true,
                                    annotationID: "teleprompter-show-recovery-control") { manager.play() }
                             .help("Continue Reading")
                             .accessibilityLabel(L10n.text("Continue Reading"))
-                    } else {
+                    } else if !manager.isFinished {
                         iconButton(
-                            manager.isPlaying || manager.isCountingDown ? "pause.fill" : "play.fill",
+                            manager.isCountingDown ? "xmark" : manager.isPlaying ? "pause.fill" : "play.fill",
                             size: 14, bold: true,
                             annotationID: "teleprompter-play-control"
                         ) { manager.togglePlayPause() }
+                        .accessibilityLabel(manager.playbackLabel)
                     }
                 }
             }
@@ -291,10 +312,8 @@ private struct TeleprompterExpandedInner: View {
 // MARK: - Full expanded (658 × 180)
 
 struct TeleprompterFullExpandedInner: View {
-    @Environment(\.islandMotion) private var motion
     @Environment(\.islandContentActive) private var contentActive
     @ObservedObject private var manager: TeleprompterManager
-    @State private var spaceMonitor: Any?
     private let editScript: @MainActor () -> Void
 
     init(manager: TeleprompterManager? = nil, editScript: @escaping @MainActor () -> Void = { TeleprompterScriptEditorWindowController.show() }) {
@@ -314,43 +333,55 @@ struct TeleprompterFullExpandedInner: View {
                         TeleprompterEmptyState(manager: manager, editScript: editScript)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     }
-                    if let n = manager.countdownValue {
-                        Text("\(n)")
-                            .font(.system(size: 64, weight: .bold, design: .rounded))
-                            .foregroundStyle(.primary)
-                            .transition(motion.pageTransition)
-                            .animation(motion.content, value: n)
-                            .id(n)
-                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("teleprompter-reading-viewport")
+            .background {
+                GeometryReader { viewport in
+                    let controls: CGFloat = viewport.size.width < 480 ? 68 : 38
+                    let height = manager.hasScript ? controls + 5.6 * manager.fontSize : 130
+                    Color.clear.islandReadingSize(CGSize(width: viewport.size.width, height: height))
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear { if contentActive { installSpaceMonitor() } }
-        .onChange(of: contentActive) { _, active in
-            if active { installSpaceMonitor() } else { removeSpaceMonitor() }
-        }
-        .onDisappear { removeSpaceMonitor() }
-    }
-
-    private func installSpaceMonitor() {
-        guard spaceMonitor == nil else { return }
-        spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.window is IslandPanel else { return event }
-            let hasModifiers = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-            guard let action = TeleprompterKeyboardAction.resolve(keyCode: event.keyCode, hasModifiers: hasModifiers,
-                                                                 isRepeat: event.isARepeat, isEditing: event.window?.firstResponder is NSTextView) else { return event }
-            Task { @MainActor in manager.perform(action) }
-            return nil
+        .background {
+            if contentActive && manager.hasScript { ReaderKeyboardMonitor(manager: manager) }
         }
     }
+}
 
-    private func removeSpaceMonitor() {
-        if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
-        spaceMonitor = nil
+private struct ReaderKeyboardMonitor: NSViewRepresentable {
+    let manager: TeleprompterManager
+
+    final class Monitor: NSView {
+        var token: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Monitor {
+        let view = Monitor()
+        view.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            let handled = MainActor.assumeIsolated {
+                guard let window = view?.window as? IslandPanel, event.window === window, window.isKeyWindow,
+                      !(window.firstResponder is NSControl) else { return false }
+                let modified = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                guard let action = TeleprompterKeyboardAction.resolve(keyCode: event.keyCode, hasModifiers: modified,
+                    isRepeat: event.isARepeat, isEditing: window.firstResponder is NSTextView) else { return false }
+                manager.perform(action)
+                return true
+            }
+            return handled ? nil : event
+        }
+        return view
+    }
+
+    func updateNSView(_ view: Monitor, context: Context) {}
+
+    static func dismantleNSView(_ view: Monitor, coordinator: ()) {
+        if let token = view.token { NSEvent.removeMonitor(token) }
     }
 }
 
@@ -453,13 +484,53 @@ private struct TeleprompterTextSurface: View {
     let containerHeight: CGFloat
 
     @ObservedObject private var manager: TeleprompterManager
+    @ObservedObject private var speech: TeleprompterSpeechRecognizer
 
-    init(containerHeight: CGFloat, manager: TeleprompterManager? = nil) {
+    init(containerHeight: CGFloat, manager: TeleprompterManager) {
         self.containerHeight = containerHeight
-        self.manager = manager ?? .shared
+        self.manager = manager
+        self.speech = manager.speechRecognizer
     }
 
     var body: some View {
+        if let saved = manager.pendingResumePosition {
+            VStack(spacing: 4) {
+                if manager.isFinished {
+                    Text(L10n.text("Finished")).font(.headline)
+                } else if let index = manager.currentParagraphIndex {
+                    Text(L10n.format("Last read: paragraph %d of %d · %d%%",
+                                     index + 1, manager.paragraphs.count, Int(saved.progress * 100)))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let index = manager.currentParagraphIndex {
+                    Text(verbatim: manager.paragraphs[index].title).font(.headline).lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if manager.listeningMode == .wordTracking, let error = speech.error, !manager.isCountingDown {
+            ScrollView {
+                Text(verbatim: error).font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            reader
+                .opacity(manager.isCountingDown ? 0.55 : 1)
+                .overlay {
+                    if let seconds = manager.countdownValue {
+                        Text(verbatim: String(seconds))
+                            .font(.system(size: min(54, containerHeight * 0.55), weight: .bold, design: .rounded))
+                            .monospacedDigit().shadow(radius: 3)
+                            .accessibilityIdentifier("teleprompter-countdown")
+                    } else if manager.isFinished {
+                        Text(L10n.text("Finished")).font(.headline)
+                            .padding(6).background(.black.opacity(0.8), in: Capsule())
+                    }
+                }
+        }
+    }
+
+    private var reader: some View {
         Group {
             if manager.listeningMode == .wordTracking {
                 TeleprompterWordTrackingTextView(containerHeight: containerHeight, manager: manager)
@@ -473,15 +544,16 @@ private struct TeleprompterTextSurface: View {
             }
         }
         .overlay(alignment: .top) {
-            if manager.showsReadingGuide {
-                Rectangle().fill(.orange.opacity(0.55)).frame(height: 1)
-                    .offset(y: containerHeight * manager.readingGuidePosition)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+            if manager.showsReadingGuide && !manager.isFinished {
+                HStack {
+                    Image(systemName: "chevron.right")
+                    Spacer()
+                    Image(systemName: "chevron.left")
+                }
+                .font(.caption.bold()).foregroundStyle(.orange)
+                .offset(y: containerHeight * manager.readingGuidePosition + manager.fontSize * 0.3)
+                .allowsHitTesting(false).accessibilityHidden(true)
             }
-        }
-        .overlay(alignment: .bottomLeading) {
-            TeleprompterSpeechStatus(manager: manager)
-                .padding(.bottom, 2)
         }
     }
 
@@ -492,7 +564,7 @@ private struct TeleprompterTextSurface: View {
     }
 }
 
-private struct TeleprompterSpeechStatus: View {
+struct TeleprompterSpeechStatus: View {
     @ObservedObject private var manager: TeleprompterManager
     @ObservedObject private var speech: TeleprompterSpeechRecognizer
 
@@ -502,77 +574,15 @@ private struct TeleprompterSpeechStatus: View {
     }
 
     var body: some View {
-        if manager.listeningMode == .wordTracking {
-            HStack(spacing: 5) {
-                Image(systemName: statusIcon)
-                    .font(IslandTypography.metadata)
-                if manager.isPlaying, speech.isListening {
-                    levelMeter
-                }
-                Text(statusText)
-                    .font(IslandTypography.metadata)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        HStack(spacing: 5) {
+            if manager.isPlaying && speech.isListening {
+                ProgressView(value: min(1, max(0, Double(speech.inputLevel))))
+                    .frame(width: 18).accessibilityHidden(true)
             }
-            .foregroundColor(statusColor)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Capsule(style: .continuous).fill(.black.opacity(0.28)))
-            .dataAnnotationID("teleprompter-speech-status")
+            Text(manager.trackingStatus).font(.caption).lineLimit(1)
         }
-    }
-
-    private var statusText: String {
-        if let error = speech.error, !error.isEmpty { return error }
-        if manager.isCountingDown { return L10n.text("Starting soon") }
-        if manager.isPlaying, speech.isListening {
-            if !speech.lastSpokenText.isEmpty {
-                let spoken = speech.lastSpokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-                return L10n.format("Heard: %@ · %@", String(spoken.prefix(18)), diagnosticLabel)
-            }
-            return speech.inputLevel > 0.006
-                ? L10n.format("Listening · %@", diagnosticLabel)
-                : L10n.format("Waiting for voice · %@", diagnosticLabel)
-        }
-        return L10n.text("Word Tracking")
-    }
-
-    private var statusIcon: String {
-        if speech.error != nil { return "exclamationmark.triangle.fill" }
-        if manager.isPlaying, speech.isListening { return "waveform" }
-        return "text.word.spacing"
-    }
-
-    private var statusColor: Color {
-        if speech.error != nil { return .orange.opacity(0.9) }
-        if speech.matchConfidenceLabel.hasPrefix("Weak") || speech.matchConfidenceLabel.hasPrefix("No") {
-            return .orange.opacity(0.72)
-        }
-        if manager.isPlaying, speech.inputLevel > 0.006 { return .white.opacity(0.62) }
-        return .white.opacity(0.42)
-    }
-
-    private var diagnosticLabel: String {
-        speech.matchConfidenceLabel.isEmpty ? progressLabel : speech.matchConfidenceLabel
-    }
-
-    private var progressLabel: String {
-        let total = max(manager.wordTrackingDisplayText.count, 1)
-        let clamped = min(max(speech.recognizedCharCount, 0), total)
-        return "\(Int((Double(clamped) / Double(total)) * 100))%"
-    }
-
-    private var levelMeter: some View {
-        GeometryReader { geometry in
-            Capsule(style: .continuous)
-                .fill(.white.opacity(0.12))
-                .overlay(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(.white.opacity(0.56))
-                        .frame(width: max(2, geometry.size.width * min(max(speech.inputLevel, 0), 1)))
-                }
-        }
-        .frame(width: 18, height: 3)
+        .foregroundStyle(manager.isPlaying && speech.isOffScript ? Color.orange : Color.secondary)
+        .accessibilityIdentifier("teleprompter-speech-status")
     }
 }
 

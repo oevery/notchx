@@ -261,6 +261,21 @@ final class TeleprompterSessionTests: XCTestCase {
         manager.nudgeOffset(by: 20)
         try await NativeUI.waitFor("new scroll after remount", in: restored) { manager.classicProgress > initial }
         XCTAssertEqual(manager.classicProgress, initial * 1.2, accuracy: 0.002)
+        let paragraph = manager.currentParagraphIndex
+        let fraction = try XCTUnwrap(manager.classicParagraphFraction)
+        manager.fontSize = 36
+        manager.columnWidth = 0.65
+        restored.layoutSubtreeIfNeeded()
+        await NativeUI.drainMainQueue()
+        manager.nudgeOffset(by: 1)
+        try await NativeUI.waitFor("scroll after reflow", in: restored) {
+            manager.classicParagraphFraction != fraction
+        }
+        XCTAssertEqual(manager.currentParagraphIndex, paragraph)
+        XCTAssertEqual(try XCTUnwrap(manager.classicParagraphFraction), fraction, accuracy: 0.04)
+        manager.pause()
+        let saved = try XCTUnwrap(manager.sessionStore.position(for: manager.scriptText))
+        XCTAssertEqual(saved.paragraphFraction, manager.classicParagraphFraction)
     }
 
     func testClassicPauseCaptureAndManagerReloadKeepReadingFraction() {
@@ -272,8 +287,19 @@ final class TeleprompterSessionTests: XCTestCase {
             XCTAssertEqual(manager.seekRequest.progress, 0.57)
             manager.captureClassicViewPosition()
             XCTAssertEqual(manager.seekRequest.progress, 0.57)
+            // Original checkpoints contained only the paragraph offset and overall progress.
+            preferences.set(Data(#"{"displayOffset":6,"progress":0.57}"#.utf8), forKey: "teleprompter.readingPosition")
             let reopened = TeleprompterManager(preferences: preferences, appState: AppState(preferenceStore: preferences))
             XCTAssertEqual(reopened.pendingResumePosition?.progress, 0.57)
+            XCTAssertNil(reopened.pendingResumePosition?.paragraphFraction)
+            manager.reportProgress(1, paragraphOffset: manager.paragraphs[2].id, paragraphFraction: 1)
+            manager.pause()
+            let finished = TeleprompterManager(preferences: preferences, appState: AppState(preferenceStore: preferences))
+            XCTAssertTrue(finished.isFinished)
+            XCTAssertEqual(finished.currentParagraphIndex, 2)
+            finished.reset()
+            XCTAssertFalse(finished.isFinished || finished.isPlaying || finished.isCountingDown)
+            XCTAssertNil(finished.pendingResumePosition)
         }
     }
 
@@ -320,6 +346,12 @@ final class TeleprompterSessionTests: XCTestCase {
                     manager.setEnabled(false)
                     appState.cancelAutoDismiss(); appState.cancelFullExpandedDismiss(); appState.endCompactControlInteraction()
                 }
+                let seek = manager.seekRequest
+                probe.action?(.nextParagraph)
+                manager.perform(.previousParagraph)
+                manager.nudgeOffset(by: 24)
+                XCTAssertEqual(manager.seekRequest, seek)
+                XCTAssertEqual(manager.scrollNudge, 0)
                 probe.action?(.playPause)
                 XCTAssertEqual(appState.currentState, .fullExpanded)
                 XCTAssertEqual(appState.fullExpandedSelectedTab, .module(.builtIn(.teleprompter)))

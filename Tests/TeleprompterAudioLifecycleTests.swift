@@ -88,9 +88,11 @@ final class TeleprompterAudioLifecycleTests: XCTestCase {
         hardware.microphone = true; hardware.speech = false
         recognizer.start(with: script, localeIdentifier: "en-US")
         XCTAssertEqual(hardware.permissionRequests, 2)
+        XCTAssertTrue(recognizer.needsPermission)
         hardware.speech = true; hardware.service.isAvailable = false
         recognizer.start(with: script, localeIdentifier: "en-US")
         recognizer.stop()
+        XCTAssertFalse(recognizer.needsPermission)
         XCTAssertTrue(hardware.engines.isEmpty)
         XCTAssertFalse(recognizer.isListening)
     }
@@ -144,8 +146,12 @@ final class TeleprompterAudioLifecycleTests: XCTestCase {
         defer { recognizer.stop() }
         recognizer.start(with: script, localeIdentifier: "en-US")
         let oldHandler = try XCTUnwrap(hardware.service.handlers.last)
+        oldHandler("zzzzzz", nil)
+        await drainCallbacks()
+        XCTAssertTrue(recognizer.isOffScript)
         oldHandler("one two three", nil)
         await drainCallbacks()
+        XCTAssertFalse(recognizer.isOffScript)
         let progress = recognizer.recognizedCharCount
         XCTAssertGreaterThan(progress, 0)
         recognizer.stop()

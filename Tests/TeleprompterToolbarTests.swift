@@ -56,7 +56,8 @@ final class TeleprompterToolbarTests: XCTestCase {
                             XCTAssertGreaterThanOrEqual(edit.width, 48, "\(language) \(mode) \(state) width=\(width): Edit compressed")
                             XCTAssertLessThanOrEqual(edit.height, 36, "Edit wrapped vertically")
                             XCTAssertLessThanOrEqual(edit.maxX, more.minX + 0.5)
-                            XCTAssertLessThanOrEqual(paragraph.maxY, edit.minY + 0.5, "State row overlaps primary actions")
+                            XCTAssertFalse(paragraph.intersects(edit))
+                            if width == 578 { XCTAssertEqual(paragraph.midY, edit.midY, accuracy: 2) }
                             for element in NativeUI.elements(in: host) {
                                 guard let role = element.accessibilityRole?(),
                                       [.button, .popUpButton, .menuButton, .staticText].contains(role),
@@ -121,15 +122,33 @@ final class TeleprompterToolbarTests: XCTestCase {
                 defer { window.close() }
                 let id = "data-annotation-id=teleprompter-play-control"
                 let play = try await NativeUI.waitForElement(in: host, id: id)
-                XCTAssertEqual(play.accessibilityLabel?(), L10n.text(state == .paused ? "Play" : "Pause"))
+                let initialLabel = state == .countdown ? "Cancel countdown" : state == .paused ? "Play" : "Pause"
+                XCTAssertEqual(play.accessibilityLabel?(), L10n.text(initialLabel))
+                if state == .playing {
+                    let speed = manager.scrollSpeed
+                    let faster = try XCTUnwrap(NativeUI.find(in: host, id: "teleprompter-faster"))
+                    XCTAssertEqual(faster.accessibilityPerformPress?(), true)
+                    XCTAssertTrue(manager.isPlaying)
+                    XCTAssertEqual(manager.scrollSpeed, speed + 1)
+                }
                 XCTAssertEqual(play.accessibilityPerformPress?(), true)
-                let expectedLabel = L10n.text(state == .paused ? "Pause" : "Play")
+                let expectedLabel = L10n.text(state == .paused ? "Cancel countdown" : "Play")
                 try await NativeUI.waitFor("playback action and label", in: host) {
                     NativeUI.find(in: host, id: id)?.accessibilityLabel?() == expectedLabel
                 }
                 XCTAssertFalse(manager.isPlaying)
                 XCTAssertEqual(manager.isCountingDown, state == .paused)
                 XCTAssertFalse(manager.speechRecognizer.isListening)
+                if state == .paused {
+                    appState.currentState = .expanded
+                    let small = NSHostingView(rootView: TeleprompterExpandedView(manager: manager)
+                        .environmentObject(appState).frame(width: 352, height: 72))
+                    window.contentView = small
+                    _ = try await NativeUI.waitForElement(in: small, id: "teleprompter-countdown")
+                    let cancel = try await NativeUI.waitForElement(in: small, id: id)
+                    XCTAssertEqual(cancel.accessibilityPerformPress?(), true)
+                    XCTAssertFalse(manager.isCountingDown || manager.isPlaying)
+                }
             }
         }
     }
@@ -214,7 +233,7 @@ final class TeleprompterToolbarTests: XCTestCase {
                 let host = NSHostingView(rootView: content(active: true))
                 let window = makeWindow(host, width: 320, height: 158)
                 var popover: NSWindow?
-                defer { popover?.close(); window.close() }
+                defer { window.close() }
                 _ = try await NativeUI.waitForElement(in: host, id: "data-annotation-id=teleprompter-empty-settings-control")
                 let settings = try XCTUnwrap(NativeUI.find(in: host, id: "data-annotation-id=teleprompter-empty-settings-control"))
                 XCTAssertEqual(settings.accessibilityPerformPress?(), true)
@@ -250,7 +269,7 @@ final class TeleprompterToolbarTests: XCTestCase {
                 .environmentObject(appState).notchXLocalized())
             let window = makeWindow(host, width: 320, height: 100)
             var popover: NSWindow?
-            defer { popover?.close(); window.close() }
+            defer { window.close() }
             _ = try await NativeUI.waitForElement(in: host, id: "data-annotation-id=teleprompter-more-control")
             let more = try XCTUnwrap(NativeUI.find(in: host, id: "data-annotation-id=teleprompter-more-control"))
             XCTAssertEqual(more.accessibilityPerformPress?(), true)
@@ -282,7 +301,7 @@ final class TeleprompterToolbarTests: XCTestCase {
             let host = NSHostingView(rootView: content(active: true))
             let window = makeWindow(host, width: 320, height: 100)
             var popover: NSWindow?
-            defer { popover?.close(); window.close() }
+            defer { window.close() }
             _ = try await NativeUI.waitForElement(in: host, id: "data-annotation-id=teleprompter-more-control")
             let more = try XCTUnwrap(NativeUI.find(in: host, id: "data-annotation-id=teleprompter-more-control"))
             XCTAssertEqual(more.accessibilityPerformPress?(), true)
@@ -294,7 +313,8 @@ final class TeleprompterToolbarTests: XCTestCase {
             try await NativeUI.waitFor("font change", in: options) { manager.fontSize == originalFont + 2 }
             XCTAssertEqual(manager.fontSize, originalFont + 2)
             // Exercise the public native control's normal target/action path.
-            let alignment = try XCTUnwrap(NativeUI.nativeViews(in: options).compactMap { $0 as? NSSegmentedControl }.first)
+            let alignment = try XCTUnwrap(NativeUI.nativeViews(in: options)
+                .compactMap { $0 as? NSSegmentedControl }.first { $0.segmentCount == 3 })
             alignment.selectedSegment = 0
             XCTAssertTrue(alignment.sendAction(alignment.action, to: alignment.target))
             try await NativeUI.waitFor("alignment selection", in: options) { manager.textAlignmentIndex == 0 }

@@ -88,7 +88,8 @@ final class TeleprompterManager: ObservableObject {
     @Published private(set) var paragraphs: [TeleprompterParagraph] = []
     @Published private(set) var seekRequest = TeleprompterSeekRequest(displayOffset: 0)
     @Published private(set) var classicProgress: Double = 0
-    private var classicParagraphOffset = 0
+    @Published private(set) var classicParagraphOffset = 0
+    private(set) var classicParagraphFraction: Double?
     @Published var columnWidth: Double { didSet { preferences.set(columnWidth, forKey: SettingsDefaults.Teleprompter.columnWidth.key) } }
     @Published var showsReadingGuide: Bool { didSet { preferences.set(showsReadingGuide, forKey: SettingsDefaults.Teleprompter.readingGuide.key) } }
     @Published var countdownSeconds: Int { didSet {
@@ -112,6 +113,7 @@ final class TeleprompterManager: ObservableObject {
             scrollNudge = 0
             classicProgress = 0
             classicParagraphOffset = 0
+            classicParagraphFraction = nil
             seekRequest = TeleprompterSeekRequest(displayOffset: 0)
             speechRecognizer.reset()
             resetToken = UUID()
@@ -224,6 +226,30 @@ final class TeleprompterManager: ObservableObject {
         !scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    var isFinished: Bool {
+        (pendingResumePosition?.progress ?? readingProgress) >= 1
+    }
+
+    var currentParagraphIndex: Int? {
+        let offset = pendingResumePosition?.displayOffset
+            ?? (listeningMode == .classic ? classicParagraphOffset : speechRecognizer.recognizedCharCount)
+        return paragraphs.lastIndex { $0.id <= offset } ?? paragraphs.indices.first
+    }
+
+    var trackingStatus: String {
+        if isCountingDown { return L10n.text("Starting soon") }
+        guard isPlaying else { return L10n.text("Word Tracking") }
+        guard speechRecognizer.isListening else { return L10n.text("Starting") }
+        if speechRecognizer.isOffScript { return L10n.text("Off script") }
+        return speechRecognizer.isSpeaking ? L10n.text("Following") : L10n.text("Waiting for voice")
+    }
+
+    var playbackLabel: String {
+        if isCountingDown { return L10n.text("Cancel countdown") }
+        if isFinished { return L10n.text("Start Over") }
+        return isPlaying ? L10n.text("Pause") : L10n.text("Play")
+    }
+
     var isCountingDown: Bool { countdownValue != nil }
 
     var wordTrackingDisplayText: String {
@@ -242,7 +268,9 @@ final class TeleprompterManager: ObservableObject {
         pause()
         classicProgress = position.progress
         classicParagraphOffset = position.displayOffset
-        seekRequest = TeleprompterSeekRequest(displayOffset: position.displayOffset, progress: position.progress)
+        classicParagraphFraction = position.paragraphFraction
+        seekRequest = TeleprompterSeekRequest(displayOffset: position.displayOffset, progress: position.progress,
+                                              paragraphFraction: position.paragraphFraction)
         speechRecognizer.preparePosition(in: scriptText, localeIdentifier: speechLocale, displayOffset: position.displayOffset)
         pendingCountdown = true
         recordReadingPosition(force: true)
@@ -251,7 +279,8 @@ final class TeleprompterManager: ObservableObject {
     func recordReadingPosition(force: Bool = false) {
         guard hasScript, pendingResumePosition == nil, force || Date().timeIntervalSince(lastPositionSave) >= 2 else { return }
         let offset = listeningMode == .wordTracking ? speechRecognizer.recognizedCharCount : classicParagraphOffset
-        sessionStore.savePosition(TeleprompterReadingPosition(script: scriptText, displayOffset: offset, progress: readingProgress))
+        sessionStore.savePosition(TeleprompterReadingPosition(script: scriptText, displayOffset: offset, progress: readingProgress,
+            paragraphFraction: listeningMode == .classic ? classicParagraphFraction : nil))
         lastPositionSave = Date()
     }
 
@@ -260,18 +289,22 @@ final class TeleprompterManager: ObservableObject {
         if let paragraph = paragraphs.last(where: { $0.id <= offset }) ?? paragraphs.first { jumpToParagraph(paragraph.id) }
     }
 
-    func switchToClassicAtCurrentPosition() {
-        guard listeningMode == .wordTracking else { return }
-        let offset = speechRecognizer.recognizedCharCount
-        listeningMode = .classic
-        let paragraph = paragraphs.last(where: { $0.id <= offset }) ?? paragraphs.first
+    func selectReadingMode(_ mode: TeleprompterListeningMode) {
+        guard mode != listeningMode, pendingResumePosition == nil else { return }
+        let paragraph = currentParagraphIndex.map { paragraphs[$0] }
+        listeningMode = mode
         if let paragraph { jumpToParagraph(paragraph.id) }
+    }
+
+    func switchToClassicAtCurrentPosition() {
+        selectReadingMode(.classic)
     }
 
     private func updateGlobalShortcuts() {
         guard !isReloadingPreferences else { return }
         globalShortcutConflict = !globalShortcuts.apply(enabled: isEnabled && globalShortcutsEnabled, modifiers: shortcutModifiers) { [weak self] action in
-            guard let self, self.isEnabled, self.globalShortcutsEnabled else { return }
+            guard let self, self.isEnabled, self.globalShortcutsEnabled,
+                  !self.presentationState.isKeyboardCleaningActive else { return }
             if action == .playPause, self.pendingResumePosition == nil, self.listeningMode == .wordTracking, !self.isPlaying,
                (!PermissionsManager.shared.checkMicrophone() || !PermissionsManager.shared.checkSpeechRecognition()) { return }
             self.perform(action)
@@ -292,6 +325,11 @@ final class TeleprompterManager: ObservableObject {
 
     func play() {
         guard isEnabled, presentationState.teleprompterEnabled, hasScript, !isPlaying, !isCountingDown else { return }
+        if isFinished {
+            reset()
+            presentationState.presentTeleprompter(.recovery)
+            return
+        }
         if pendingResumePosition != nil {
             presentationState.presentTeleprompter(.recovery)
             return
@@ -324,6 +362,7 @@ final class TeleprompterManager: ObservableObject {
         scrollNudge = 0
         classicProgress = 0
         classicParagraphOffset = 0
+        classicParagraphFraction = nil
         seekRequest = TeleprompterSeekRequest(displayOffset: 0)
         resetToken = UUID()
         speechRecognizer.reset()
@@ -337,26 +376,31 @@ final class TeleprompterManager: ObservableObject {
     /// Seek the scroll position by `delta` pixels. Positive = forward (toward end).
     /// Additive to ongoing auto-scroll — does NOT pause playback.
     func nudgeOffset(by delta: CGFloat) {
-        guard isEnabled, hasScript else { return }
+        guard isEnabled, hasScript, pendingResumePosition == nil, !isCountingDown else { return }
         scrollNudge += delta
     }
 
-    func reportProgress(_ fraction: Double, paragraphOffset: Int? = nil) {
+    func reportProgress(_ fraction: Double, paragraphOffset: Int? = nil, paragraphFraction: Double? = nil) {
         guard fraction.isFinite, pendingResumePosition == nil else { return }
-        if let paragraphOffset, paragraphs.contains(where: { $0.id == paragraphOffset }) {
+        if let paragraphOffset, paragraphOffset != classicParagraphOffset,
+           paragraphs.contains(where: { $0.id == paragraphOffset }) {
             classicParagraphOffset = paragraphOffset
         }
+        classicParagraphFraction = paragraphFraction
         let next = min(1, max(0, fraction))
-        if abs(next - classicProgress) >= 0.005 || next == 0 || next == 1 { classicProgress = next }
+        if abs(next - classicProgress) >= 0.005 || next == 0 || next == 1 || classicProgress == 1 {
+            classicProgress = next
+        }
         recordReadingPosition()
     }
 
     func jumpToParagraph(_ offset: Int) {
-        guard isEnabled, let paragraph = paragraphs.first(where: { $0.id == offset }) else { return }
+        guard isEnabled, pendingResumePosition == nil, let paragraph = paragraphs.first(where: { $0.id == offset }) else { return }
         pause()
         pendingCountdown = true
         seekRequest = TeleprompterSeekRequest(displayOffset: paragraph.id)
         classicParagraphOffset = paragraph.id
+        classicParagraphFraction = 0
         classicProgress = Double(paragraph.id) / Double(max(1, wordTrackingDisplayText.count))
         speechRecognizer.preparePosition(in: scriptText, localeIdentifier: speechLocale, displayOffset: paragraph.id)
         recordReadingPosition(force: true)
@@ -364,7 +408,8 @@ final class TeleprompterManager: ObservableObject {
 
     func captureClassicViewPosition() {
         guard listeningMode == .classic, pendingResumePosition == nil else { return }
-        seekRequest = TeleprompterSeekRequest(displayOffset: classicParagraphOffset, progress: classicProgress)
+        seekRequest = TeleprompterSeekRequest(displayOffset: classicParagraphOffset, progress: classicProgress,
+                                              paragraphFraction: classicParagraphFraction)
     }
 
     func perform(_ action: TeleprompterKeyboardAction) {
@@ -372,12 +417,11 @@ final class TeleprompterManager: ObservableObject {
         switch action {
         case .playPause: togglePlayPause()
         case .pause: pause()
-        case .faster: scrollSpeed = min(30, scrollSpeed + 1)
-        case .slower: scrollSpeed = max(1, scrollSpeed - 1)
+        case .faster, .slower:
+            guard listeningMode == .classic else { return }
+            scrollSpeed = min(30, max(1, scrollSpeed + (action == .faster ? 1 : -1)))
         case .nextParagraph, .previousParagraph:
-            guard !paragraphs.isEmpty else { return }
-            let current = listeningMode == .classic ? classicParagraphOffset : speechRecognizer.recognizedCharCount
-            let index = paragraphs.lastIndex(where: { $0.id <= current }) ?? 0
+            guard pendingResumePosition == nil, let index = currentParagraphIndex else { return }
             let target = min(paragraphs.count - 1, max(0, index + (action == .nextParagraph ? 1 : -1)))
             jumpToParagraph(paragraphs[target].id)
         }

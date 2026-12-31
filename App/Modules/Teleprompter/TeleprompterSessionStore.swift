@@ -5,6 +5,7 @@ struct TeleprompterReadingPosition: Codable, Equatable {
     let script: String
     let displayOffset: Int
     let progress: Double
+    var paragraphFraction: Double? = nil
 }
 
 /// Drafts never replace the applied script. Checkpoints never imply playback.
@@ -14,7 +15,11 @@ final class TeleprompterSessionStore: ObservableObject {
     private let draftKey = "teleprompter.draft"
     private let positionKey = "teleprompter.readingPosition"
     private let positionScriptKey = "teleprompter.readingPosition.script"
-    private struct Checkpoint: Codable { let displayOffset: Int; let progress: Double }
+    private struct Checkpoint: Codable {
+        let displayOffset: Int
+        let progress: Double
+        let paragraphFraction: Double?
+    }
 
     init(preferences: UserDefaults = .standard) { self.preferences = preferences }
 
@@ -34,13 +39,16 @@ final class TeleprompterSessionStore: ObservableObject {
               let position = try? JSONDecoder().decode(Checkpoint.self, from: data),
               position.progress.isFinite,
               (0...1).contains(position.progress), position.displayOffset >= 0,
+              position.paragraphFraction.map({ (0...1).contains($0) }) ?? true,
               position.displayOffset <= script.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").count,
-              position.displayOffset > 0 || position.progress > 0 else { return nil }
-        return TeleprompterReadingPosition(script: script, displayOffset: position.displayOffset, progress: position.progress)
+              position.displayOffset > 0 || position.progress > 0 || (position.paragraphFraction ?? 0) > 0 else { return nil }
+        return TeleprompterReadingPosition(script: script, displayOffset: position.displayOffset, progress: position.progress,
+                                           paragraphFraction: position.paragraphFraction)
     }
 
     func savePosition(_ position: TeleprompterReadingPosition) {
-        let checkpoint = Checkpoint(displayOffset: position.displayOffset, progress: position.progress)
+        let checkpoint = Checkpoint(displayOffset: position.displayOffset, progress: position.progress,
+                                    paragraphFraction: position.paragraphFraction)
         guard position.progress.isFinite, let data = try? JSONEncoder().encode(checkpoint) else { return }
         if preferences.string(forKey: positionScriptKey) != position.script {
             preferences.set(position.script, forKey: positionScriptKey)

@@ -105,8 +105,14 @@ final class ToolsTests: XCTestCase {
             manager.stopKeepingAwake()
             XCTAssertTrue(manager.isKeepingAwake && state.isKeepAwakeActive)
             XCTAssertNotNil(manager.awakeError)
+            advance(900)
+            manager.checkAwakeExpiry()
+            XCTAssertTrue(manager.isKeepingAwake && state.isKeepAwakeActive)
+            XCTAssertEqual(manager.awakeRemainingDescription, L10n.text("Still active"))
+            XCTAssertEqual(manager.awakeError, L10n.text("Keep Awake could not stop when the timer ended."))
             assertion.releaseSucceeds = true
-            manager.stopKeepingAwake()
+            manager.retryStopFromSettings()
+            XCTAssertTrue(state.toolsEnabled && manager.isEnabled)
             advance(10_000)
             manager.checkAwakeExpiry()
             XCTAssertFalse(manager.isKeepingAwake || state.isKeepAwakeActive)
@@ -143,7 +149,7 @@ final class ToolsTests: XCTestCase {
             XCTAssertTrue(state.modulePreferenceStore.bool(forKey: "module.tools.enabled"))
             XCTAssertTrue(state.toolsEnabled && manager.isKeepingAwake)
             assertion.releaseSucceeds = true
-            state.setModuleEnabled(.tools, enabled: false)
+            manager.retryStopFromSettings()
             XCTAssertFalse(state.toolsEnabled || manager.isEnabled || manager.isKeepingAwake || state.isKeepAwakeActive)
         }
     }
@@ -180,10 +186,12 @@ final class ToolsTests: XCTestCase {
     }
 
     func testCountdownNeverExceedsFiveCharactersAndOmitsSecondsForLongSessions() {
-        XCTAssertEqual(ToolsManager.countdownText(3600), "1:00")
-        XCTAssertEqual(ToolsManager.countdownText(7200), "2:00")
-        XCTAssertEqual(ToolsManager.countdownText(3601), "1:01")
-        XCTAssertEqual(ToolsManager.countdownText(86400), "24:00")
+        XCTAssertEqual(ToolsManager.countdownText(3600), "1h")
+        XCTAssertEqual(ToolsManager.countdownText(7200), "2h")
+        XCTAssertEqual(ToolsManager.countdownText(3601), "1h01")
+        XCTAssertEqual(ToolsManager.countdownText(86400), "24h")
+        XCTAssertEqual(ToolsManager.countdownText(3599), "59:59")
+        XCTAssertEqual(ToolsManager.countdownText(8100), "2h15")
         XCTAssertEqual(ToolsManager.countdownText(1799.2), "30:00")
         XCTAssertEqual(ToolsManager.countdownText(0.1), "00:01")
         XCTAssertEqual(ToolsManager.countdownText(-1), "00:00")
@@ -216,6 +224,12 @@ final class ToolsTests: XCTestCase {
             XCTAssertEqual(draft.minutes(in: locale), 1440)
             draft.text = "invalid"
             XCTAssertEqual(draft.minutes(in: locale), 90)
+            for value in ["", "-4", "0", "1.2", "1,800", "invalid"] {
+                draft.text = value
+                XCTAssertFalse(draft.isValid(in: locale), value)
+            }
+            draft.setMinutes(1440, locale: locale)
+            XCTAssertTrue(draft.isValid(in: locale))
             draft.setMinutes(38, locale: locale)
             XCTAssertEqual(state.keepAwakeCustomMinutes, 90)
             XCTAssertEqual(state.keepAwakeDuration, .thirtyMinutes)
@@ -540,7 +554,24 @@ final class ToolsTests: XCTestCase {
                     snapshot.cacheDisplay(in: snapshot.bounds, to: bitmap)
                     try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                         .write(to: root.appendingPathComponent("\(language)-\(variant).png"))
-                    if !locked {
+                    if locked {
+                        for held in [false, true] {
+                            if held {
+                                keyboard.hasPressedKeys = true
+                                manager.endCleaning()
+                            }
+                            let short = NSHostingView(rootView: page.frame(height: 48))
+                            window.contentView = short
+                            window.setContentSize(NSSize(width: contentWidth, height: 48))
+                            short.layoutSubtreeIfNeeded()
+                            await NativeUI.drainMainQueue()
+                            let button = try NativeUI.frame(in: short, id: "keyboard-cleaning-end")
+                            XCTAssertTrue(window.frame.insetBy(dx: -1, dy: -1).contains(button))
+                            XCTAssertGreaterThan(button.height, 20)
+                        }
+                        keyboard.hasPressedKeys = false
+                        manager.checkCleaningHealth()
+                    } else {
                         if variant != "forever" {
                             @MainActor func pickerFrame() throws -> CGRect {
                                 let popup = NativeUI.elements(in: snapshot).first { $0.accessibilityRole?() == .popUpButton }

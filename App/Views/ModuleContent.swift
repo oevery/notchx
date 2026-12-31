@@ -30,7 +30,11 @@ struct ModuleContent: View {
             if full { AgentFullExpandedView() }
             else { IslandReadingArea(alignment: .center) { AgentExpandedView() } }
         case .builtIn(.tools):
-            IslandReadingArea(alignment: full ? .top : .center) { ToolsView() }
+            if appState.isKeyboardCleaningActive {
+                ToolsView()
+            } else {
+                IslandReadingArea(alignment: full ? .top : .center) { ToolsView() }
+            }
         case .builtIn(.nowPlaying):
             IslandReadingArea(alignment: .center) { NowPlayingExpandedView() }
         case .builtIn(.connectivity):

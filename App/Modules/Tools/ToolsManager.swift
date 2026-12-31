@@ -25,7 +25,7 @@ enum KeepAwakeDuration: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .custom: return L10n.text("Custom")
-        case .forever: return L10n.text("Forever")
+        case .forever: return L10n.text("Until turned off")
         case .sixtyMinutes: return L10n.text("1 hour")
         case .twoHours: return L10n.text("2 hours")
         default: return L10n.format("%d min", rawValue / 60)
@@ -42,6 +42,7 @@ final class ToolsManager: ObservableObject {
     @Published private(set) var awakeError: String?
     @Published private(set) var cleaningError: String?
     private(set) var isEnabled = false
+    private(set) var pendingDisable = false
     private var awakeDeadline: TimeInterval?
     private var awakeExpiry: DispatchWorkItem?
     private let assertion: KeepAwakeAsserting
@@ -67,6 +68,7 @@ final class ToolsManager: ObservableObject {
     func setEnabled(_ enabled: Bool) -> Bool {
         guard isEnabled != enabled else { return true }
         if !enabled {
+            pendingDisable = true
             stopKeepingAwake()
             finishCleaning()
             stopObservingSystem()
@@ -80,9 +82,16 @@ final class ToolsManager: ObservableObject {
     }
 
     var hasKeyboardAccess: Bool { keyboard.hasAccessibility }
+
+    func refreshKeyboardAccess() {
+        if cleaningState.isBlocking { checkCleaningHealth() }
+        else { objectWillChange.send() }
+    }
+
     var awakeRemaining: TimeInterval { awakeDeadline.map { max(0, $0 - uptime()) } ?? 0 }
     var isAwakeIndefinite: Bool { isKeepingAwake && awakeDeadline == nil }
     var awakeRemainingDescription: String {
+        if isKeepingAwake && awakeError != nil { return L10n.text("Still active") }
         if isAwakeIndefinite { return L10n.text("Until turned off") }
         if awakeRemaining >= 3600 {
             let minutes = Int(ceil(awakeRemaining / 60))
@@ -95,7 +104,8 @@ final class ToolsManager: ObservableObject {
         let remaining = min(86_400, max(0, remaining))
         if remaining >= 3600 {
             let minutes = Int(ceil(remaining / 60))
-            return String(format: "%d:%02d", minutes / 60, minutes % 60)
+            let hours = minutes / 60
+            return minutes % 60 == 0 ? "\(hours)h" : String(format: "%dh%02d", hours, minutes % 60)
         }
         let seconds = Int(ceil(remaining))
         return String(format: "%02d:%02d", seconds / 60, seconds % 60)
@@ -116,15 +126,26 @@ final class ToolsManager: ObservableObject {
 
     func stopKeepingAwake() {
         guard assertion.release() else {
-            awakeError = L10n.text("Could not turn off Keep Awake. Try again.")
+            awakeError = awakeDeadline != nil && awakeRemaining == 0
+                ? L10n.text("Keep Awake could not stop when the timer ended.")
+                : L10n.text("Could not turn off Keep Awake. Try again.")
             return
         }
         awakeError = nil
+        pendingDisable = false
         awakeExpiry?.cancel()
         awakeExpiry = nil
         awakeDeadline = nil
         isKeepingAwake = false
         appState().setKeepAwakeActive(false)
+    }
+
+    func retryStopFromSettings() {
+        if pendingDisable {
+            appState().setModuleEnabled(.tools, enabled: false)
+        } else {
+            stopKeepingAwake()
+        }
     }
 
     func checkAwakeExpiry() {

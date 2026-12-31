@@ -21,35 +21,18 @@ struct TeleprompterCompactView: View {
     }
 
     private var iconName: String {
-        if speech.error != nil { return "exclamationmark.triangle.fill" }
+        if speech.error != nil && !manager.isCountingDown { return "exclamationmark.triangle.fill" }
         return manager.listeningMode.iconName
     }
 
     private var label: String {
         guard manager.hasScript else { return L10n.text("No script") }
+        if let seconds = manager.countdownValue { return String(seconds) }
         if let error = speech.error, manager.listeningMode == .wordTracking {
             return error
         }
-        if manager.isPlaying, manager.listeningMode == .wordTracking {
-            guard speech.isListening else { return L10n.text("Starting") }
-            if !speech.lastSpokenText.isEmpty {
-                return "\(diagnosticLabel) · \(speech.lastSpokenText.prefix(12))"
-            }
-            return speech.inputLevel > 0.006
-                ? L10n.format("Listening · %@", diagnosticLabel)
-                : L10n.format("Waiting · %@", diagnosticLabel)
-        }
+        if manager.listeningMode == .wordTracking { return manager.trackingStatus }
         if manager.isPlaying { return L10n.format("Playing · %d%%", Int(manager.readingProgress * 100)) }
         return manager.listeningMode.label
-    }
-
-    private var diagnosticLabel: String {
-        speech.matchConfidenceLabel.isEmpty ? progressLabel : speech.matchConfidenceLabel
-    }
-
-    private var progressLabel: String {
-        let total = max(manager.wordTrackingDisplayText.count, 1)
-        let clamped = min(max(speech.recognizedCharCount, 0), total)
-        return "\(Int((Double(clamped) / Double(total)) * 100))%"
     }
 }

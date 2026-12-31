@@ -78,7 +78,6 @@ final class TeleprompterEditorTests: XCTestCase {
                 let more = try await NativeUI.waitForElement(in: host, id: "data-annotation-id=teleprompter-more-control")
                 XCTAssertEqual(more.accessibilityPerformPress?(), true)
                 let popover = try await NativeUI.window(containing: "teleprompter-reading-options-title")
-                defer { popover.close() }
                 XCTAssertTrue(state.isControlInteractionActive)
                 let edit = try XCTUnwrap(NativeUI.find(in: host, id: "data-annotation-id=teleprompter-edit-script-button"))
                 XCTAssertEqual(edit.accessibilityPerformPress?(), true)
@@ -115,7 +114,20 @@ final class TeleprompterEditorTests: XCTestCase {
                 controller.window?.contentView.flatMap { NativeUI.nativeViews(in: $0).compactMap { $0 as? NSTextView }.first }?.string == draft
             }
             let reopened = try XCTUnwrap(controller.window?.contentView)
-            XCTAssertEqual(NativeUI.nativeViews(in: reopened).compactMap { $0 as? NSTextView }.first?.string, draft)
+            let editor = try XCTUnwrap(NativeUI.nativeViews(in: reopened).compactMap { $0 as? NSTextView }.first)
+            XCTAssertEqual(editor.string, draft)
+            let clear = try await NativeUI.waitForElement(in: reopened, id: "teleprompter-clear-draft")
+            XCTAssertEqual(clear.accessibilityPerformPress?(), true)
+            try await NativeUI.waitFor("empty draft is separate", in: reopened) {
+                manager.sessionStore.draft == "" && editor.string.isEmpty
+            }
+            XCTAssertEqual(manager.scriptText, "Applied script")
+            let undo = try XCTUnwrap(editor.undoManager)
+            XCTAssertTrue(undo.canUndo)
+            undo.undo()
+            try await NativeUI.waitFor("undo restores cleared text", in: reopened) {
+                manager.sessionStore.draft == draft && editor.string == draft
+            }
             let done = try XCTUnwrap(NativeUI.elements(in: reopened).first { $0.accessibilityIdentifier?() == "data-annotation-id=teleprompter-editor-done-control" })
             XCTAssertEqual(done.accessibilityPerformPress?(), true)
             try await NativeUI.waitFor("editor closed") { controller.window == nil }
@@ -194,8 +206,28 @@ final class TeleprompterEditorTests: XCTestCase {
             let content = try XCTUnwrap(window.contentView)
             let textView = try XCTUnwrap(NativeUI.nativeViews(in: content).compactMap { $0 as? NSTextView }.first)
             let draft = "Retained draft across activation"
+            // Direct insertText and AXPress run inside a single XCTest event. Give
+            // the synthetic typing its own group, as separate user events would.
+            let undo = try XCTUnwrap(textView.undoManager)
+            let groupsByEvent = undo.groupsByEvent
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
             textView.insertText(draft, replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
+            textView.breakUndoCoalescing()
+            undo.endUndoGrouping()
+            undo.groupsByEvent = groupsByEvent
             try await NativeUI.waitFor("draft saved") { manager.sessionStore.draft == draft }
+            let clear = try await NativeUI.waitForElement(in: content, id: "teleprompter-clear-draft")
+            XCTAssertEqual(clear.accessibilityPerformPress?(), true)
+            try await NativeUI.waitFor("draft cleared", in: content) {
+                manager.sessionStore.draft == "" && textView.string.isEmpty
+            }
+            undo.undo()
+            try await NativeUI.waitFor("undo retains the previous edit", in: content) {
+                manager.sessionStore.draft == draft && textView.string == draft
+            }
+            XCTAssertTrue(undo.canUndo)
+            XCTAssertTrue(undo.canRedo)
             let old = try XCTUnwrap(state.presentationHandoffs.values.first(where: { $0.module == .teleprompter }))
             state.lockFullExpandedInPlace = false
             state.presentFullExpandedModule(.teleprompter)

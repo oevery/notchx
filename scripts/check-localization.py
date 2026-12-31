@@ -224,7 +224,9 @@ class IslandPresentationTests(unittest.TestCase):
                 'No calendars selected', 'Allow calendar access to see your schedule.', 'Untitled'},
             'Views/FullExpandedView.swift': {'Unlock island', 'Lock island open'},
             'Modules/Teleprompter/TeleprompterCompactView.swift': {
-                'No script', 'Starting', 'Playing · %d%%', 'Listening · %@', 'Waiting · %@'},
+                'No script', 'Playing · %d%%'},
+            'Modules/Teleprompter/TeleprompterManager.swift': {
+                'Starting', 'Following', 'Waiting for voice', 'Off script', 'Cancel countdown'},
             'Modules/Shelf/ShelfViews.swift': {'Unpin', 'Pin'},
             'Modules/Connectivity/ConnectivityExpandedView.swift': {
                 'Battery %d%%', 'Bluetooth device', 'Wi-Fi and Bluetooth are idle'},
@@ -239,7 +241,9 @@ class IslandPresentationTests(unittest.TestCase):
     def test_user_content_and_provider_messages_remain_verbatim(self):
         teleprompter = self.source('Modules/Teleprompter/TeleprompterCompactView.swift')
         self.assertIn('return error', teleprompter)
-        self.assertIn('speech.lastSpokenText.prefix(12)', teleprompter)
+        options = self.source('Modules/Teleprompter/TeleprompterToolbar.swift')
+        self.assertIn('String(speech.lastSpokenText.suffix(36))', options)
+        self.assertNotIn('L10n.text(speech.lastSpokenText)', options)
         self.assertNotIn('L10n.text(error)', teleprompter)
         shelf = self.source('Modules/Shelf/ShelfViews.swift')
         for value in ('latest.displayName', 'item.displayName', 'item.subtitle'):

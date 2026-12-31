@@ -7,6 +7,7 @@ struct ToolsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
     @Environment(\.basicControlSize) private var controlSize
+    @State private var narrow = false
     @State private var durationEdit: KeepAwakeDurationDraft?
     @State private var durationTrigger: DurationTrigger = .menu
     @State private var menuFocusRequest: UUID?
@@ -21,6 +22,9 @@ struct ToolsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .islandTransientInteraction(isPresented: Binding(get: { durationEdit != nil },
             set: { if !$0 { discardDurationEdit() } }), module: .tools)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            manager.refreshKeyboardAccess()
+        }
         .onChange(of: manager.cleaningState) { _, state in
             if state.isBlocking { discardDurationEdit() }
         }
@@ -39,19 +43,41 @@ struct ToolsView: View {
             HStack(spacing: 12) {
                 toolIcon("cup.and.saucer.fill", color: .orange)
                 VStack(alignment: .leading, spacing: 6) {
-                    IslandSectionHeading(title: Text("Keep Awake"))
-                        .accessibilityIdentifier("tools-awake-title")
                     HStack(spacing: 8) {
+                        IslandSectionHeading(title: Text("Keep Awake"))
+                            .accessibilityIdentifier("tools-awake-title")
+                        if let durationEdit {
+                            let valid = durationEdit.isValid(in: locale)
+                            Text(valid ? L10n.text("1–1440 minutes") : L10n.text("Enter 1–1440 whole minutes."))
+                                .font(.caption)
+                                .foregroundStyle(valid ? Color.secondary : Color.orange)
+                        }
+                    }
+                    let layout = narrow && !manager.isKeepingAwake && (durationEdit != nil || appState.keepAwakeDuration == .custom)
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
                         if manager.isKeepingAwake {
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
                                 Text(manager.awakeRemainingDescription)
                                     .font(IslandTypography.time).foregroundStyle(IslandPalette.secondary)
+                                    .monospacedDigit().layoutPriority(1)
+                                if !manager.isAwakeIndefinite && manager.awakeError == nil {
+                                    let end = context.date.addingTimeInterval(manager.awakeRemaining)
+                                    ViewThatFits(in: .horizontal) {
+                                        Text(L10n.format("Ends around %@", end.formatted(date: .omitted, time: .shortened)))
+                                            .font(.caption).foregroundStyle(.secondary).fixedSize()
+                                        EmptyView()
+                                    }
+                                }
                             }
                         } else {
-                            durationControls
+                            HStack(spacing: 8) { durationControls }.fixedSize()
                         }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 8) { awakeActions }.fixedSize()
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            HStack(spacing: 8) { awakeActions }.fixedSize()
+                        }
                     }
                     .frame(minHeight: controlSize.islandHeight)
                 }
@@ -64,7 +90,8 @@ struct ToolsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     IslandSectionHeading(title: Text("Keyboard Cleaning"))
                         .accessibilityIdentifier("tools-cleaning-title")
-                    Text("Lock the keyboard until you click End Cleaning.")
+                    Text(manager.hasKeyboardAccess ? L10n.text("Use the mouse to end cleaning. No time limit.")
+                                                   : L10n.text("Required to lock keyboard input."))
                         .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
@@ -90,6 +117,7 @@ struct ToolsView: View {
             if let error = manager.cleaningError { errorText(error) }
         }
         .padding(.top, 4)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 460 } action: { narrow = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tools-content")
     }
@@ -125,7 +153,7 @@ struct ToolsView: View {
     @ViewBuilder
     private var awakeActions: some View {
         if manager.isKeepingAwake {
-            Button(L10n.text("Turn Off")) { manager.stopKeepingAwake() }
+            Button(manager.awakeError == nil ? L10n.text("Turn Off") : L10n.text("Retry turning off")) { manager.stopKeepingAwake() }
                 .buttonStyle(IslandButtonStyle(.secondary))
                 .accessibilityIdentifier("keep-awake-stop")
         } else if durationEdit != nil {
@@ -134,10 +162,10 @@ struct ToolsView: View {
                 .accessibilityIdentifier("keep-awake-custom-cancel")
             Button(L10n.text("Done")) { finishDurationEdit(save: true) }
                 .buttonStyle(IslandButtonStyle(.primary))
+                .disabled(durationEdit?.isValid(in: locale) != true)
                 .accessibilityIdentifier("keep-awake-custom-done")
         } else {
-            Button(L10n.text("Turn On")) {
-                NSApp.keyWindow?.makeFirstResponder(nil)
+            Button(manager.awakeError == nil ? L10n.text("Turn On") : L10n.text("Retry")) {
                 manager.startKeepingAwake(for: appState.keepAwakeDuration)
             }
             .buttonStyle(IslandButtonStyle(.primary))
@@ -173,6 +201,12 @@ struct ToolsView: View {
 
     private func beginDurationEdit(from trigger: DurationTrigger) {
         guard durationEdit == nil, !manager.isKeepingAwake, !manager.cleaningState.isBlocking else { return }
+        // Resign before SwiftUI disables the focused menu during the layout pass.
+        if let window = NSApp.keyWindow as? IslandPanel,
+           let menu = window.firstResponder as? NSPopUpButton,
+           menu.accessibilityIdentifier() == "keep-awake-duration" {
+            window.makeFirstResponder(nil)
+        }
         durationTrigger = trigger
         durationEdit = KeepAwakeDurationDraft(minutes: appState.keepAwakeCustomMinutes, locale: locale)
     }
@@ -180,6 +214,7 @@ struct ToolsView: View {
     private func finishDurationEdit(save: Bool) {
         guard let durationEdit else { return }
         if save {
+            guard durationEdit.isValid(in: locale) else { return }
             durationEdit.confirm(in: appState, locale: locale)
         }
         self.durationEdit = nil
@@ -202,22 +237,41 @@ struct ToolsView: View {
     }
 
     private var cleaningContent: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "keyboard.badge.ellipsis")
-                .font(.system(size: 28)).foregroundStyle(.cyan)
-            Text("Keyboard Locked").font(.headline).foregroundStyle(IslandPalette.primary)
-            Text(manager.cleaningState == .releasing
-                 ? L10n.text("Release all keys to finish cleaning.")
-                 : L10n.text("Clean your keyboard. Click below when you are done."))
-                .font(.callout).foregroundStyle(IslandPalette.secondary).multilineTextAlignment(.center)
-            Button(L10n.text("End Cleaning")) { manager.endCleaning() }
-                .buttonStyle(IslandButtonStyle(.primary))
-                .disabled(manager.cleaningState == .releasing)
-                .accessibilityIdentifier("keyboard-cleaning-end")
+        let releasing = manager.cleaningState == .releasing
+        let title = releasing ? L10n.text("Release all keys to finish cleaning.") : L10n.text("Keyboard Locked")
+        return ViewThatFits(in: .vertical) {
+            VStack(spacing: 10) {
+                Image(systemName: "keyboard.badge.ellipsis")
+                    .font(.system(size: 28)).foregroundStyle(.cyan).accessibilityHidden(true)
+                Text(title).font(.headline)
+                Text(releasing ? L10n.text("Input resumes automatically when all keys are released.")
+                               : L10n.text("Clean your keyboard. Click below when you are done."))
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                endCleaningButton
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                endCleaningButton
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            endCleaningButton
         }
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("keyboard-cleaning-locked")
+    }
+
+    private var endCleaningButton: some View {
+        let releasing = manager.cleaningState == .releasing
+        return Button(releasing ? L10n.text("Waiting for key release…") : L10n.text("End Cleaning")) {
+            manager.endCleaning()
+        }
+        .buttonStyle(IslandButtonStyle(.primary))
+        .fixedSize()
+        .disabled(releasing)
+        .accessibilityIdentifier("keyboard-cleaning-end")
     }
 
     private func errorText(_ error: String) -> some View {
@@ -233,6 +287,12 @@ struct KeepAwakeDurationDraft {
     init(minutes: Double, locale: Locale) {
         originalMinutes = minutes
         text = minutes.formatted(.number.locale(locale))
+    }
+
+    func isValid(in locale: Locale) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let number = try? Double(value, format: .number.locale(locale), lenient: false) else { return false }
+        return KeepAwakeDuration.customMinutesRange.contains(number) && number.rounded() == number
     }
 
     func minutes(in locale: Locale) -> Double {
@@ -281,7 +341,13 @@ struct KeepAwakeCompactCountdown: View {
     @ObservedObject var manager = ToolsManager.shared
     var body: some View {
         Group {
-            if manager.isAwakeIndefinite { countdownButton(remaining: nil) }
+            if let error = manager.awakeError, manager.isKeepingAwake {
+                Button { appState.activateIslandEntry(tapped: .tools) } label: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(error).help(error)
+            } else if manager.isAwakeIndefinite { countdownButton(remaining: nil) }
             else {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in countdownButton(remaining: manager.awakeRemaining) }
             }
@@ -310,7 +376,7 @@ struct KeepAwakeCountdownLabel: View {
                         : L10n.format("%@ remaining", ToolsManager.countdownText(remaining)))
             } else {
                 Image(systemName: "infinity").font(.system(size: 15, weight: .medium))
-                    .accessibilityLabel(L10n.text("Forever"))
+                    .accessibilityLabel(L10n.text("Until turned off"))
             }
         }
         .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)

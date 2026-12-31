@@ -20,6 +20,7 @@ struct TeleprompterSeekRequest: Equatable {
     let id = UUID()
     let displayOffset: Int
     var progress: Double? = nil
+    var paragraphFraction: Double? = nil
 }
 
 enum TeleprompterKeyboardAction: Equatable {

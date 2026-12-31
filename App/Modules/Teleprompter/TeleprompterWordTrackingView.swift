@@ -115,6 +115,7 @@ struct TeleprompterLinePosition: Equatable {
 }
 
 struct TeleprompterWordTrackingTextView: View {
+    @Environment(\.islandMotion) private var motion
     let containerHeight: CGFloat
 
     @ObservedObject private var manager: TeleprompterManager
@@ -145,11 +146,11 @@ struct TeleprompterWordTrackingTextView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.width * min(1, max(0.5, manager.columnWidth))
+            let width = max(1, geo.size.width - (manager.showsReadingGuide ? 24 : 0)) * manager.columnWidth
             highlightedText(width: width)
                 .offset(y: -lineAnchoredOffset)
                 .frame(width: geo.size.width, alignment: .top)
-                .animation(.easeOut(duration: 0.22), value: activeLinePosition.index)
+                .animation(motion.reduced ? nil : .easeOut(duration: 0.22), value: activeLinePosition.index)
                 .onAppear {
                     appliedNudge = manager.scrollNudge
                     syncLinePosition(width: width, force: true)
