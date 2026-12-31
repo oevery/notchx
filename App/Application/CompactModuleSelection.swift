@@ -3,8 +3,8 @@ struct ActivityFacts: Equatable {
     let hasMedia: Bool
     let playing: Bool
     let retainedPlayback: Bool
-    let runningSessionCount: Int
-    let waitingSessionCount: Int
+    let agentRequestCount: Int
+    let agentAlertCount: Int
 
     @MainActor
     init(music: NowPlayingManager?, agent: AgentManager?) {
@@ -12,10 +12,8 @@ struct ActivityFacts: Equatable {
         let eligible = music?.isEligibleForCompactPresentation == true
         playing = eligible && music?.isPlaying == true
         retainedPlayback = eligible && !playing
-        waitingSessionCount = agent?.attentionCount ?? 0
-        runningSessionCount = agent.map { manager in
-            manager.groups.count { manager.interaction.liveSessionIDs.contains($0.id) && $0.status == .running }
-        } ?? 0
+        agentAlertCount = agent?.attentionCount ?? 0
+        agentRequestCount = agent?.activity?.requests ?? 0
     }
 }
 

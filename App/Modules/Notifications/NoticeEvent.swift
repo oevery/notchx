@@ -29,7 +29,7 @@ struct NoticePreferences: Codable {
     var delivery: [String: NoticeDelivery] = [:]
 
     func delivery(for kind: NoticeEvent.Kind) -> NoticeDelivery {
-        delivery[kind.rawValue] ?? (kind == .completed ? .history : .automatic)
+        delivery[kind.rawValue] ?? (kind == .completed || kind == .interrupted ? .history : .automatic)
     }
 
     static func read(_ store: UserDefaults) -> Self {
@@ -52,11 +52,11 @@ enum NoticeCategory: CaseIterable {
 
 struct NoticeEvent: Identifiable {
     enum Kind: String, CaseIterable {
-        case approval, input, completed, failed, automation, engine, calendar, battery, awake
+        case approval, input, completed, interrupted, automation, engine, calendar, battery, awake
 
         var category: NoticeCategory {
             switch self {
-            case .approval, .input, .completed, .failed: .agent
+            case .approval, .input, .completed, .interrupted: .agent
             case .automation, .engine: .automation
             default: .notch
             }
@@ -65,9 +65,9 @@ struct NoticeEvent: Identifiable {
         var title: String {
             switch self {
             case .approval: L10n.text("Approval requested")
-            case .input: L10n.text("Your reply is needed")
+            case .input: L10n.text("Agent notification")
             case .completed: L10n.text("Turn finished")
-            case .failed: L10n.text("Turn failed")
+            case .interrupted: L10n.text("Turn interrupted")
             case .automation: L10n.text("Automation action failed")
             case .engine: L10n.text("Automation unavailable")
             case .calendar: L10n.text("Calendar reminder")
@@ -82,20 +82,18 @@ struct NoticeEvent: Identifiable {
             case .battery: "battery.25percent"
             case .awake: "timer"
             case .automation, .engine: "bolt.trianglebadge.exclamationmark"
-            default: "terminal"
+            default: ModuleType.agent.iconName
             }
         }
     }
 
     enum Action: Hashable {
-        case session(AgentSessionID)
-        case approval(AgentApproval.ID, AgentSessionID, String)
-        case input(AgentSessionID, String, String?)
+        case session(AgentSession)
         case reminder(CalendarEventSnapshot.ID)
         case module(ModuleType)
         case automation
 
-        @MainActor func open(in state: AppState) -> Bool {
+        @MainActor func open(in state: AppState, navigator: AgentNavigator) -> Bool {
             switch self {
             case .module(let module):
                 guard state.isModuleEnabled(module) else { return false }
@@ -107,23 +105,8 @@ struct NoticeEvent: Identifiable {
                 guard state.calendarEnabled, state.calendarManager.reminderEvent?.id == id,
                       state.calendarManager.focusReminder() else { return false }
                 state.presentFullExpandedModule(.calendar)
-            case .session(let id), .approval(_, let id, _), .input(let id, _, _):
-                guard state.agentEnabled else { return false }
-                let manager = AgentManager.shared
-                guard manager.connection == .connected, manager.interaction.liveSessionIDs.contains(id) else { return false }
-                if case .approval(let request, _, let turn) = self {
-                    guard manager.activeSession(id, turn: turn) != nil, manager.interaction.approvals.contains(where: {
-                        $0.id == request && $0.sessionID == id && $0.turnID == turn && $0.expiresAt > Date()
-                    }) else { return false }
-                    manager.showApproval(request)
-                } else {
-                    guard let group = manager.groups.first(where: { $0.id == id }) else { return false }
-                    if case .input(_, let request, let turn) = self {
-                        guard group.root.runID == turn, manager.activeInputID(for: group) == request else { return false }
-                    }
-                    manager.selectSession(id)
-                }
-                state.presentFullExpandedModule(.agent)
+            case .session(let target):
+                return navigator.openSession(target, in: state)
             }
             return true
         }
@@ -134,8 +117,9 @@ struct NoticeEvent: Identifiable {
     let action: Action
     let timestamp: Date
     let detail: String
+    var onOpened: (@MainActor () -> Void)?
     var category: NoticeCategory { kind.category }
-    var urgent: Bool { kind == .approval || kind == .input || kind == .failed || kind == .engine }
+    var urgent: Bool { kind == .approval || kind == .input || kind == .engine }
 }
 
 struct NoticePreview {
@@ -145,11 +129,13 @@ struct NoticePreview {
     let body: String
     let icon: String
     let timestamp: Date
+    let session: AgentSession?
     let urgent: Bool
 
     init(_ event: NoticeEvent, showDetails: Bool) {
+        if showDetails, case .session(let target) = event.action { session = target } else { session = nil }
         id = event.id
-        source = event.category.title
+        source = session?.name ?? event.category.title
         title = showDetails ? event.kind.title : source
         body = showDetails ? event.detail : L10n.text("Preview hidden")
         icon = showDetails ? event.kind.icon : "bell.fill"

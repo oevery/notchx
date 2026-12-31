@@ -20,7 +20,7 @@
 
 ## Agent 品牌标识
 
-Codex 与 Claude Code 标识来自 [theSVG](https://thesvg.org)，仅用于识别对应应用，权利归各自所有者，不主张商标权或获得背书。资产来源见 [AgentBrandAssets.md](Licenses/AgentBrandAssets.md)。基础界面操作使用系统 SF Symbols。
+智能体内置标识取自或改编自 Magpie，仅用于识别对应应用，权利归各自所有者，不主张商标权或获得背书。基础界面操作使用系统 SF Symbols。详见[品牌标识来源](Licenses/AgentBrandAssets.md)与 [Magpie 许可原文](Licenses/Magpie-MIT.txt)。
 
 ## 设计参考
 

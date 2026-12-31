@@ -4,7 +4,7 @@ import Darwin
 /// Shared bounded Unix-socket I/O. The bridge has no polling loop while idle;
 /// poll() sleeps in the kernel and every operation has one monotonic deadline.
 enum AgentUnixSocket {
-    static var defaultPath: String { "/tmp/notchx-agent-\(getuid())/hook.sock" }
+    static var defaultPath: String { "/tmp/notchx-agent-\(getuid())/magpie.sock" }
 
     static func address(_ path: String) throws -> sockaddr_un {
         var address = sockaddr_un()
@@ -68,7 +68,7 @@ enum AgentUnixSocket {
         }
     }
 
-    static func exchange(_ envelope: AgentHookEnvelope, path: String, timeout: TimeInterval) throws -> AgentHookReply {
+    static func send(_ envelope: AgentHookEnvelope, path: String) throws {
         guard ownedSocket(path) else { throw AgentHookWireError.unavailable }
         let fd = try descriptor()
         defer { close(fd) }
@@ -78,7 +78,7 @@ enum AgentUnixSocket {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.4
         if connected != 0 {
             guard errno == EINPROGRESS else { throw AgentHookWireError.unavailable }
             try wait(fd, events: Int16(POLLOUT), until: min(deadline, ProcessInfo.processInfo.systemUptime + 0.25))
@@ -90,21 +90,6 @@ enum AgentUnixSocket {
         var message = try JSONEncoder().encode(envelope)
         guard message.count <= AgentHookEnvelope.maximumBytes else { throw AgentHookWireError.invalidMessage }
         message.append(10)
-        try write(message, to: fd, until: min(deadline, ProcessInfo.processInfo.systemUptime + 0.5))
-        var response = Data()
-        while response.count <= 4096 {
-            try wait(fd, events: Int16(POLLIN), until: deadline)
-            var bytes = [UInt8](repeating: 0, count: 1024)
-            let count = read(fd, &bytes, bytes.count)
-            if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
-            guard count > 0 else { throw AgentHookWireError.unavailable }
-            response.append(contentsOf: bytes.prefix(count))
-            if let end = response.firstIndex(of: 10) {
-                let reply = try JSONDecoder().decode(AgentHookReply.self, from: response.prefix(upTo: end))
-                guard reply.id == envelope.id else { throw AgentHookWireError.invalidMessage }
-                return reply
-            }
-        }
-        throw AgentHookWireError.invalidMessage
+        try write(message, to: fd, until: deadline)
     }
 }

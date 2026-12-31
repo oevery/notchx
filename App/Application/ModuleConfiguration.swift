@@ -54,7 +54,7 @@ enum ModuleType: String, CaseIterable, Identifiable {
         case .teleprompter:
             return Definition("Teleprompter", "scroll", TeleprompterManager.self, settingsSymbol: "text.alignleft", enabledByDefault: false)
         case .agent:
-            return Definition("Agent", "terminal", AgentManager.self, enabledByDefault: false, sideSlots: true)
+            return Definition("Agent", "sparkles", AgentManager.self, enabledByDefault: false, sideSlots: true)
         case .tools:
             return Definition("Tools", "wrench.and.screwdriver", ToolsManager.self, sideSlots: true)
         }

@@ -1,662 +1,407 @@
-import Combine
-import Foundation
-import SwiftUI
 import XCTest
 @testable import NotchX
 
-@MainActor
-private final class AgentMessageFixtureSource: AgentInteractiveSource {
-    var receive: (@MainActor (AgentSourceUpdate) -> Void)?
-    var messages: [AgentMessageRequest] = []
-    var pending: CheckedContinuation<AgentMessageDelivery, Never>?
-    var completesImmediately = false
-    func send(_ request: AgentMessageRequest) async -> AgentMessageDelivery {
-        messages.append(request)
-        if completesImmediately { return .accepted }
-        return await withCheckedContinuation { pending = $0 }
+private final class MagpieFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let reply: String
+        switch url.path {
+        case "/api/hello":
+            reply = #"{"name":"magpie"}"#
+        case "/v1/magpie/concurrency":
+            reply = """
+            {"requests":4,"waiting":0,"active":[
+              {"id":6,"agent":"codex","session":"alias","model":"group/auto-gpt-6-3-astra","route":601,"ms":114184},
+              {"id":7,"agent":"codex","session":"alias","model":"other","effort":"high","ms":50},
+              {"id":8,"agent":"codex","session":"other","model":"auto","ms":13},
+              {"id":9,"agent":"codex","session":"other","model":"auto","ms":15}
+            ]}
+            """
+        case "/v1/magpie/route":
+            switch url.query {
+            case "id=601":
+                reply = #"{"route":{"id":601,"asked":"group/auto-gpt-6-3-astra","asked_effort":"high","effort":"high","served":"first","done":false}}"#
+            case "id=602":
+                reply = #"{"route":{"id":602,"asked":"group/auto-gpt-6-3-astra","effort":"high","served":"second","done":false}}"#
+            case "id=501":
+                reply = #"{"route":{"id":501,"asked":"group/auto-gpt-6-3-astra","effort":"medium","served":"gpt-6.3-astra","done":true}}"#
+            default:
+                reply = #"{"route":{"id":999,"asked":"group/wrong","effort":"low","done":true}}"#
+            }
+        case "/v1/magpie/usage/requests":
+            XCTAssertEqual(url.query, "period=today&limit=200")
+            reply = """
+            {"calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12,"cache_hit_rate":0.5,
+             "agents":[{"id":"codex","name":"Codex","icon":"codex-color"},
+                       {"id":"future-cli","name":"New Agent","icon":"commandcode"}],
+             "series":[{"label":"08","calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12}],
+             "by":{"model":[{"id":"group/auto","calls":2,"input":1024,"output":64,"cache_read":2000,"cache_write":12}]},
+             "rows":[
+              {"agent":"codex","session":"alias","native_session":"ed5ac045-635e-4937-826b-bfa482d135c7","session_role":"main",
+               "t":"2026-12-31T12:00:00.650+08:00","route_id":501,"model":"gpt-6.3-astra","effort":"medium","served":"gpt-6.3-astra"},
+              {"agent":"codex","session":"ed5ac045-635e-4937-826b-bfa482d135c7","session_role":"unknown"},
+              {"agent":"codex","session":"other","native_session":"f737d84c-4883-462f-ae20-43412635c192","session_role":"unknown"}
+            ]}
+            """
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                              headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(reply.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
-    func finish(_ delivery: AgentMessageDelivery) { pending?.resume(returning: delivery); pending = nil }
-    func start(receive: @escaping @MainActor (AgentSourceUpdate) -> Void) { self.receive = receive; receive(.connection(.connected)) }
-    func stop() { receive = nil }
-    func respond(id: String, decision: AgentHookDecision) {}
 
-}
-
-@MainActor
-struct AgentMeasuredViewport: View {
-    @ObservedObject var state: AppState
-    @ObservedObject var viewport: IslandViewport
-    let manager: AgentManager
-
-    var measuredHeight: CGFloat? { viewport.layout(for: state).readingSize?.height }
-
-    var body: some View {
-        AgentFullExpandedView(manager: manager)
-            .modifier(IslandPageLayout(layout: viewport.layout(for: state)))
-            .environmentObject(viewport).environmentObject(state).notchXLocalized()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
+    override func stopLoading() {}
 }
 
 @MainActor
 final class AgentExperienceTests: XCTestCase {
-    func testComposerModesAndDraftsStayWithOriginalSessions() async throws {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { source.finish(.failed); manager.setEnabled(false) }
-        publish(a, source: source); publish(b, source: source, status: .completed)
-        source.receive?(.interaction(AgentInteractionSnapshot(primaryChannels: [a: .desktop, b: .daemon],
-            primaryCapabilities: [a: [.steer, .queue], b: [.send]])))
-        manager.setMessageDraft("literal $(text) 第二行\n", for: a)
-        manager.setMessageDraft("another draft", for: b)
-        XCTAssertEqual(manager.messageMode(for: a), .steer); XCTAssertEqual(manager.messageMode(for: b), .send)
-        XCTAssertFalse(manager.canSendMessage(to: a, mode: .send))
-        XCTAssertFalse(manager.canSendMessage(to: b, mode: .queue))
-        manager.selectSession(b); manager.leavePanel(); manager.selectSession(a)
-        XCTAssertEqual(manager.draft(for: a).text, "literal $(text) 第二行\n")
-        manager.sendMessage(to: a, mode: .queue); manager.sendMessage(to: a, mode: .steer)
-        try await NativeUI.waitFor("one original-session request") { source.pending != nil }
-        XCTAssertEqual(source.messages.count, 1)
-        XCTAssertEqual(source.messages.first?.sessionID, a); XCTAssertEqual(source.messages.first?.turnID, "turn-1")
-        XCTAssertEqual(source.messages.first?.mode, .queue)
-        manager.setMessageDraft("typed during submission", for: a)
-        source.finish(.accepted)
-        try await NativeUI.waitFor("queue acknowledgement") { manager.draft(for: a).delivery == .accepted }
-        XCTAssertEqual(manager.draft(for: a).text, "typed during submission")
-        XCTAssertEqual(manager.draft(for: b).text, "another draft")
-        manager.sendMessage(to: b, mode: .send)
-        try await NativeUI.waitFor("terminal original-session request") { source.pending != nil }
-        source.finish(.accepted)
-        try await NativeUI.waitFor("confirmed unchanged draft clears") { manager.draft(for: b).text.isEmpty }
-        XCTAssertEqual(source.messages.last?.sessionID, b)
+    func testBrandFallbacksAndAgentNamesPreserveMagpieIdentity() throws {
+        let clients: [MagpiePlugin.Client] = [.codex, .claude, .cursor, .gemini]
+        XCTAssertEqual(clients.map(\.rawValue), ["codex", "claude", "cursor", "gemini"])
+        XCTAssertEqual(clients.map(\.name), ["ChatGPT", "Claude Code", "Cursor", "Gemini CLI"])
+        XCTAssertEqual(MagpiePlugin.Client.codex.settingsName, L10n.text("ChatGPT (Codex)"))
+        let catalog = try XCTUnwrap(MagpiePlugin.HookCatalog.bundled)
+        XCTAssertTrue(clients.allSatisfy { $0.hookEntry != nil })
+        for id in catalog.clients.keys {
+            let client = MagpiePlugin.Client(id)
+            let icon = try XCTUnwrap(AgentBrandAssets.bundledIcon(for: client))
+            XCTAssertTrue(icon.isValid)
+        }
+        XCTAssertTrue(try XCTUnwrap(AgentBrandAssets.bundledIcon(for: .codex)).isTemplate)
+        XCTAssertFalse(try XCTUnwrap(AgentBrandAssets.bundledIcon(for: .claude)).isTemplate)
+        XCTAssertEqual(MagpiePlugin.Client("dsh").name, "DeepSeek Harness")
+        XCTAssertNil(AgentBrandAssets.image(for: .init("auto")))
+        XCTAssertNil(AgentBrandAssets.bundledIcon(for: .init("unknown", icon: "../codex")))
     }
 
-    func testFailedAndUncertainSendsPreserveDraftAndPreventBlindResubmission() async throws {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { source.finish(.failed); manager.setEnabled(false) }
-        publish(a, source: source)
-        source.receive?(.interaction(AgentInteractionSnapshot(primaryCapabilities: [a: [.steer, .queue]])))
-        manager.setMessageDraft("keep this message", for: a)
-        manager.sendMessage(to: a, mode: .steer)
-        try await NativeUI.waitFor("first attempt") { source.pending != nil }
-        source.finish(.failed)
-        try await NativeUI.waitFor("definite failure") { manager.draft(for: a).delivery == .failed }
-        XCTAssertEqual(manager.draft(for: a).text, "keep this message")
-        manager.sendMessage(to: a, mode: .steer)
-        try await NativeUI.waitFor("manual second attempt") { source.pending != nil }
-        source.finish(.uncertain)
-        try await NativeUI.waitFor("unknown receipt") { manager.draft(for: a).delivery == .uncertain }
-        manager.setMessageDraft("new text after unknown receipt", for: a)
-        manager.sendMessage(to: a, mode: .queue)
-        XCTAssertEqual(source.messages.count, 2)
-        XCTAssertFalse(manager.canSendMessage(to: a, mode: .steer))
-        manager.acknowledgeUncertainMessage(for: a)
-        XCTAssertTrue(manager.canSendMessage(to: a, mode: .steer))
-        manager.sendMessage(to: a, mode: .steer)
-        try await NativeUI.waitFor("third attempt") { source.pending != nil }
-        manager.setCodexEnabled(false)
-        source.finish(.accepted)
-        await NativeUI.drainMainQueue()
-        XCTAssertEqual(manager.draft(for: a).delivery, .uncertain)
-        XCTAssertEqual(manager.draft(for: a).text, "new text after unknown receipt")
-    }
-
-    func testComposerDoesNotSendWithoutLiveCapabilityOrWithOversizedOrBlankText() async throws {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        source.completesImmediately = true
-        manager.setEnabled(true); defer { manager.setEnabled(false) }
-        publish(a, source: source)
-        manager.setMessageDraft("draft", for: a)
-        XCTAssertFalse(manager.canSendMessage(to: a, mode: .steer))
-        manager.sendMessage(to: a, mode: .steer)
-        source.receive?(.interaction(AgentInteractionSnapshot(primaryCapabilities: [a: [.steer]])))
-        for text in [" \n\t", String(repeating: "长", count: 11_000)] {
-            manager.setMessageDraft(text, for: a)
-            XCTAssertFalse(manager.canSendMessage(to: a, mode: .steer))
-            manager.sendMessage(to: a, mode: .steer)
+    func testMagpieRequiresOriginalSessionAndSharesUsageUntilLastPanelLeaves() async throws {
+        let path = AgentTestFixture.socket()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MagpieFixture.self]
+        let manager = AgentManager(server: AgentHookServer(path: path), gateway: MagpieClient(configuration: config)) {
+            let data = Data("""
+            [{"agent":"claude","id":"ed5ac045-635e-4937-826b-bfa482d135c7","title":"Wrong agent","role":"main"},
+             {"agent":"codex","id":"ed5ac045-635e-4937-826b-bfa482d135c7","title":"Improve settings","role":"main","cwd":"/private/work/NotchX"}]
+            """.utf8)
+            return try JSONDecoder().decode([MagpieSession].self, from: data)
         }
-        manager.setMessageDraft("valid", for: a)
-        for (index, status) in [AgentActivityStatus.waitingInput, .waitingApproval, .unknown].enumerated() {
-            publish(a, source: source, sequence: Int64(index + 2), status: status)
-            XCTAssertFalse(manager.canSendMessage(to: a, mode: .steer))
-            manager.sendMessage(to: a, mode: .steer)
+        defer {
+            manager.setEnabled(false)
+            AgentTestFixture.removeSocketDirectory(path)
         }
-        await NativeUI.drainMainQueue()
-        XCTAssertTrue(source.messages.isEmpty)
-        publish(a, source: source, turn: "valid-turn", sequence: 6)
-        manager.sendMessage(to: a, mode: .steer)
-        try await NativeUI.waitFor("valid input reaches the same real dispatch entry") {
-            source.messages.count == 1 && manager.draft(for: a).delivery == .accepted
-        }
-        XCTAssertEqual(source.messages.first?.text, "valid")
-        XCTAssertEqual(source.messages.first?.sessionID, a)
-        XCTAssertEqual(source.messages.first?.turnID, "valid-turn")
-    }
-    func testIndependentCodexChoicePersistsAndModuleEnableCannotRestartADisabledProvider() throws {
-        let domain = "app.notchx.tests.agent-choice." + UUID().uuidString
-        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { preferences.removePersistentDomain(forName: domain) }
-        let source = AgentMessageFixtureSource()
-        var creations = 0
-        let manager = AgentManager(sourceFactory: { creations += 1; return source }, preferenceStore: preferences)
-        defer { manager.setEnabled(false) }
-        XCTAssertTrue(manager.codexEnabled, "Existing users retain their previous opt-in through the module switch")
         manager.setEnabled(true)
-        publish(a, source: source)
-        let oldCallback = source.receive
-        manager.setCodexEnabled(false)
-        XCTAssertTrue(manager.isEnabled); XCTAssertFalse(manager.isCodexActive)
-        XCTAssertNil(source.receive); XCTAssertTrue(manager.groups.isEmpty)
-        XCTAssertFalse(preferences.bool(forKey: AgentManager.codexEnabledKey))
-        oldCallback?(.connection(.connected))
-        oldCallback?(.interaction(AgentInteractionSnapshot(receivedEvents: 99)))
-        XCTAssertEqual(manager.connection, .disconnected); XCTAssertEqual(manager.interaction.receivedEvents, 0)
-        manager.setEnabled(false); manager.setEnabled(true)
-        XCTAssertEqual(creations, 1, "Module reactivation must not construct a disabled provider")
-        let restored = AgentManager(sourceFactory: { creations += 1; return source }, preferenceStore: preferences)
-        defer { restored.setEnabled(false) }
-        restored.setEnabled(true)
-        XCTAssertFalse(restored.codexEnabled); XCTAssertEqual(creations, 1)
-        restored.setEnabled(false)
-        restored.setCodexEnabled(true)
-        XCTAssertEqual(creations, 1, "Changing a saved choice while the module is off cannot start I/O")
-        restored.setEnabled(true)
-        XCTAssertEqual(creations, 2); XCTAssertTrue(restored.isCodexActive)
-        XCTAssertTrue(preferences.bool(forKey: AgentManager.codexEnabledKey))
-        oldCallback?(.interaction(AgentInteractionSnapshot(receivedEvents: 100)))
-        XCTAssertEqual(restored.interaction.receivedEvents, 0)
-    }
-
-    func testNotificationFeedTracksActualAgentRequestsAndCompletions() async throws {
-        let domain = "app.notchx.tests.agent-feed.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults)
-        state.agentEnabled = true
-        let source = AgentMessageFixtureSource()
-        let agent = AgentManager(sourceFactory: { source })
-        let bridge = ModulePresentationBridge(state: state, agent: { agent }, calendarAccessDidChange: {})
-        let feed = NotificationManager(state: state)
-        feed.setEnabled(true)
-        bridge.reconcile()
-        agent.setEnabled(true)
-        defer {
-            bridge.stop()
-            agent.setEnabled(false)
-            feed.setEnabled(false)
+        try await NativeUI.waitFor("model request") { manager.activity?.requests == 4 }
+        let request = try XCTUnwrap(manager.activity?.active.first)
+        XCTAssertNil(manager.usage)
+        XCTAssertNil(manager.target(for: request).url)
+        let first = UUID(), second = UUID()
+        manager.setPanel(.activity, owner: first)
+        manager.setPanel(.activity, owner: second)
+        try await NativeUI.waitFor("native identity and matching routes") {
+            manager.overview.rows.first?.target.title == "Improve settings" &&
+                manager.overview.rows.first?.models == ["group/auto-gpt-6-3-astra · high", "other · high"]
         }
-        publish(a, source: source)
-        let request = approval(a, key: "pending")
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [request], liveSessionIDs: [a])))
-        try await NativeUI.waitFor("approval banner") { feed.latestNotification?.kind == .approval }
-        XCTAssertEqual(feed.presented?.kind, .approval)
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a])))
-        try await NativeUI.waitFor("withdrawn approval") { feed.recentNotifications.isEmpty }
-        publish(a, source: source, sequence: 2, status: .completed)
-        publish(a, source: source, sequence: 3, status: .completed)
-        XCTAssertEqual(feed.recentNotifications.map(\.kind), [.completed])
-        XCTAssertNil(feed.presented, "Only the approval should interrupt by default")
-        XCTAssertEqual(state.currentState, .compact)
+        manager.setPanel(nil, owner: first)
+        XCTAssertEqual(manager.target(for: request).url?.absoluteString, "codex://threads/ed5ac045-635e-4937-826b-bfa482d135c7")
+        XCTAssertNil(manager.usage?.rows?.last?.verifiedSession)
+        let snapshot = manager.overview
+        XCTAssertEqual(snapshot.rows.count, 1)
+        XCTAssertEqual(snapshot.unassociated, 2, "Requests with no verified session belong in the summary only")
+        let group = try XCTUnwrap(snapshot.rows.first)
+        XCTAssertEqual(group.count, 2)
+        XCTAssertFalse(try XCTUnwrap(group.details.first).reusedEffort)
+        XCTAssertEqual(group.milliseconds, 114184)
+        XCTAssertEqual(group.target.title, "Improve settings")
+        XCTAssertEqual(group.target.name, "ChatGPT")
+        let extra = try XCTUnwrap(manager.usage?.client(for: "future-cli"))
+        XCTAssertEqual(extra.name, "New Agent")
+        XCTAssertTrue(try XCTUnwrap(AgentBrandAssets.bundledIcon(for: extra)).isTemplate)
+        XCTAssertEqual(group.target.project, "NotchX")
+        let direct = MagpieConcurrency.Request(id: 10, agent: "codex", session: group.target.id,
+                                              model: nil, effort: nil, ms: 20)
+        XCTAssertEqual(manager.target(for: direct).url, group.target.url)
+        XCTAssertEqual(manager.usage?.totalTokens, 3100)
+        XCTAssertEqual(manager.usage?.series?.first?.totalTokens, 3100)
+        XCTAssertEqual(manager.usage?.by?.model?.first?.totalTokens, 3100)
+        manager.setPanel(nil, owner: second)
+        XCTAssertNil(manager.usage)
+        XCTAssertTrue(manager.routes.isEmpty)
+        XCTAssertTrue(manager.history.isEmpty)
+        XCTAssertTrue(manager.overview.rows.isEmpty)
+        XCTAssertTrue(manager.sessions.isEmpty)
+        XCTAssertTrue(manager.recent.isEmpty)
+        manager.setEnabled(false)
+        XCTAssertNil(manager.activity)
     }
 
-    func testQueuedAgentRequestsReachHistoryWhileEditingAndWithdrawIndependently() async throws {
-        let domain = "app.notchx.tests.queued-requests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults)
-        state.agentEnabled = true
-        let source = AgentMessageFixtureSource()
-        let agent = AgentManager(sourceFactory: { source })
-        let bridge = ModulePresentationBridge(state: state, agent: { agent }, calendarAccessDidChange: {})
-        let feed = NotificationManager(state: state)
-        feed.setEnabled(true)
-        bridge.reconcile()
-        agent.setEnabled(true)
+    func testHistoryAndLiveRequestsShareModelDetailsWithoutCreatingPromptRows() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MagpieFixture.self]
+        let gateway = MagpieClient(configuration: config)
+        let path = AgentTestFixture.socket()
+        let manager = AgentManager(server: AgentHookServer(path: path), gateway: gateway)
         defer {
-            bridge.stop()
-            agent.setEnabled(false)
-            feed.setEnabled(false)
-            state.endCompactControlInteraction()
+            manager.setEnabled(false)
+            AgentTestFixture.removeSocketDirectory(path)
         }
-        publish(a, source: source)
-        publish(b, source: source)
-        state.presentFullExpandedModule(.agent)
-        agent.selectSession(a)
-        agent.setPanelEditing(true, owner: UUID())
-        let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "question", text: "Pick", asynchronous: true))
-        var snapshot = AgentInteractionSnapshot(approvals: [approval(b, key: "one"), approval(b, key: "two")],
-                                                liveSessionIDs: [a, b], contexts: [a: context])
-        source.receive?(.interaction(snapshot))
-        try await NativeUI.waitFor("all live requests recorded") { feed.recentNotifications.count == 3 }
-        XCTAssertEqual(feed.recentNotifications.map(\.kind), [.approval, .approval, .input])
-        XCTAssertEqual(agent.panel.route, .detail(a))
-        XCTAssertNil(feed.presented)
-        XCTAssertEqual(state.pendingIslandEvents, [.notification])
-        feed.clearNotification(try XCTUnwrap(feed.latestNotification?.id))
-        snapshot.approvals.removeFirst()
-        source.receive?(.interaction(snapshot))
-        try await NativeUI.waitFor("cleared request stays dismissed") { feed.recentNotifications.map(\.kind) == [.input] }
-        XCTAssertTrue(state.pendingIslandEvents.isEmpty)
-        publish(a, source: source, turn: "turn-2", sequence: 2, status: .completed)
-        try await NativeUI.waitFor("ended input is gone") { feed.recentNotifications.isEmpty }
-        XCTAssertTrue(state.pendingIslandEvents.isEmpty)
+        manager.setEnabled(true)
+        try await NativeUI.waitFor("initial request") { manager.activity != nil }
+        let idle = MagpieConcurrency(requests: 0, waiting: 0, active: [])
+        manager.updateActivity(idle)
+        manager.setPanel(.activity, owner: UUID())
+        let group = "group/auto-gpt-6-3-astra"
+        try await NativeUI.waitFor("history resolves the requested group") {
+            manager.overview.rows.first?.models == [group + " · medium"]
+        }
+        let row = try XCTUnwrap(manager.overview.rows.first)
+        XCTAssertEqual(row.details.first?.served, "gpt-6.3-astra")
+        let id = try XCTUnwrap(row.target.id)
+        let input = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "UserPromptSubmit", "cwd": "/work/notchx", "session_id": id
+        ])
+        let unverified = try AgentHookEnvelope.decodeHook(input, event: "prompt", agent: "auto")
+        manager.receive(unverified, generation: manager.lifecycleGeneration)
+        XCTAssertEqual(manager.overview.rows.map(\.id), [row.id])
+
+        func send(_ model: String, _ effort: String?) {
+            let request = MagpieConcurrency.Request(id: 12, agent: "codex", session: "alias",
+                                                    model: model, effort: effort, ms: 450)
+            manager.updateActivity(.init(requests: 1, waiting: 0, active: [request]))
+        }
+        send(group, nil)
+        XCTAssertEqual(manager.overview.rows.first?.models, [group + " · medium"])
+        XCTAssertEqual(manager.overview.rows.first?.details.first?.reusedEffort, true)
+        send(group, "high")
+        manager.updateActivity(idle)
+        let stop = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "Stop", "session_id": id, "turn_id": "turn",
+            "transcript_path": "/work/rollout-test-\(id).jsonl"
+        ])
+        manager.receive(try AgentHookEnvelope.decodeHook(stop, event: "turn-end", agent: "auto"),
+                        generation: manager.lifecycleGeneration)
+        XCTAssertEqual(manager.overview.rows.map(\.id), [row.id])
+        XCTAssertEqual(manager.overview.rows.first?.event?.kind, .turnEnded)
+        XCTAssertEqual(manager.overview.rows.first?.models, [group + " · high"])
+        send("group/other", nil)
+        XCTAssertEqual(manager.overview.rows.first?.models, ["group/other"])
+        XCTAssertEqual(manager.overview.rows.first?.details.first?.reusedEffort, false)
+        XCTAssertEqual(manager.overview.rows.first?.target.url, row.target.url)
+        let parallel = [601, 602].map { id in
+            MagpieConcurrency.Request(id: Int64(id), agent: "codex", session: "alias", model: group,
+                                      effort: "high", ms: 450, route: Int64(id))
+        }
+        manager.updateActivity(.init(requests: 2, waiting: 0, active: parallel))
+        try await NativeUI.waitFor("both routes retain their served models") {
+            manager.overview.rows.first?.details.compactMap(\.served) == ["first", "second"]
+        }
+        XCTAssertEqual(manager.overview.rows.first?.models, [group + " · high"])
+        do {
+            _ = try await gateway.route(id: 888)
+            XCTFail("An unrelated route must not provide model metadata")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .badServerResponse)
+        }
     }
 
-    func testExpiringApprovalLeavesTheFeedWithoutAnotherProviderEvent() async throws {
-        let domain = "app.notchx.tests.agent-expiry.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults)
-        let source = AgentMessageFixtureSource()
-        let agent = AgentManager(sourceFactory: { source })
-        let feed = NotificationManager(state: state)
-        feed.setEnabled(true)
-        agent.setEnabled(true)
+    func testSessionRowsKeepTheirSlotsAcrossRequestGapsAndReordering() throws {
+        let path = AgentTestFixture.socket()
+        let manager = AgentManager(server: AgentHookServer(path: path), gateway: nil)
         defer {
-            agent.setEnabled(false)
-            feed.setEnabled(false)
+            manager.setEnabled(false)
+            AgentTestFixture.removeSocketDirectory(path)
         }
-        publish(a, source: source)
-        let request = AgentApproval(id: "expiring", sessionID: a, turnID: "turn-1", tool: "Bash",
-            command: "echo fixture", reason: nil, expiresAt: Date().addingTimeInterval(0.2))
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [request], liveSessionIDs: [a])))
-        feed.reconcileAttention(agent)
-        XCTAssertEqual(feed.latestNotification?.kind, .approval)
-        try await NativeUI.waitFor("expired request leaves history") { feed.recentNotifications.isEmpty }
-        XCTAssertNil(feed.latestNotification)
+        manager.setEnabled(true)
+        let owner = UUID()
+        let a = try AgentTestFixture.permission()
+        let b = try AgentTestFixture.permission()
+        for event in [a, b] { manager.receive(event, generation: manager.lifecycleGeneration) }
+        func request(_ id: Int64, _ session: String?) -> MagpieConcurrency.Request {
+            .init(id: id, agent: "codex", session: session, model: "auto", effort: nil, ms: 120)
+        }
+        func update(_ requests: [MagpieConcurrency.Request]) {
+            manager.updateActivity(.init(requests: requests.count, waiting: 0, active: requests))
+        }
+        update([request(1, a.sessionID), request(2, b.sessionID)])
+        manager.setPanel(.activity, owner: owner)
+        let original = manager.overview.rows.map(\.id)
+        XCTAssertEqual(original.count, 2)
+        update([request(2, b.sessionID), request(3, nil)])
+        XCTAssertEqual(manager.overview.rows.map(\.id), original)
+        XCTAssertEqual(manager.overview.rows.map(\.count), [0, 1])
+        XCTAssertEqual(manager.overview.unassociated, 1)
+        update([request(2, b.sessionID), request(4, a.sessionID)])
+        XCTAssertEqual(manager.overview.rows.map(\.id), original)
+        XCTAssertEqual(manager.overview.rows.map(\.target.url), [a.target.url, b.target.url])
+        update([])
+        XCTAssertEqual(manager.overview.rows.map(\.id), original)
+        XCTAssertEqual(manager.overview.rows.map(\.count), [0, 0])
+        XCTAssertEqual(manager.overview.unassociated, 0)
+
+        let late = try AgentTestFixture.permission()
+        update([request(5, late.sessionID)])
+        XCTAssertEqual(manager.overview.unassociated, 1)
+        XCTAssertEqual(manager.overview.preview.map(\.id), original)
+        manager.receive(late, generation: manager.lifecycleGeneration)
+        XCTAssertEqual(manager.overview.unassociated, 0)
+        XCTAssertEqual(manager.overview.preview.map(\.target.url), [a.target.url, b.target.url, late.target.url])
+        XCTAssertEqual(manager.overview.alerts.map(\.target.url), [late.target.url, b.target.url, a.target.url])
     }
 
-    func testWithdrawnAttentionCannotOpenAgentOnTheNextRunLoop() async throws {
-        let domain = "app.notchx.tests.agent-withdraw.\(UUID())"
-        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { preferences.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: preferences)
+    private func makeAlerts(navigator: AgentNavigator) throws
+        -> (AppState, AgentManager, NotificationManager, String, ModulePresentationBridge) {
+        let domain = "app.notchx.tests.agent." + UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let state = AppState(preferenceStore: store)
         state.agentEnabled = true
-        let source = AgentMessageFixtureSource()
-        let manager = AgentManager(sourceFactory: { source })
+        state.notificationsEnabled = true
+        let path = AgentTestFixture.socket()
+        let manager = AgentManager(server: AgentHookServer(path: path), gateway: nil)
+        let feed = NotificationManager(state: state, navigator: navigator)
         let bridge = ModulePresentationBridge(state: state, agent: { manager }, calendarAccessDidChange: {})
-        bridge.reconcile()
-        manager.setEnabled(true)
-        defer { bridge.stop(); manager.setEnabled(false); state.endCompactControlInteraction() }
-        publish(a, source: source)
-        let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "q", text: "Pick one", asynchronous: true))
-        for snapshot in [AgentInteractionSnapshot(approvals: [approval(a, key: "withdrawn")]),
-                         AgentInteractionSnapshot(liveSessionIDs: [a], contexts: [a: context])] {
-            source.receive?(.interaction(snapshot))
-            XCTAssertNotNil(manager.attentionRequestID)
-            source.receive?(.interaction(AgentInteractionSnapshot()))
-            XCTAssertNil(manager.attentionRequestID)
-            await NativeUI.drainMainQueue()
-            XCTAssertEqual(state.currentState, .compact)
-        }
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(a, key: "live")])))
-        try await NativeUI.waitFor("a current request still opens Agent") { state.currentState == .fullExpanded }
-        XCTAssertEqual(manager.panel.route, .approval("live"))
-    }
-
-    func testQuestionAttentionWaitsForInteractionAndIsShownOnce() {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { manager.setEnabled(false) }
-        publish(a, source: source); publish(b, source: source, status: .waitingInput)
-        let editor = UUID()
-        manager.selectSession(a)
-        manager.setPanelEditing(true, owner: editor)
-        let context = AgentSessionContext(pendingInput: AgentPendingInput(id: "question-1", text: "Pick one", asynchronous: true))
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a, b], contexts: [b: context])))
-        XCTAssertEqual(manager.panel.route, .detail(a)); XCTAssertNil(manager.attentionRequestID)
-        manager.setPanelEditing(false, owner: editor)
-        XCTAssertEqual(manager.panel.route, .detail(b)); XCTAssertTrue(manager.attentionRequestID?.hasPrefix("input-") == true)
-        let request = manager.attentionRequestID
-        manager.setPanelEditing(false, owner: editor)
-        XCTAssertEqual(manager.attentionRequestID, request)
-    }
-
-    func testUserPreviewNormalizesTextAndRejectsAttachmentOnlyOrUnclosedWrappers() {
-        XCTAssertNil(AgentMessagePreview.userMessage(" \n\t "))
-        XCTAssertNil(AgentMessagePreview.userMessage("<image name='fixture'>bytes</image>"))
-        XCTAssertNil(AgentMessagePreview.userMessage("<image name='fixture'>unclosed"))
-        XCTAssertEqual(AgentMessagePreview.userMessage("\n <image name='fixture'>bytes</image>\n检查\t当前布局\n再检查切换"), "检查 当前布局 再检查切换")
-        XCTAssertEqual(AgentMessagePreview.userMessage("# Files mentioned by the user:\nattachment\n## My request:\n修复布局"), "修复布局")
-        XCTAssertEqual(AgentMessagePreview.userMessage("Keep <custom>literal user content</custom>"), "Keep <custom>literal user content</custom>")
-        XCTAssertEqual(AgentMessagePreview.userMessage(String(repeating: "长", count: 8000))?.count, 240)
-    }
-
-    func testUserPreviewStaysWithItsTurnAndSameTurnInputKeepsRealProgress() {
-        var core = CodexAgentState()
-        let id = CodexAgentState.id(AgentFixtures.thread)
-        var first = AgentFixtures.envelope("UserPromptSubmit"); first.userPrompt = "\n  检查布局"
-        _ = core.ingest(first)
-        var work = AgentFixtures.envelope("PreToolUse"); work.toolName = "Read"; work.toolDetail = "App/Views/CompactView.swift"
-        work.plan = [AgentPlanStep(step: "检查侧槽", status: "in_progress")]
-        _ = core.ingest(work)
-        var followUp = AgentFixtures.envelope("UserPromptSubmit"); followUp.userPrompt = "补充一项检查"
-        _ = core.ingest(followUp)
-        let context = core.snapshot.contexts[id]
-        XCTAssertEqual(AgentPanelPresentation.userMessage(context: context, turnID: "turn-1"), "补充一项检查")
-        XCTAssertEqual(context?.startedAt, first.sentAt)
-        XCTAssertEqual(context?.plan, work.plan)
-        XCTAssertEqual(context?.toolDetail, work.toolDetail)
-        XCTAssertNil(AgentPanelPresentation.userMessage(context: context, turnID: "turn-2"))
-        var next = AgentFixtures.envelope("UserPromptSubmit", turn: "turn-2")
-        next.title = "A catalogue title is not a user prompt"
-        _ = core.ingest(next)
-        XCTAssertNil(AgentPanelPresentation.userMessage(context: core.snapshot.contexts[id], turnID: "turn-2"))
-        XCTAssertEqual(core.snapshot.contexts[id]?.plan, [])
-        XCTAssertNil(AgentPanelPresentation.userMessage(context: CodexAgentState().snapshot.contexts[id], turnID: "turn-2"))
-    }
-
-    func testActivityNeverFallsBackToAPlanOrReusesAnEndedReply() {
-        var context = AgentSessionContext(toolDetail: "App/Views/CompactView.swift", plan: [AgentPlanStep(step: "检查布局", status: "in_progress")])
-        XCTAssertEqual(AgentPanelPresentation.activity(group: group(a), context: context, tool: "Read"), .tool(name: "Read", detail: context.toolDetail))
-        XCTAssertEqual(AgentPanelPresentation.activity(group: group(a), context: context, tool: nil), .waiting)
-        context.plan = []
-        XCTAssertEqual(AgentPanelPresentation.activity(group: group(a), context: context, tool: nil), .waiting)
-        XCTAssertNil(AgentPanelPresentation.activity(group: group(a, status: .completed), context: context, tool: "Read"))
-    }
-
-    private let a = CodexAgentState.id(AgentFixtures.thread)
-    private let b = CodexAgentState.id(AgentFixtures.other)
-
-    private func group(_ id: AgentSessionID, status: AgentActivityStatus = .running, turn: String = "turn-1", date: TimeInterval = 0) -> AgentSessionGroup {
-        AgentSessionGroup(root: AgentSessionSnapshot(id: id, runID: turn, requestID: nil, sequence: 1,
-            parentID: nil, classification: .userSession, status: status, title: id.sessionID, summary: nil,
-            updatedAt: Date(timeIntervalSince1970: date)), children: [])
-    }
-    private func approval(_ id: AgentSessionID, key: String) -> AgentApproval {
-        AgentApproval(id: key, sessionID: id, turnID: "turn-1", tool: "Bash", command: "echo fixture",
-            reason: nil, expiresAt: Date().addingTimeInterval(60))
-    }
-    private func publish(_ id: AgentSessionID, source: AgentMessageFixtureSource, turn: String = "turn-1", sequence: Int64 = 1, status: AgentActivityStatus = .running) {
-        source.receive?(.event(AgentSessionEvent(id: id, runID: turn, requestID: nil, eventID: UUID().uuidString,
-            sequence: sequence, parentID: nil, classification: .userSession, status: status,
-            title: "Fixture", summary: nil, updatedAt: Date())))
-    }
-
-    func testStableListDefersPriorityChangesAndDoesNotReplaceAnActiveApproval() {
-        var state = AgentPanelState(), interaction = AgentInteractionSnapshot()
-        XCTAssertNil(state.reconcile(groups: [group(a), group(b)], interaction: interaction))
-        XCTAssertEqual(state.order, [a,b])
-        state.listInteractionOwners.insert(UUID())
-        interaction.approvals = [approval(b, key: "b")]
-        XCTAssertNil(state.reconcile(groups: [group(b, status: .waitingApproval), group(a, date: 20)], interaction: interaction))
-        XCTAssertEqual(state.order, [a,b]); XCTAssertEqual(state.route, .sessions)
-        state.listInteractionOwners.removeAll()
-        XCTAssertEqual(state.reconcile(groups: [group(b, status: .waitingApproval), group(a)], interaction: interaction), "b")
-        XCTAssertEqual(state.order, [b,a])
-        state.route = .approval("b")
-        interaction.approvals.append(approval(a, key: "a"))
-        XCTAssertNil(state.reconcile(groups: [group(a, status: .waitingApproval), group(b, status: .waitingApproval)], interaction: interaction))
-        XCTAssertEqual(state.route, .approval("b"))
-        interaction.approvals.removeAll { $0.id == "b" }
-        XCTAssertEqual(state.reconcile(groups: [group(a, status: .waitingApproval), group(b)], interaction: interaction), "a")
-        XCTAssertEqual(state.route, .approval("a"), "The next queued request appears after resolving the current one")
-    }
-
-    func testSuggestionsDoNotChangeSessionRoutingOrAttention() {
-        var state = AgentPanelState()
-        state.route = .detail(a)
-        let suggestion = AgentSuggestion(id: "suggestion", target: a, sourceTurnID: "turn-1",
-            title: "Next", text: "Run a regression", targetTurnID: "turn-1")
-        XCTAssertNil(state.reconcile(groups: [group(a, status: .completed)],
-            interaction: AgentInteractionSnapshot(suggestions: [suggestion])))
-        XCTAssertEqual(state.route, .detail(a))
-        XCTAssertEqual(state.order, [a])
-    }
-
-    func testAgentMeasuresTheComposerAndKeepsTheSessionListVisibleAfterResize() async throws {
-        let domain = "app.notchx.tests.agent-measure.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: defaults)
-        state.agentEnabled = true
-        state.presentFullExpandedModule(.agent)
-        defer { state.endCompactControlInteraction() }
-        let source = AgentMessageFixtureSource()
-        let manager = AgentManager(sourceFactory: { source }, preferenceStore: defaults)
-        manager.setEnabled(true)
-        defer { manager.setEnabled(false) }
-        publish(a, source: source)
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a], primaryCapabilities: [a: [.steer]])))
-        manager.selectSession(a)
-        let viewport = IslandViewport()
-        let host = NSHostingView(rootView: AgentMeasuredViewport(state: state, viewport: viewport, manager: manager))
-        let window = NativeUI.offscreenWindow(host, size: CGSize(width: 660, height: 480))
-        defer { window.close() }
-        try await NativeUI.waitFor("agent measures the initial editor", in: host) {
-            viewport.layout(for: state).readingSize != nil
-        }
-        let initial = try XCTUnwrap(viewport.layout(for: state).readingSize)
-        manager.setMessageDraft("One\nTwo\nThree", for: a)
-        try await NativeUI.waitFor("multi-line draft increases natural height", in: host) {
-            (viewport.layout(for: state).readingSize?.height ?? 0) > initial.height
-        }
-        viewport.updateScreen(IslandScreenGeometry(frame: NSRect(x: 0, y: 0, width: 720, height: 196)))
-        func editorScroll() -> NSScrollView? {
-            NativeUI.nativeViews(in: host).compactMap { $0 as? NSTextField }
-                .first(where: { $0.isEditable })?.enclosingScrollView
-        }
-        func scrollSession(in scroll: NSScrollView) async throws -> (activity: CGFloat, input: CGFloat) {
-            let activityID = "agent-current-activity-" + a.sessionID
-            let activity = try NativeUI.frame(in: host, id: activityID)
-            let input = try NativeUI.frame(in: host, id: "agent-message-input")
-            let document = try XCTUnwrap(scroll.documentView)
-            let start = scroll.contentView.bounds.minY
-            document.scroll(NSPoint(x: 0, y: start > 0 ? 0 : 20))
-            try await NativeUI.waitFor("scrolling moves the session activity", in: host) {
-                guard let frame = NativeUI.find(in: host, id: activityID)?.accessibilityFrame?() else { return false }
-                return scroll.contentView.bounds.minY != start && frame.minY != activity.minY
-            }
-            return (try NativeUI.frame(in: host, id: activityID).minY - activity.minY,
-                    try NativeUI.frame(in: host, id: "agent-message-input").minY - input.minY)
-        }
-        try await NativeUI.waitFor("the three-line composer scrolls with the session", in: host) {
-            let layout = viewport.layout(for: state)
-            guard layout.readingSize?.width == layout.pageWidth, let scroll = editorScroll() else { return false }
-            return scroll.contentSize == layout.pageSize && (scroll.documentView?.bounds.height ?? 0) > layout.pageSize.height
-        }
-        let combined = try await scrollSession(in: XCTUnwrap(editorScroll()))
-        XCTAssertEqual(combined.input, combined.activity, accuracy: 0.5)
-        let combinedHeight = try XCTUnwrap(viewport.layout(for: state).readingSize?.height)
-        manager.setMessageDraft("One", for: a)
-        try await NativeUI.waitFor("one line releases space for the session", in: host) {
-            let layout = viewport.layout(for: state)
-            guard let measured = layout.readingSize, let controls = editorScroll() else { return false }
-            return measured.height < combinedHeight && controls.contentSize.height < layout.pageSize.height
-        }
-        let controls = try XCTUnwrap(editorScroll())
-        let body = try XCTUnwrap(NativeUI.nativeViews(in: host).compactMap { $0 as? NSScrollView }.first {
-            $0 !== controls && ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height
-        })
-        let split = try await scrollSession(in: body)
-        XCTAssertEqual(split.input, 0, accuracy: 0.5)
-        manager.setMessageDraft("One\nTwo\nThree", for: a)
-        viewport.updateScreen(IslandScreenGeometry())
-        try await NativeUI.waitFor("draft returns to the full width", in: host) {
-            let size = viewport.layout(for: state).readingSize
-            return size?.width == initial.width && (size?.height ?? 0) > initial.height
-        }
-        manager.showSessionList()
-        try await NativeUI.waitFor("list drops the composer height", in: host) {
-            guard let measured = viewport.layout(for: state).readingSize else { return false }
-            return measured.width == initial.width && measured.height < initial.height
-        }
-    }
-
-    func testMusicAndTeleprompterSchedulingAcrossQueuedAgentApprovals() async throws {
-        let domain = "app.notchx.tests.agent-editing.\(UUID())"
-        let preferences = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { preferences.removePersistentDomain(forName: domain) }
-        let state = AppState(preferenceStore: preferences, preferenceDomainName: domain)
-        for module in ModuleType.allCases {
-            state.setModuleEnabled(module, enabled: [.nowPlaying, .agent, .teleprompter].contains(module))
-        }
-        let viewport = IslandViewport(screen: IslandScreenGeometry(
-            frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
-            notch: NSRect(x: 630, y: 868, width: 180, height: 32)))
-        let scheduler = ModuleRefreshScheduler(isolatedForTesting: true)
-        let source = AgentMessageFixtureSource()
-        let manager = AgentManager(sourceFactory: { source }, preferenceStore: preferences)
-        let music = try playingTrackFixture(scheduler: scheduler)
-        let bridge = ModulePresentationBridge(state: state, music: { music }, agent: { manager })
-        defer {
+        addTeardownBlock { @MainActor in
             bridge.stop()
             manager.setEnabled(false)
-            state.endCompactControlInteraction()
-            state.cancelFullExpandedDismiss()
-            state.refreshScheduler = nil
-            music.setEnabled(false)
-            scheduler.shutdown()
+            feed.setEnabled(false)
+            AgentTestFixture.removeSocketDirectory(path)
+            store.removePersistentDomain(forName: domain)
         }
-        state.refreshScheduler = scheduler
-        bridge.reconcile()
+        feed.setEnabled(true)
         bridge.reconcile()
         manager.setEnabled(true)
-        publish(a, source: source)
-        publish(b, source: source)
-        XCTAssertEqual(scheduler.diagnostics.map(\.id), ["nowPlaying.progress"])
-        let musicFrame = viewport.windowFrame(for: viewport.layout(for: state))
-        XCTAssertEqual(musicFrame.size, CGSize(width: 280, height: 36))
-        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
+        return (state, manager, feed, path, bridge)
+    }
 
+    func testBundledPermissionHookPresentsBannerAndOpensExactThreadOffline() async throws {
+        var opened: [URL] = []
+        let navigator = AgentNavigator(handler: { _ in "com.openai.codex" }, open: { opened.append($0); return true })
+        let (state, manager, feed, path, _) = try makeAlerts(navigator: navigator)
+        let session = UUID().uuidString.lowercased()
+        try await AgentTestFixture.invokeBridge(AgentTestFixture.payload(session), path: path)
+        try await NativeUI.waitFor("permission notification") { feed.presented?.kind == .approval }
+        let first = try XCTUnwrap(feed.presented)
+        XCTAssertTrue(first.detail.contains("project"))
+        let preview = NoticePreview(first, showDetails: true)
+        XCTAssertEqual(preview.source, "ChatGPT")
+        XCTAssertEqual(preview.session?.provider, "codex")
+        XCTAssertFalse(preview.body.contains("ChatGPT"))
+        let hidden = NoticePreview(first, showDetails: false)
+        XCTAssertNil(hidden.session)
+        XCTAssertEqual(hidden.source, NoticeCategory.agent.title)
+        XCTAssertEqual(hidden.icon, "bell.fill")
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(manager.attentionCount, 1)
+        state.handleSurfaceTap()
+        XCTAssertEqual(opened.map(\.absoluteString), ["codex://threads/" + session])
+        XCTAssertNil(feed.presented)
+        XCTAssertEqual(manager.attentionCount, 0)
+        XCTAssertEqual(feed.latestNotification?.id, first.id)
+
+        let second = try AgentTestFixture.permission()
+        manager.receive(second, generation: manager.lifecycleGeneration)
+        manager.receive(second, generation: manager.lifecycleGeneration)
+        XCTAssertEqual(feed.recentNotifications.count, 2)
+        XCTAssertEqual(feed.presented?.action, .session(second.target))
+        feed.activateNotification(first.id)
+        XCTAssertEqual(opened.map(\.absoluteString), Array(repeating: "codex://threads/" + session, count: 2))
+        XCTAssertEqual(manager.latestAlert?.id, second.id)
+    }
+
+    func testHistoryRetryConsumesOnlyTheOpenedRequestInTheSameTurn() throws {
+        var handler = "other"
+        var succeeds = false
+        var opened: [URL] = []
+        let navigator = AgentNavigator(handler: { _ in handler }, open: { url in opened.append(url); return succeeds })
+        let (_, manager, feed, _, _) = try makeAlerts(navigator: navigator)
+        let session = UUID().uuidString
+        let earlier = try AgentTestFixture.permission(session)
+        let later = try AgentTestFixture.permission(session)
+        manager.receive(earlier, generation: manager.lifecycleGeneration)
+        let earlierNotice = try XCTUnwrap(feed.latestNotification)
+        manager.receive(later, generation: manager.lifecycleGeneration)
+        let latest = try XCTUnwrap(feed.latestNotification)
+        feed.activateNotification(latest.id)
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(feed.failureID, latest.id)
+        handler = "com.openai.codex"
+        feed.activateNotification(latest.id)
+        XCTAssertEqual(opened.last, later.target.url)
+        XCTAssertEqual(feed.failureID, latest.id)
+        XCTAssertEqual(manager.attentionCount, 2)
+        succeeds = true
+        feed.activateNotification(latest.id)
+        XCTAssertEqual(manager.attentionCount, 1)
+        XCTAssertEqual(manager.latestAlert?.id, earlier.id)
+        manager.setPanel(.activity, owner: UUID())
+        XCTAssertEqual(manager.overview.alerts.map(\.id), [.event(earlier.id)])
+        feed.activateNotification(earlierNotice.id)
+        XCTAssertTrue(manager.overview.alerts.isEmpty)
+        XCTAssertEqual(manager.overview.rows.map(\.target.id), [session])
+        XCTAssertEqual(feed.recentNotifications.count, 2)
+    }
+
+    func testActivityHandoffPreservesOtherAlertsAcrossPanelClosure() throws {
+        var succeeds = false
+        let navigator = AgentNavigator(handler: { _ in "com.openai.codex" }, open: { _ in succeeds })
+        let (state, manager, feed, _, bridge) = try makeAlerts(navigator: navigator)
+        let owner = UUID()
         state.presentFullExpandedModule(.agent)
-        let viewportPage = viewport.layout(for: state)
-        viewport.measureReadingArea([CGSize(width: viewportPage.pageWidth, height: 140)], for: viewportPage.selection, in: state)
-        let detail = viewport.windowFrame(for: viewport.layout(for: state))
-        XCTAssertEqual(detail.height, 239)
-        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
-        let hiddenPosition = music.elapsedTime
-        try await checkApprovalQueueWhileEditing(state: state, manager: manager, source: source)
-        scheduler.runNow(id: "nowPlaying.progress")
-        XCTAssertEqual(music.elapsedTime, hiddenPosition)
-        XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), detail)
-        source.receive?(.interaction(AgentInteractionSnapshot()))
-        state.dismiss()
-        try await NativeUI.waitFor("music after approvals") { state.compactPresentationModule == .builtIn(.nowPlaying) }
-        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
-
-        let shortcuts = ShortcutRegistrationProbe()
-        let prompter = TeleprompterManager(preferences: preferences, globalShortcuts: shortcuts, appState: state)
-        defer { prompter.setEnabled(false) }
-        prompter.globalShortcutsEnabled = true
-        prompter.setEnabled(true)
-        prompter.setScript("First paragraph\nSecond paragraph")
-        prompter.countdownSeconds = 0
-        prompter.play()
-        state.dismiss()
-        let held = viewport.layout(for: state)
-        XCTAssertEqual(held.compactModule, .builtIn(.teleprompter))
-        XCTAssertEqual(viewport.windowFrame(for: held).size, CGSize(width: 200, height: 36))
-        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 0)
-        let pause = try XCTUnwrap(shortcuts.action)
-        pause(.pause)
-        XCTAssertFalse(prompter.isPlaying)
-        XCTAssertEqual(state.activityState.compactModule, .builtIn(.nowPlaying))
-        XCTAssertEqual(viewport.windowFrame(for: viewport.layout(for: state)), musicFrame)
-        XCTAssertEqual(scheduler.scheduledTimerCountForTesting, 1)
-        scheduler.runNow(id: "nowPlaying.progress")
-        XCTAssertGreaterThan(music.elapsedTime, hiddenPosition)
+        manager.setPanel(.usage, owner: owner)
+        let first = try AgentTestFixture.permission()
+        let second = try AgentTestFixture.permission()
+        manager.receive(first, generation: manager.lifecycleGeneration)
+        manager.setPanel(nil, owner: owner)
+        XCTAssertEqual(manager.attentionCount, 1)
+        manager.setPanel(.activity, owner: owner)
+        XCTAssertEqual(manager.attentionCount, 0)
+        manager.setPanel(.usage, owner: owner)
+        manager.receive(second, generation: manager.lifecycleGeneration)
+        XCTAssertEqual(manager.attentionCount, 1)
+        XCTAssertEqual(manager.latestAlert?.id, second.id)
+        manager.setPanel(.activity, owner: owner)
+        XCTAssertEqual(manager.attentionCount, 0)
+        let row = try XCTUnwrap(manager.overview.alerts.first { $0.id == .event(first.id) })
+        XCTAssertFalse(manager.open(row) { navigator.openSession($0, in: state) })
+        XCTAssertEqual(manager.overview.alerts.count, 2)
+        succeeds = true
+        XCTAssertTrue(manager.open(row) { navigator.openSession($0, in: state) })
+        XCTAssertNotEqual(state.currentState, .fullExpanded)
+        manager.setPanel(nil, owner: owner)
+        manager.setPanel(.activity, owner: owner)
+        XCTAssertEqual(manager.overview.alerts.map(\.id), [.event(second.id)])
+        XCTAssertEqual(manager.overview.rows.map(\.target.id), [first.sessionID])
+        XCTAssertEqual(feed.recentNotifications.count, 2)
+        state.agentEnabled = false
+        bridge.reconcile()
+        XCTAssertTrue(feed.recentNotifications.isEmpty)
     }
 
-    private func checkApprovalQueueWhileEditing(state: AppState, manager: AgentManager,
-                                                source: AgentMessageFixtureSource) async throws {
-        let input = state.beginControlInteraction(for: .agent)
-        let firstPanel = UUID(), secondPanel = UUID()
-        manager.setPanelVisible(true, owner: firstPanel)
-        manager.setPanelVisible(true, owner: secondPanel)
-        manager.selectSession(a)
-        manager.setPanelEditing(true, owner: input.id)
-        try await Task.sleep(for: .milliseconds(25))
-        var changes = 0
-        let observation = state.objectWillChange.sink { changes += 1 }
-        for step in 1...5 {
-            manager.setMessageDraft("draft \(step)", for: a)
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        observation.cancel()
-        XCTAssertEqual(changes, 0)
-        let second = approval(b, key: "second")
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [approval(b, key: "first"), second])))
-        XCTAssertEqual(manager.panel.route, .detail(a))
-        XCTAssertNil(manager.attentionRequestID)
-        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
-        manager.setPanelVisible(false, owner: secondPanel)
-        manager.setPanelEditing(false, owner: secondPanel)
-        XCTAssertEqual(manager.panel.route, .detail(a))
-        XCTAssertTrue(manager.panel.isEditing)
-        manager.setPanelEditing(false, owner: input.id)
-        state.endControlInteraction(input)
-        try await NativeUI.waitFor("first approval") { manager.attentionRequestID == "first" }
-        XCTAssertEqual(manager.panel.route, .approval("first"))
-        await NativeUI.drainMainQueue()
-        state.dismiss()
-        XCTAssertEqual(state.currentState, .compact)
-        source.receive?(.interaction(AgentInteractionSnapshot(approvals: [second])))
-        try await NativeUI.waitFor("second approval reopens Agent") { state.currentState == .fullExpanded }
-        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.agent)))
-        XCTAssertEqual(manager.panel.route, .approval("second"))
-        XCTAssertEqual(manager.attentionRequestID, "second")
-        XCTAssertEqual(manager.draft(for: a).text, "draft 5")
-        manager.setPanelVisible(false, owner: firstPanel)
-    }
+    func testPermissionsRespectBusyPageAndNoticePreferences() throws {
+        let (state, manager, feed, _, _) = try makeAlerts(navigator: AgentNavigator())
+        state.presentFullExpandedModule(.weather)
+        let first = try AgentTestFixture.permission()
+        manager.receive(first, generation: manager.lifecycleGeneration)
+        manager.receive(try AgentTestFixture.permission(XCTUnwrap(first.sessionID)), generation: manager.lifecycleGeneration)
+        XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.weather)))
+        XCTAssertEqual(feed.recentNotifications.count, 2)
+        XCTAssertNil(feed.presented)
+        XCTAssertEqual(state.pendingIslandEvents, [.notification])
+        feed.configure { $0.delivery["approval"] = .off }
+        manager.receive(try AgentTestFixture.permission(), generation: manager.lifecycleGeneration)
+        XCTAssertEqual(feed.recentNotifications.count, 2)
+        XCTAssertTrue(state.pendingIslandEvents.isEmpty)
+        XCTAssertNil(try AgentTestFixture.permission("../other").target.url)
 
-    func testCatalogueHistoryIsNotDisplayedAndOnlyConfirmedIdleSessionsAreFolded() {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { manager.setEnabled(false) }
-        publish(a, source: source); publish(b, source: source, status: .unknown)
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a])))
-        XCTAssertEqual(manager.liveGroups.map { $0.id }, [a])
-        XCTAssertTrue(manager.idleGroups.isEmpty)
-        XCTAssertEqual(manager.activeGroups.map { $0.id }, [a])
-        XCTAssertEqual(manager.defaultDetailGroup?.id, a)
-        manager.showSessionList()
-        XCTAssertTrue(manager.panel.prefersSessionList)
-        publish(b, source: source, sequence: 2, status: .completed)
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [a, b])))
-        XCTAssertEqual(manager.idleGroups.map { $0.id }, [b])
-        XCTAssertNil(manager.defaultDetailGroup, "The list keeps idle sessions behind their disclosure")
-        manager.selectSession(b)
-        XCTAssertEqual(manager.currentGroup?.id, a, "A selected completed session cannot hide running work in the preview")
-        manager.leavePanel()
-        XCTAssertFalse(manager.panel.prefersSessionList)
-        publish(a, source: source, sequence: 2, status: .completed)
-        XCTAssertTrue(manager.activeGroups.isEmpty); XCTAssertEqual(manager.idleGroups.map { $0.id }, [b])
-        XCTAssertNil(manager.defaultDetailGroup); XCTAssertEqual(manager.currentGroup?.id, a)
-        publish(a, source: source, turn: "turn-2", sequence: 3)
-        XCTAssertEqual(manager.activeGroups.map { $0.id }, [a])
-        XCTAssertEqual(manager.idleGroups.map { $0.id }, [b])
-    }
-
-    func testRecentCompletionsAreBoundedByEventsAndClearedOnRestartDisconnectOrDisable() {
-        let source = AgentMessageFixtureSource(), manager = AgentManager(sourceFactory: { source })
-        manager.setEnabled(true); defer { manager.setEnabled(false) }
-        let ids = (0..<5).map { CodexAgentState.id(String(format: "00000000-0000-4000-8000-%012d", $0)) }
-        publish(ids[4], source: source, status: .completed)
-        for id in ids.prefix(4) { publish(id, source: source) }
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: Set(ids))))
-        XCTAssertTrue(manager.recentCompletedGroups.isEmpty, "Initial completed history is not a new completion")
-        for (index, id) in ids.prefix(4).enumerated() {
-            publish(id, source: source, sequence: 2, status: index == 1 ? .failed : index == 2 ? .cancelled : .completed)
-        }
-        XCTAssertTrue(manager.activeGroups.isEmpty)
-        XCTAssertEqual(manager.recentCompletedGroups.map { $0.id }, [ids[3], ids[2], ids[1]])
-        XCTAssertEqual(Set(manager.idleGroups.map { $0.id }), [ids[0], ids[4]])
-        publish(ids[1], source: source, sequence: 3, status: .failed)
-        XCTAssertEqual(manager.recentCompletedGroups.map { $0.id }, [ids[3], ids[2], ids[1]], "Repeated terminal metadata cannot reorder completions")
-        publish(ids[2], source: source, turn: "turn-2", sequence: 3)
-        XCTAssertEqual(manager.activeGroups.map { $0.id }, [ids[2]])
-        XCTAssertEqual(manager.recentCompletedGroups.map { $0.id }, [ids[3], ids[1]])
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: Set(ids).subtracting([ids[3]]))))
-        XCTAssertEqual(manager.recentCompletedGroups.map { $0.id }, [ids[1]])
-        source.receive?(.connection(.disconnected))
-        XCTAssertTrue(manager.defaultGroups.isEmpty)
-        source.receive?(.connection(.connected))
-        publish(ids[1], source: source, status: .completed)
-        XCTAssertTrue(manager.recentCompletedGroups.isEmpty)
-        publish(ids[0], source: source)
-        publish(ids[0], source: source, sequence: 2, status: .completed)
-        XCTAssertEqual(manager.recentCompletedGroups.count, 1)
-        manager.setEnabled(false); manager.setEnabled(true)
-        publish(ids[0], source: source, status: .completed)
-        source.receive?(.interaction(AgentInteractionSnapshot(liveSessionIDs: [ids[0]])))
-        XCTAssertTrue(manager.recentCompletedGroups.isEmpty)
+        let generation = manager.lifecycleGeneration
+        state.agentEnabled = false
+        manager.setEnabled(false)
+        XCTAssertEqual(manager.attentionCount, 0)
+        manager.setEnabled(true)
+        manager.receive(first, generation: generation)
+        XCTAssertTrue(manager.recent.isEmpty)
     }
 }

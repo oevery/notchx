@@ -46,11 +46,11 @@ struct IslandNavigation: Equatable {
 
 extension AppState {
     private var agentActivitySummary: String? {
-        if activityFacts.waitingSessionCount > 0 {
-            return L10n.format("%d waiting", activityFacts.waitingSessionCount)
+        if activityFacts.agentAlertCount > 0 {
+            return L10n.format("%d new alerts", activityFacts.agentAlertCount)
         }
-        if activityFacts.runningSessionCount > 0 {
-            return L10n.format("%d running", activityFacts.runningSessionCount)
+        if activityFacts.agentRequestCount > 0 {
+            return L10n.format("%d requests", activityFacts.agentRequestCount)
         }
         return nil
     }
@@ -89,9 +89,7 @@ extension AppState {
             return
         }
         switch compactPresentationModule {
-        case .builtIn(.agent):
-            AgentManager.shared.showSessionList()
-            presentFullExpandedModule(.agent)
+        case .builtIn(.agent): presentFullExpandedModule(.agent)
         case .builtIn(.nowPlaying): presentNowPlaying()
         case .builtIn(.tools): presentFullExpandedModule(.tools)
         default:

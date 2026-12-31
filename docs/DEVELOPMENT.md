@@ -23,7 +23,7 @@
 
 ```sh
 # 定向 Core，跳过工具检查，仍校验计划边界
-mise run test -- --native-only -only-testing:NotchXTests/AgentSessionStoreTests
+mise run test -- --native-only -only-testing:NotchXTests/AgentExperienceTests
 
 # 完整 Core 与工具自测，保留结果
 mise run test:full -- -resultBundlePath build/pre-release.xcresult
@@ -57,11 +57,11 @@ Core、引擎集成、DesktopUI 和[人工验收](ACCEPTANCE.md)分别记录结�
 | 受影响的行为 | 相关测试 |
 | --- | --- |
 | 服务共享、独立启停、拒绝停用与重试 | NativeModuleRegistryTests、ModuleOwnershipTests、ToolsTests |
-| 活动选择、呈现与调度 | PresentationBehaviorTests、ModuleRefreshSchedulerTests、IslandMotionTests、AgentExperienceTests |
+| 活动选择、呈现与调度 | PresentationBehaviorTests、ModuleRefreshSchedulerTests、IslandMotionTests、AgentHostLifecycleTests |
 | 旧偏好、主页、文件引用与阅读恢复 | PreferenceCompatibilityTests、SettingsRestoreTests |
 | 规则优先级、双窗口音量详情、锁屏计时与引擎恢复 | AutomationTests |
 | 暂存架导入、所有权、删除和导出 | ShelfTransferTests、ShelfRemovalTests、ShelfExportLifecycleTests |
-| 智能体来源切换、旧订阅拒绝与可信导航 | AgentHostLifecycleTests、CodexLiveStatusSourceTests |
+| 智能体插件、桥接、网关和通知跳转 | AgentHookTransportTests、AgentExperienceTests、AgentHostLifecycleTests |
 | 日历日期切换、撤权和提醒去重 | CalendarConcurrencyTests、ModuleReliabilityTests |
 | 文稿与阅读恢复、音频释放和识别回调 | TeleprompterSessionTests、TeleprompterAudioLifecycleTests |
 
@@ -95,7 +95,7 @@ Core、引擎集成、DesktopUI 和[人工验收](ACCEPTANCE.md)分别记录结�
 | [build-native-components.sh](../scripts/build-native-components.sh) | Xcode 阶段重建资源和许可，组装内置引擎及已编译的 Agent 辅助程序 |
 | [release.py](../scripts/release.py) | 读取版本，构建和验证签名应用、DMG 与 CI 交付输入 |
 | [test-release.py](../scripts/test-release.py) | 自测环境预检、参数、失败传播、版本、架构、资源拒绝、P12 导出、私钥路径和权限、CI 缺失凭据及临时钥匙串清理 |
-| [prepare-agent-icons.py](../scripts/prepare-agent-icons.py) | 从保留的品牌 SVG 重建 PNG |
+| [prepare-agent-icons.py](../scripts/prepare-agent-icons.py) | 更新 Magpie 时，从对应标签的本地源码生成 Hook 清单与内置 SVG，例如 `mise exec -- python3 scripts/prepare-agent-icons.py /path/to/magpie --version v0.1.8025`。核对清单、许可、图标与深浅色渲染后一起纳入版本控制。普通构建直接使用仓库资源。 |
 
 ## 产物与交付
 

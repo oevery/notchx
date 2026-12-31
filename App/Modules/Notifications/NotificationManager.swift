@@ -13,9 +13,7 @@ final class NotificationManager: ObservableObject {
     private let isFocused: () -> Bool
     private var isEnabled = false
     private var engineObserver: AnyCancellable?
-    private var activeRequests = Set<NoticeEvent.Action>()
-    private var approvalDeadline: Date?
-    private var approvalExpiry: Task<Void, Never>?
+    private let navigator: AgentNavigator
     private var pauseExpiry: Task<Void, Never>?
     private var recentEvents: [String] = []
     private var pendingIDs = Set<String>()
@@ -34,9 +32,10 @@ final class NotificationManager: ObservableObject {
         return recentNotifications.first { $0.id == presentedID }
     }
 
-    init(state: AppState? = nil, isFocused: @escaping () -> Bool = { false }) {
+    init(state: AppState? = nil, navigator: AgentNavigator? = nil, isFocused: @escaping () -> Bool = { false }) {
         let state = state ?? .shared
         self.state = state
+        self.navigator = navigator ?? AgentNavigator()
         self.isFocused = isFocused
         preferences = NoticePreferences.read(state.modulePreferenceStore)
         alertsPausedUntil = state.modulePreferenceStore.object(forKey: Self.pausedUntilKey) as? Date
@@ -148,7 +147,8 @@ final class NotificationManager: ObservableObject {
         guard isEnabled, state.notificationsEnabled, !state.isKeyboardCleaningActive,
               let current = recentNotifications.first(where: { $0.id == id }) else { return }
         failureID = nil
-        if current.action.open(in: state) {
+        if current.action.open(in: state, navigator: navigator) {
+            current.onOpened?()
             endBanner()
         } else {
             failureID = current.id
@@ -174,15 +174,16 @@ final class NotificationManager: ObservableObject {
     }
 
     func post(_ kind: NoticeEvent.Kind, id: String = UUID().uuidString, detail: String = "",
-              action: NoticeEvent.Action, silent: Bool = false) {
+              action: NoticeEvent.Action, onOpened: (@MainActor () -> Void)? = nil) {
         let delivery = preferences.delivery(for: kind)
         guard isEnabled, state.notificationsEnabled, delivery != .off else { return }
         let key = "\(kind.rawValue):\(id)"
         if let index = recentNotifications.firstIndex(where: { $0.id == key }) {
             guard recentNotifications[index].action == action, recentNotifications[index].detail != detail else { return }
-            let timestamp = recentNotifications[index].timestamp
+            let original = recentNotifications[index]
             recentNotifications[index] = NoticeEvent(id: key, kind: kind, action: action,
-                                                     timestamp: timestamp, detail: detail)
+                                                     timestamp: original.timestamp, detail: detail,
+                                                     onOpened: original.onOpened)
             return
         }
         // A late update must not bring a dismissed or evicted event back into the feed.
@@ -190,69 +191,18 @@ final class NotificationManager: ObservableObject {
         recentEvents.append(key)
         if recentEvents.count > 100 { recentEvents.removeFirst() }
 
-        let item = NoticeEvent(id: key, kind: kind, action: action, timestamp: .now, detail: detail)
+        let item = NoticeEvent(id: key, kind: kind, action: action, timestamp: .now, detail: detail,
+                               onOpened: onOpened)
         let protected = state.notificationPanel?.interacting == true ||
             (state.currentState == .expanded && state.activeBuiltInModule == .notifications && state.protectsCurrentActivity)
         recentNotifications.insert(item, at: 0)
         applyRetentionLimit()
-        if delivery == .automatic && !silent && !protected { deliver(item) }
+        if delivery == .automatic && !protected { deliver(item) }
     }
 
     func withdrawAgentRequests() {
-        approvalExpiry?.cancel()
-        approvalExpiry = nil
-        approvalDeadline = nil
-        guard !activeRequests.isEmpty else { return }
-        activeRequests.removeAll()
         recentNotifications.removeAll { $0.kind == .approval || $0.kind == .input }
         reconcileHistory()
-    }
-
-    func reconcileAttention(_ agent: AgentManager) {
-        guard isEnabled, agent.connection == .connected else { withdrawAgentRequests(); return }
-        if activeRequests.isEmpty, agent.interaction.approvals.isEmpty,
-           !agent.interaction.contexts.values.contains(where: { $0.pendingInput != nil }) { return }
-        let now = Date()
-        var earliest: Date?
-        var requests = Set<NoticeEvent.Action>()
-        var arrivals: [(NoticeEvent.Kind, NoticeEvent.Action, String, AgentPanelRoute)] = []
-        for group in agent.groups {
-            guard let id = agent.activeInputID(for: group) else { continue }
-            let action = NoticeEvent.Action.input(group.id, id, group.root.runID)
-            requests.insert(action)
-            if !activeRequests.contains(action) { arrivals.append((.input, action, group.root.title, .detail(group.id))) }
-        }
-        for request in agent.interaction.approvals where request.expiresAt > now {
-            guard let session = agent.activeSession(request.sessionID, turn: request.turnID) else { continue }
-            let action = NoticeEvent.Action.approval(request.id, request.sessionID, request.turnID)
-            requests.insert(action)
-            if !activeRequests.contains(action) { arrivals.append((.approval, action, session.title, .approval(request.id))) }
-            earliest = min(earliest ?? .distantFuture, request.expiresAt)
-        }
-
-        // Track requests independently of history so clearing a record or changing
-        // its delivery preference cannot replay it on the next progress update.
-        if !activeRequests.isSubset(of: requests) {
-            recentNotifications.removeAll { activeRequests.contains($0.action) && !requests.contains($0.action) }
-            reconcileHistory()
-        }
-        activeRequests = requests
-        let viewingAgent = state.currentState == .fullExpanded && state.fullExpandedSelectedTab == .module(.builtIn(.agent))
-        let visibleRoute = viewingAgent ? agent.displayedRoute : nil
-        for (kind, action, title, route) in arrivals {
-            post(kind, detail: title, action: action, silent: visibleRoute == route)
-        }
-
-        guard earliest != approvalDeadline else { return }
-        approvalExpiry?.cancel()
-        approvalDeadline = earliest
-        guard let earliest else { approvalExpiry = nil; return }
-        approvalExpiry = Task { [weak self, weak agent] in
-            try? await Task.sleep(for: .seconds(max(0, earliest.timeIntervalSinceNow)))
-            guard !Task.isCancelled, let self, isEnabled, let agent else { return }
-            approvalDeadline = nil
-            reconcileAttention(agent)
-        }
     }
 
     private func deliver(_ item: NoticeEvent) {

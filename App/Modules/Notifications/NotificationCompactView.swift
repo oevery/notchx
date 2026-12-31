@@ -7,10 +7,7 @@ struct NotificationCompactView: View {
         HStack(spacing: 6) {
             if let latestNotification = manager.latestNotification {
                 let preview = manager.displayNotification(latestNotification)
-                Image(systemName: preview.icon)
-                    .font(.system(size: 10))
-                    .frame(width: 14, height: 14)
-                    .accessibilityHidden(true)
+                NoticeIcon(item: preview, size: 14, symbolSize: 10)
 
                 Text(verbatim: preview.title)
                     .font(.system(size: 11, weight: .medium))

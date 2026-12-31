@@ -36,21 +36,6 @@
 "Release all keys, then click Start Cleaning again." = "Release all keys, then click Start Cleaning again.";
 "Could not lock the keyboard. Cleaning has not started." = "Could not lock the keyboard. Cleaning has not started.";
 "Cleaning interrupted. The keyboard is no longer locked." = "Cleaning interrupted. The keyboard is no longer locked.";
-"Desktop and CLI connected" = "Desktop and CLI connected";
-"Desktop connected" = "Desktop connected";
-"CLI connected" = "CLI connected";
-"Disabled; Codex refresh pending" = "Disabled; Codex refresh pending";
-"Not needed while connected" = "Not needed while connected";
-"On when needed" = "On when needed";
-"Connects to your existing Desktop and CLI sessions." = "Connects to your existing Desktop and CLI sessions.";
-"Open a Codex chat to connect. For clients without a live connection, you can enable fallback Hooks below." = "Open a Codex chat to connect. For clients without a live connection, you can enable fallback Hooks below.";
-"Uses existing Desktop IPC and CLI daemon connections. No extra service is started." = "Uses existing Desktop IPC and CLI daemon connections. No extra service is started.";
-"Fallback Hooks" = "Fallback Hooks";
-"Use fallback Hooks" = "Use fallback Hooks";
-"Optional. Installs only when enabled and needed; review new or changed Hooks in Codex." = "Optional. Installs only when enabled and needed; review new or changed Hooks in Codex.";
-"Fallback Hooks are off" = "Fallback Hooks are off";
-"Live connections are preferred. Hooks are optional and are never installed just by enabling Codex integration." = "Live connections are preferred. Hooks are optional and are never installed just by enabling Codex integration.";
-"Fallback runs only when Codex integration is enabled and a live connection is unavailable. Installing Hooks does not enable them." = "Fallback runs only when Codex integration is enabled and a live connection is unavailable. Installing Hooks does not enable them.";
 " — notch" = " — notch";
 "%@ automation" = "%@ automation";
 "%@ last played" = "%@ last played";
@@ -515,27 +500,9 @@
 "%.1f s" = "%.1f s";
 
 /* Agent module */
-"%d need attention" = "%d sessions need attention";
 "Agent" = "Agent";
-"Agent not configured" = "Agent not configured";
 "Cancelled" = "Cancelled";
-"Completed" = "Completed";
-"Failed" = "Failed";
-"Running" = "Running";
-"Waiting for approval" = "Waiting for approval";
-"Waiting for input" = "Waiting for input";
-"Agent source access denied" = "Agent source access denied";
-"Agent source disconnected" = "Agent source disconnected";
-"Agent source format unsupported" = "Agent source format unsupported";
-"Agent source unavailable" = "Agent source unavailable";
-"Open in Codex Desktop" = "Open in Codex Desktop";
-"Read-only agent status and session information. Approvals stay in Codex Desktop." = "View agent status and session information. Handle approval requests in Codex Desktop.";
-"Activity unavailable" = "Activity unavailable";
-"%d recent sessions" = "%d recent sessions";
-"No recent Codex catalog sessions" = "No recent Codex sessions";
-"Recent local Codex catalog sessions. This list is not a complete active-session inventory; live activity is unavailable." = "Recent sessions from the local Codex index. This is not a complete list of active sessions, and live activity is unavailable.";
-"The current source reads user-tagged local Codex catalog metadata, including session titles. It does not read message bodies, install hooks, or request new permissions." = "This read-only source reads metadata for user-tagged sessions in the local Codex index, including session titles. It does not read message bodies, install hooks, or request permissions.";
-"The local Codex session catalog is unavailable. Sessions appear only when a supported catalog can be read." = "The local Codex session index is unavailable. Sessions appear only when a supported index can be read.";
+"Open in ChatGPT" = "Open in ChatGPT";
 
 // Native settings controls
 "Show in screenshots and screen recordings" = "Show in screenshots and screen recordings";
@@ -802,8 +769,6 @@
 "Keep forever" = "Keep forever";
 "Display selection" = "Display selection";
 "Visible calendar countdown" = "Visible calendar countdown";
-"1 session needs attention" = "1 session needs attention";
-"1 recent session" = "1 recent session";
 
 "Reading guide position" = "Reading guide position";
 "Global prompter shortcuts" = "Global prompter shortcuts";
@@ -842,244 +807,18 @@
 "Right" = "Right";
 "Scroll speed" = "Scroll speed";
 
-// Codex hook integration.
-"%d hook events received" = "%d hook events received";
-"Accepted by Codex queue" = "Accepted by Codex queue";
-"Allow once" = "Allow once";
+// Magpie events
 "Approval requested" = "Approval requested";
-"Cannot update hooks. Review file ownership, symbolic links, and configuration syntax." = "Cannot update hooks. Review file ownership, symbolic links, and configuration syntax.";
 "Check connection" = "Check connection";
-"Choose a target session" = "Choose a target session";
-"Codex hooks are not installed." = "Codex hooks are not installed.";
-"Codex hooks provide live status and supported approvals. Suggestions are sent to an existing session." = "Codex hooks provide live status and supported approvals. Suggestions are sent to an existing session.";
-"Delivery unconfirmed. Check the original session before sending again." = "Delivery unconfirmed. Check the original session before sending again.";
-"Deny" = "Deny";
-"Dismiss suggestion" = "Dismiss suggestion";
-"Drafts could not be saved. Keep this page open and copy important suggestions." = "Drafts could not be saved. Keep this page open and copy important suggestions.";
-"Edit suggestion" = "Edit suggestion";
-"Entries without verified events keep unknown activity." = "Entries without verified events keep unknown activity.";
-"Handle in Codex" = "Handle in Codex";
-"Hook listener ready" = "Hook listener ready";
-"Hook listener unavailable" = "Hook listener unavailable";
-"Hooks configured; review new or changed hooks in Codex." = "Hooks configured; review new or changed hooks in Codex.";
-"Install Codex hooks" = "Install Codex hooks";
-"Install changes only NotchX hook entries and creates a backup. New hooks require trust in Codex. Nothing is installed automatically." = "Install changes only NotchX hook entries and creates a backup. New hooks require trust in Codex. Nothing is installed automatically.";
-"Live updates require trusted Codex hooks. Entries without events show unknown activity." = "Live updates require trusted Codex hooks. Entries without events show unknown activity.";
-"Not sent. Check the Codex CLI, local service, and target session." = "Not sent. Check the Codex CLI, local service, and target session.";
-"Open session" = "Open session";
-"Ready to queue in the original session" = "Ready to queue in the original session";
-"Remove NotchX hooks" = "Remove NotchX hooks";
-"Review hook configuration" = "Review hook configuration";
-"Save draft" = "Save draft";
-"Send to this session" = "Send to this session";
-"Sending uses the installed Codex CLI and its existing local service. A missing service or unsupported command is reported without creating another session." = "Sending uses the installed Codex CLI and its existing local service. A missing service or unsupported command is reported without creating another session.";
-"Sending..." = "Sending...";
-"Suggested next steps" = "Suggested next steps";
-"Target session" = "Target session";
-"The helper reads bounded metadata from the current hook transcript to identify child threads and the approval reviewer. Unknown or automatic reviewers stay with Codex." = "The helper reads bounded metadata from the current hook transcript to identify child threads and the approval reviewer. Unknown or automatic reviewers stay with Codex.";
-"The hook listener is unavailable. Recent session metadata remains read-only." = "The hook listener is unavailable. Recent session metadata remains read-only.";
-"The native hook helper is missing. Build the complete app bundle." = "The native hook helper is missing. Build the complete app bundle.";
-"Turn ended" = "Turn ended";
-"No recent Codex sessions" = "No recent Codex sessions";
-"Sessions appear from the local catalog or verified Codex hooks. Install hooks in Agent settings to receive live activity." = "Sessions appear from the local catalog or verified Codex hooks. Install hooks in Agent settings to receive live activity.";
-"The local Codex catalog is unavailable. Verified hooks can still report sessions; check the connection in Agent settings." = "The local Codex catalog is unavailable. Verified hooks can still report sessions; check the connection in Agent settings.";
-"Checking suggestion delivery support..." = "Checking suggestion delivery support...";
-"Suggestion delivery unavailable: Codex CLI was not found." = "Suggestion delivery unavailable: Codex CLI was not found.";
-"Suggestion delivery unavailable: this Desktop has no connectable local service. Hooks may still work. No service will be started automatically." = "Suggestion delivery unavailable: this Desktop has no connectable local service. Hooks may still work. No service will be started automatically.";
-"Suggestion delivery unavailable: the installed CLI does not support the required queue command." = "Suggestion delivery unavailable: the installed CLI does not support the required queue command.";
-"Queue command and a local endpoint are present. Actual delivery still requires confirmation from Codex." = "Queue command and a local endpoint are present. Actual delivery still requires confirmation from Codex.";
-
-"%d pending" = "%d pending";
-
-"%d sessions" = "%d sessions";
-
-"%d subagents" = "%d subagents";
-
-"Accepted by Codex" = "Accepted by Codex";
-
-"Append suggestion" = "Append suggestion";
-
-"Back to sessions" = "Back to sessions";
-
-"Codex" = "Codex";
-
-"I checked the original session" = "I checked the original session";
-
-"Last update" = "Last update";
-
-"Message delivery unavailable. Check the connection in Agent settings." = "Message delivery unavailable. Check the connection in Agent settings.";
-
-"Not sent. The draft has been preserved." = "Not sent. The draft has been preserved.";
-
-"Preview sessions" = "Preview sessions";
-
-"Queue" = "Queue";
-
-"Send" = "Send";
-
-"Send after this turn ends" = "Send after this turn ends";
-
-"Steer" = "Steer";
-
-"Task list %d/%d" = "Task list %d/%d";
-
-"Turn summary" = "Turn summary";
-
-"Working" = "Working";
-
-"You" = "You";
-
-"Add a message..." = "Add a message...";
-
-"Added to queue" = "Added to queue";
-"Message is too long. Limit: 32 KB." = "Message is too long. Limit: 32 KB.";
-"Message delivery unavailable. Open the original session to continue." = "Message delivery unavailable. Open the original session to continue.";
-
-"Idle sessions" = "Idle sessions";
+"ChatGPT (Codex)" = "ChatGPT (Codex)";
+"Codex Hooks" = "Codex Hooks";
+"Selected in Magpie. Turn off to remove this target." = "Selected in Magpie. Turn off to remove this target.";
+"Open agent activity" = "Open agent activity";
 "Idle" = "Idle";
-"No active sessions" = "No active sessions";
-"No live Codex sessions" = "No live Codex sessions";
-"%d live sessions" = "%d live sessions";
-"Only sessions confirmed by a live source are shown." = "Only sessions confirmed by a live source are shown.";
-"No live session has been confirmed. Open a Codex chat or check the connection in Agent settings." = "No live session has been confirmed. Open a Codex chat or check the connection in Agent settings.";
-
-"The installed helper matches this app." = "The installed helper matches this app.";
-
-"The installed helper differs from this app. Update it to receive project, branch and model metadata." = "The installed helper differs from this app. Update it to receive project, branch and model metadata.";
-
-"The configured helper is missing. Restore it to receive Codex events." = "The configured helper is missing. Restore it to receive Codex events.";
-
-"The helper could not be verified. Check file ownership and rebuild the complete app bundle." = "The helper could not be verified. Check file ownership and rebuild the complete app bundle.";
-
-"Update hook helper" = "Update hook helper";
-"Restore hook helper" = "Restore hook helper";
-
-"Updates only the NotchX helper. Review any hook trust prompt in Codex, then trigger a new event to refresh session details." = "Updates only the NotchX helper. Review any hook trust prompt in Codex, then trigger a new event to refresh session details.";
-
-"Session details are incomplete. Check the hook helper in Agent settings." = "Session details are incomplete. Check the hook helper in Agent settings.";
-
 "This build uses an ad-hoc or unsigned identity. macOS may require permission again after rebuilding. Configure a development signing certificate to keep the app identity stable." = "This build uses an ad-hoc or unsigned identity. macOS may require permission again after rebuilding. Configure a development signing certificate to keep the app identity stable.";
-
-"Waiting for progress" = "Waiting for progress";
-
-"Current step" = "Current step";
-
-"Running command" = "Running command";
-
-"Reading file" = "Reading file";
-
-"Finding files" = "Finding files";
-
-"Editing files" = "Editing files";
-
-"Updating plan" = "Updating plan";
-"Running · No detailed progress" = "Running · No detailed progress";
-"Just finished" = "Just finished";
-"Needs your answer" = "Needs your answer";
-"Answer in Codex" = "Answer in Codex";
-"Your answer" = "Your answer";
-"Choose an option" = "Choose an option";
-"Submit answer" = "Submit answer";
-"Cancel turn" = "Cancel turn";
-"Last known: %@" = "Last known: %@";
-"Answer submitted" = "Answer submitted";
-"Answer not sent." = "Answer not sent.";
-"Decision delivery unconfirmed. Check Codex before deciding again." = "Decision delivery unconfirmed. Check Codex before deciding again.";
-"Answer delivery unconfirmed. Check Codex before answering again." = "Answer delivery unconfirmed. Check Codex before answering again.";
-"%d hook events ignored" = "%d hook events ignored";
-"%@ · %d" = "%@ · %d";
-"Live progress: %d observers, %d updates" = "Live progress: %d observers, %d updates";
-"Transcript identity not verified" = "Transcript identity not verified";
-"Event belongs to another turn" = "Event belongs to another turn";
-"Event has no turn identity" = "Event has no turn identity";
-"Session not verified" = "Session not verified";
-"Turn already closed" = "Turn already closed";
-"Duplicate event" = "Duplicate event";
-"Expired event" = "Expired event";
-"Tool already finished" = "Tool already finished";
-"Invalid event" = "Invalid event";
-"Public progress and questions use new records from verified live chats. Start a new turn after updating the helper." = "Public progress and questions use new records from verified live chats. Start a new turn after updating the helper.";
-"The installed helper differs from this app. Update it to enable public progress and question notifications." = "The installed helper differs from this app. Update it to enable public progress and question notifications.";
-"Tool events: %d started, %d ended" = "Tool events: %d started, %d ended";
-"%d hook events rejected" = "%d hook events rejected";
 "Expanded" = "Expanded";
 "Collapsed" = "Collapsed";
-"Editing %@" = "Editing %@";
-"Edited %@" = "Edited %@";
-"Failed to edit %@" = "Failed to edit %@";
-"Cancelled editing %@" = "Cancelled editing %@";
-"Reading %@" = "Reading %@";
-"Read %@" = "Read %@";
-"Failed to read %@" = "Failed to read %@";
-"Cancelled reading %@" = "Cancelled reading %@";
-"Running %@" = "Running %@";
-"Ran %@" = "Ran %@";
-"Command failed: %@" = "Command failed: %@";
-"Command cancelled: %@" = "Command cancelled: %@";
-"Searching %@" = "Searching %@";
-"Searched %@" = "Searched %@";
-"Failed to search %@" = "Failed to search %@";
-"Cancelled searching %@" = "Cancelled searching %@";
-"Updating plan: %@" = "Updating plan: %@";
-"Updated plan: %@" = "Updated plan: %@";
-"Failed to update plan: %@" = "Failed to update plan: %@";
-"Cancelled updating plan: %@" = "Cancelled updating plan: %@";
-"Calling %@" = "Calling %@";
-"Finished %@" = "Finished %@";
-"Failed: %@" = "Failed: %@";
-"Cancelled: %@" = "Cancelled: %@";
-
-"Checking..." = "Checking...";
-"Configured" = "Configured";
-"Not configured" = "Not configured";
-"Events received" = "Events received";
-"Waiting for activity" = "Waiting for activity";
-"Ready to verify" = "Ready to verify";
-"CLI unavailable" = "CLI unavailable";
-"Incompatible CLI" = "Incompatible CLI";
-"Update the helper to receive current activity." = "Update the helper to receive current activity.";
-"Restore the helper to receive activity." = "Restore the helper to receive activity.";
-"The connection helper could not be verified." = "The connection helper could not be verified.";
-"View agent activity and manage your Codex connection." = "View agent activity and manage your Codex connection.";
-"Codex connection" = "Codex connection";
-"Status updates" = "Status updates";
-"Message delivery" = "Message delivery";
-"Activity sync and message delivery are checked separately." = "Activity sync and message delivery are checked separately.";
-"Configure connection" = "Configure connection";
-"Reconfigure connection" = "Reconfigure connection";
-"Connection diagnostics" = "Connection diagnostics";
-"Integrations" = "Integrations";
-"Hooks configuration" = "Hooks configuration";
-"Manage" = "Manage";
-"Configure" = "Configure";
-"Needs attention" = "Needs attention";
-"Codex Hooks" = "Codex Hooks";
-"Hook helper" = "Hook helper";
-"Matches this app" = "Matches this app";
-"Update available" = "Update available";
-"Not installed" = "Not installed";
-"Not verified" = "Not verified";
-"Connection details" = "Connection details";
-"Enable Codex integration" = "Enable Codex integration";
-"This integration is off. Enable it to receive activity." = "This integration is off. Enable it to receive activity.";
-"The Agent module is off. Your integration choices are kept; Hooks can still be managed." = "The Agent module is off. Your integration choices are kept; Hooks can still be managed.";
-"Background integration is off. Installed hooks remain configured; remove them in Manage to stop Codex invoking the helper." = "Background integration is off. Installed hooks remain configured; remove them in Manage to stop Codex invoking the helper.";
-"Codex integration is off" = "Codex integration is off";
-"Send available" = "Send available";
-"Messages can be sent to an open Desktop session after its turn ends. This Desktop compatibility connection does not support steering or queuing." = "Messages can be sent to an open Desktop session after its turn ends. This Desktop compatibility connection does not support steering or queuing.";
-"Enable Codex in Agent settings to receive activity. Hooks can still be managed." = "Enable Codex in Agent settings to receive activity. Hooks can still be managed.";
-"Review Hooks in Codex" = "Review Hooks in Codex";
-"Waiting for runtime refresh" = "Waiting for runtime refresh";
-"Some Hook events paused" = "Some Hook events paused";
-"Hooks ready as fallback" = "Hooks ready as fallback";
-"Codex integration is off. Its helper stops processing; saved Hooks remain available." = "Codex integration is off. Its helper stops processing; saved Hooks remain available.";
-"Primary connections: %d sessions" = "Primary connections: %d sessions";
-"NotchX installs and updates only its own Hooks. Review new or changed definitions in Codex." = "NotchX installs and updates only its own Hooks. Review new or changed definitions in Codex.";
-"Connected to the existing Codex service. Message actions depend on the selected session's verified capabilities." = "Connected to the existing Codex service. Message actions depend on the selected session's verified capabilities.";
-
-"Sessions use existing Codex connections for live activity, with Hooks as fallback." = "Sessions use existing Codex connections for live activity, with Hooks as fallback.";
-
-"NotchX maintains only its own Hook entries and creates a backup. New or changed Hooks require trust in Codex." = "NotchX maintains only its own Hook entries and creates a backup. New or changed Hooks require trust in Codex.";
+"New alerts" = "New alerts";
 "Dispatch: %@ ms" = "Dispatch: %@ ms";
 
 "Automation" = "Automation";
@@ -1179,8 +918,6 @@
 "Lock after inactivity" = "Lock after inactivity";
 "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end.";
 "All modules" = "All modules";
-"%d running" = "%d running";
-"%d waiting" = "%d waiting";
 "Show today’s events" = "Show today’s events";
 "Copied" = "Copied";
 "Copy failed" = "Copy failed";
@@ -1318,9 +1055,7 @@
 "Inside island" = "Inside island";
 "Banner and history" = "Banner and history";
 "History only" = "History only";
-"Your reply is needed" = "Your reply is needed";
 "Turn finished" = "Turn finished";
-"Turn failed" = "Turn failed";
 "Automation action failed" = "Automation action failed";
 "Calendar reminder" = "Calendar reminder";
 "Keep Awake ended" = "Keep Awake ended";
@@ -1394,3 +1129,101 @@
 "AirDrop unavailable" = "AirDrop unavailable";
 "Unable to export item" = "Unable to export item";
 "Preparing AirDrop: %d of %d" = "Preparing AirDrop: %d of %d";
+"%d new alerts" = "%d new alerts";
+"%d requests" = "%d requests";
+"%d queued" = "%d queued";
+"Checking connection…" = "Checking connection…";
+"Magpie gateway unavailable" = "Magpie gateway unavailable";
+"Connected to Magpie" = "Connected to Magpie";
+"Prompt submitted" = "Prompt submitted";
+"Activity" = "Activity";
+"Agent settings" = "Agent settings";
+"Could not open Magpie." = "Could not open Magpie.";
+"Event listener unavailable" = "Event listener unavailable";
+"Model requests" = "Model requests";
+"Open Magpie" = "Open Magpie";
+"Partially priced" = "Partially priced";
+"Usage today" = "Usage today";
+"Usage unavailable" = "Usage unavailable";
+"Local gateway" = "Local gateway";
+"Magpie" = "Magpie";
+"Notification settings" = "Notification settings";
+"Open the original app and check this session." = "Open the original app and check this session.";
+"Agent alerts" = "Agent alerts";
+"Repair plugin" = "Repair plugin";
+"Checking Magpie Library…" = "Checking Magpie Library…";
+"Install Magpie to manage agent alerts." = "Install Magpie to manage agent alerts.";
+"A plugin with the same name has another source. Check Magpie Library." = "A plugin with the same name has another source. Check Magpie Library.";
+"Could not verify the plugin. Check Magpie Library, then refresh." = "Could not verify the plugin. Check Magpie Library, then refresh.";
+"Plugin files are missing. Reinstall NotchX." = "Plugin files are missing. Reinstall NotchX.";
+"The plugin changed in Magpie. Check the current selection and try again." = "The plugin changed in Magpie. Check the current selection and try again.";
+"Could not confirm the change for %@. Check that Magpie detects this client." = "Could not confirm the change for %@. Check that Magpie detects this client.";
+"Enable the Agent module to receive alerts." = "Enable the Agent module to receive alerts.";
+"Alert delivery" = "Alert delivery";
+"Remove the alert plugin from Magpie?" = "Remove the alert plugin from Magpie?";
+"Remove plugin" = "Remove plugin";
+"Magpie will remove this plugin and its hooks from all agents." = "Magpie will remove this plugin and its hooks from all agents.";
+"Missing hooks" = "Missing hooks";
+"Repair clears this plugin’s selection. Choose agents again after repair." = "Repair clears this plugin’s selection. Choose agents again after repair.";
+"Plugin disabled" = "Plugin disabled";
+"Enabling the plugin restores alerts for the selected agents." = "Enabling the plugin restores alerts for the selected agents.";
+"Enable plugin" = "Enable plugin";
+"Selected, but Magpie reports no compatible hooks." = "Selected, but Magpie reports no compatible hooks.";
+"More options" = "More options";
+"Permission requests, turn completion and interruption. Open the original session." = "Permission requests, turn completion and interruption. Open the original session.";
+"Permission requests, client notifications and turn completion" = "Permission requests, client notifications and turn completion";
+"Prompt submission and turn completion" = "Prompt submission and turn completion";
+"Agent notification" = "Agent notification";
+"Turn interrupted" = "Turn interrupted";
+"%d s" = "%d s";
+"%d min %d s" = "%d min %d s";
+"%d h %d min" = "%d h %d min";
+"Could not read the full list of local agents from Magpie. Refresh to try again." = "Could not read the full list of local agents from Magpie. Refresh to try again.";
+"Magpie found no local agents that support alerts. Refresh after installing one." = "Magpie found no local agents that support alerts. Refresh after installing one.";
+"Alert plugin" = "Alert plugin";
+"Not enabled" = "Not enabled";
+"Installed" = "Installed";
+"Configured" = "Configured";
+"Notifications are off" = "Notifications are off";
+"Alerts paused" = "Alerts paused";
+"Permission requests · %@" = "Permission requests · %@";
+"Plugin conflict" = "Plugin conflict";
+"Check plugin status" = "Check plugin status";
+"Remove plugin…" = "Remove plugin…";
+"Could not open Finder. Choose Copy Path in the plugin menu." = "Could not open Finder. Choose Copy Path in the plugin menu.";
+"Could not copy the path." = "Could not copy the path.";
+"Tokens" = "Tokens";
+"Estimated cost" = "Estimated cost";
+"Requests" = "Requests";
+"Total tokens" = "Total tokens";
+"Cache hit rate" = "Cache hit rate";
+"Hourly usage" = "Hourly usage";
+"Usage metric" = "Usage metric";
+"Top usage" = "Top usage";
+"Group by" = "Group by";
+"Model" = "Model";
+"No usage for this metric" = "No usage for this metric";
+"Input %@ · Output %@ · Cache read %@ · Cache write %@" = "Input %@ · Output %@ · Cache read %@ · Cache write %@";
+"Show less" = "Show less";
+"Show all (%d)" = "Show all (%d)";
+"Last event %@" = "Last event %@";
+"Sessions" = "Sessions";
+"%d active requests" = "%d active requests";
+"%d unlinked" = "%d unlinked";
+"Magpie has not identified a session for these requests." = "Magpie has not identified a session for these requests.";
+"Waiting for session details" = "Waiting for session details";
+"No recent sessions" = "No recent sessions";
+"Requesting" = "Requesting";
+"Just now" = "Just now";
+"Request duration · %@" = "Request duration · %@";
+"Served model · %@" = "Served model · %@";
+"Last confirmed reasoning level for this session and model · %@" = "Last confirmed reasoning level for this session and model · %@";
+"Waiting for first event" = "Waiting for first event";
+"Trust guide" = "Trust guide";
+"In Hooks, find PermissionRequest. Verify that the command uses %@/notify.sh, then review and trust the four hooks from this plugin." = "In Hooks, find PermissionRequest. Verify that the command uses %@/notify.sh, then review and trust the four hooks from this plugin.";
+"Verify alerts in %@" = "Verify alerts in %@";
+"Review the hooks from %@ in the client. Approve them if prompted." = "Review the hooks from %@ in the client. Approve them if prompted.";
+"This row shows Connected when Claude Code sends a permission request or a client notification." = "This row shows Connected when Claude Code sends a permission request or a client notification.";
+"Start a new session and send a message. This row shows Connected when the first event arrives." = "Start a new session and send a message. This row shows Connected when the first event arrives.";
+"Check %@ configuration" = "Check %@ configuration";
+"Check alert plugin" = "Check alert plugin";

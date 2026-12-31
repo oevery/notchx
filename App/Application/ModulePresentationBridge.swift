@@ -33,7 +33,7 @@ final class ModulePresentationBridge {
             subscriptions.removeValue(forKey: module)
             if module == .nowPlaying { playback = nil }
             if module == .agent {
-                sessions?.onTurnEnded = nil
+                sessions?.onEvent = nil
                 sessions = nil
                 state.notificationFeed?.withdrawAgentRequests()
             }
@@ -50,40 +50,19 @@ final class ModulePresentationBridge {
             case .agent:
                 let manager = agent()
                 sessions = manager
-                manager.onTurnEnded = { [weak state, weak manager] event in
-                    guard let state, state.agentEnabled, let manager else { return }
-                    let viewing = state.currentState == .fullExpanded &&
-                        state.fullExpandedSelectedTab == .module(.builtIn(.agent)) &&
-                        manager.displayedRoute == .detail(event.id)
-                    state.notificationFeed?.post(event.status == .failed ? .failed : .completed,
-                        id: [event.id.providerID, event.id.sessionID, event.runID ?? event.eventID].joined(separator: ":"),
-                        detail: event.title, action: .session(event.id), silent: viewing)
+                manager.onEvent = { [weak state, weak manager] event in
+                    guard let state, state.agentEnabled, let kind = event.notice else { return }
+                    state.notificationFeed?.post(kind, id: event.id.uuidString, detail: event.notificationDetail,
+                                                 action: .session(event.target)) { [weak manager, id = event.id] in
+                        manager?.markAlertViewed(id)
+                    }
                 }
-                let liveSessions = manager.$interaction.map(\.liveSessionIDs).removeDuplicates()
-                manager.$groups.combineLatest(manager.$attentionCount, liveSessions)
+                manager.$activity.map { $0?.requests ?? 0 }.removeDuplicates()
+                    .combineLatest(manager.$unseenAlerts.map(\.count).removeDuplicates())
                     .dropFirst()
-                    .debounce(for: .milliseconds(1), scheduler: RunLoop.main)
+                    .receive(on: RunLoop.main)
                     .sink { [weak self] _ in self?.publishActivity() }
                     .store(in: &observers)
-                // History follows live requests even while editing or viewing another approval.
-                manager.$interaction.combineLatest(manager.$connection, manager.$groups)
-                    .receive(on: RunLoop.main)
-                    .sink { [weak state, weak manager] _ in
-                        guard let state, state.agentEnabled, let manager else { return }
-                        state.notificationFeed?.reconcileAttention(manager)
-                    }.store(in: &observers)
-                manager.$attentionRequestID.removeDuplicates()
-                    .receive(on: RunLoop.main)
-                    .sink { [weak state, weak manager] request in
-                        guard let state, state.agentEnabled, state.notificationFeed == nil,
-                              let request, manager?.isCurrentAttention(request) == true else { return }
-                        state.presentAgentAttentionIfAvailable()
-                    }.store(in: &observers)
-                manager.$codexEnabled.removeDuplicates()
-                    .receive(on: RunLoop.main)
-                    .sink { [weak state] enabled in
-                        if !enabled { state?.clearPendingEvents(for: .agent) }
-                    }.store(in: &observers)
             case .calendar:
                 state.$currentState.removeDuplicates().dropFirst()
                     .filter { $0 == .compact }
@@ -194,7 +173,7 @@ final class ModulePresentationBridge {
     func stop() {
         subscriptions.removeAll()
         playback = nil
-        sessions?.onTurnEnded = nil
+        sessions?.onEvent = nil
         sessions = nil
         state?.notificationFeed?.withdrawAgentRequests()
         publishActivity()

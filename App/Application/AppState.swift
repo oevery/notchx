@@ -762,13 +762,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    func presentAgentAttentionIfAvailable() {
-        guard agentEnabled, !islandPressActive, !isControlInteractionActive, !isHovering,
-              presentationHoldModule == nil, presentationHandoffs.isEmpty, !isShelfDragActive,
-              currentState != .fullExpanded else { return }
-        presentFullExpandedModule(.agent)
-    }
-
     func presentFullExpandedModule(_ module: ModuleType) {
         guard !isKeyboardCleaningActive else { return }
         guard isModuleEnabled(module) else { return }
@@ -1334,7 +1327,7 @@ final class AppState: ObservableObject {
         switch module {
         case .nowPlaying:
             return compactMusicEnabled && activityFacts.hasMedia && (activityFacts.playing || activityFacts.retainedPlayback)
-        case .agent: return activityFacts.waitingSessionCount > 0 || activityFacts.runningSessionCount > 0
+        case .agent: return activityFacts.agentAlertCount > 0 || activityFacts.agentRequestCount > 0
         case .tools: return isKeepAwakeActive
         default: return presentationPreferences.idleContent.module == module
         }
@@ -1345,13 +1338,13 @@ final class AppState: ObservableObject {
             active: activeModule,
             explicitSelection: navigation.explicitSelection,
             presentationHold: presentationHoldModule,
-            hasVerifiedAgentAttention: agentEnabled && activityFacts.waitingSessionCount > 0,
+            hasVerifiedAgentAttention: agentEnabled && activityFacts.agentAlertCount > 0,
             hasMedia: nowPlayingEnabled && activityFacts.hasMedia && (currentState != .compact || compactMusicEnabled),
             mediaIsPlaying: activityFacts.playing,
             batteryEnabled: batteryEnabled,
             isCompact: currentState == .compact,
             idleModule: presentationPreferences.idleContent.module.flatMap { isModuleEnabled($0) ? .builtIn($0) : nil },
-            hasVerifiedAgentActivity: agentEnabled && activityFacts.runningSessionCount > 0,
+            hasVerifiedAgentActivity: agentEnabled && activityFacts.agentRequestCount > 0,
             isKeepingAwake: toolsEnabled && isKeepAwakeActive,
             order: orderedModules,
             retainedPlayback: activityFacts.retainedPlayback

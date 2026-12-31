@@ -36,21 +36,6 @@
 "Release all keys, then click Start Cleaning again." = "请松开所有按键，然后重新点击「开始清洁」。";
 "Could not lock the keyboard. Cleaning has not started." = "无法锁定键盘，尚未开始清洁。";
 "Cleaning interrupted. The keyboard is no longer locked." = "清洁已中断，键盘已解除锁定。";
-"Desktop and CLI connected" = "桌面端与命令行已连接";
-"Desktop connected" = "桌面端已连接";
-"CLI connected" = "命令行已连接";
-"Disabled; Codex refresh pending" = "已停用，等待 Codex 刷新";
-"Not needed while connected" = "连接正常，暂不使用";
-"On when needed" = "需要时启用";
-"Connects to your existing Desktop and CLI sessions." = "自动连接已有的桌面端与命令行会话。";
-"Open a Codex chat to connect. For clients without a live connection, you can enable fallback Hooks below." = "在 Codex 中打开会话即可连接；无法连接的客户端可启用下方的备用 Hooks。";
-"Uses existing Desktop IPC and CLI daemon connections. No extra service is started." = "使用已有的 Desktop IPC 和 CLI daemon，不启动额外服务。";
-"Fallback Hooks" = "备用 Hooks";
-"Use fallback Hooks" = "使用备用 Hooks";
-"Optional. Installs only when enabled and needed; review new or changed Hooks in Codex." = "可选，仅在启用且需要时安装；新增或变更的 Hooks 需在 Codex 中信任。";
-"Fallback Hooks are off" = "备用 Hooks 已关闭";
-"Live connections are preferred. Hooks are optional and are never installed just by enabling Codex integration." = "优先使用实时连接。Hooks 为可选备用，开启 Codex 接入不会自动安装。";
-"Fallback runs only when Codex integration is enabled and a live connection is unavailable. Installing Hooks does not enable them." = "仅在 Codex 接入已开启且实时连接不可用时使用备用 Hooks。安装不会自动启用。";
 " — notch" = " — 刘海屏";
 "%@ automation" = "%@ 自动化";
 "%@ last played" = "%@ 最近播放";
@@ -515,27 +500,9 @@
 "%.1f s" = "%.1f 秒";
 
 /* Agent module */
-"%d need attention" = "%d 个会话需要关注";
 "Agent" = "智能体";
-"Agent not configured" = "智能体尚未配置";
 "Cancelled" = "已取消";
-"Completed" = "已完成";
-"Failed" = "失败";
-"Running" = "运行中";
-"Waiting for approval" = "等待批准";
-"Waiting for input" = "等待输入";
-"Agent source access denied" = "智能体来源访问被拒绝";
-"Agent source disconnected" = "智能体来源已断开";
-"Agent source format unsupported" = "不支持此智能体来源格式";
-"Agent source unavailable" = "智能体来源不可用";
-"Open in Codex Desktop" = "在 Codex Desktop 中打开";
-"Read-only agent status and session information. Approvals stay in Codex Desktop." = "查看智能体状态和会话信息；请在 Codex Desktop 中处理批准请求。";
-"Activity unavailable" = "活动状态不可用";
-"%d recent sessions" = "%d 个近期会话";
-"No recent Codex catalog sessions" = "暂无近期 Codex 会话";
-"Recent local Codex catalog sessions. This list is not a complete active-session inventory; live activity is unavailable." = "来自本地 Codex 会话索引的近期会话。此列表并非完整的活跃会话清单，无法提供实时活动状态。";
-"The current source reads user-tagged local Codex catalog metadata, including session titles. It does not read message bodies, install hooks, or request new permissions." = "此只读数据源读取本地 Codex 会话索引中标记为用户会话的元数据（包括标题），不读取消息正文，不安装钩子，也不请求新权限。";
-"The local Codex session catalog is unavailable. Sessions appear only when a supported catalog can be read." = "本地 Codex 会话索引不可用。只有读取到受支持的索引时才会显示会话。";
+"Open in ChatGPT" = "在 ChatGPT 中打开";
 
 // Native settings controls
 "Show in screenshots and screen recordings" = "在截屏和屏幕录制中显示";
@@ -802,8 +769,6 @@
 "Keep forever" = "永久保留";
 "Display selection" = "显示器";
 "Visible calendar countdown" = "日历可见时更新倒计时";
-"1 session needs attention" = "1 个会话需要关注";
-"1 recent session" = "1 个近期会话";
 
 "Reading guide position" = "阅读引导线位置";
 "Global prompter shortcuts" = "提词器全局快捷键";
@@ -842,244 +807,18 @@
 "Right" = "右对齐";
 "Scroll speed" = "滚动速度";
 
-// Codex hook integration.
-"%d hook events received" = "已收到 %d 个 hook 事件";
-"Accepted by Codex queue" = "Codex 已接受排队消息";
-"Allow once" = "本次允许";
-"Approval requested" = "等待批准";
-"Cannot update hooks. Review file ownership, symbolic links, and configuration syntax." = "无法更新 hooks，请检查文件归属、符号链接与配置语法。";
+// Magpie events
+"Approval requested" = "权限请求";
 "Check connection" = "检查连接";
-"Choose a target session" = "选择目标会话";
-"Codex hooks are not installed." = "尚未安装 Codex hooks。";
-"Codex hooks provide live status and supported approvals. Suggestions are sent to an existing session." = "通过 Codex hooks 显示实时状态并处理支持的审批；建议会发送到已有会话。";
-"Delivery unconfirmed. Check the original session before sending again." = "发送结果尚未确认。再次发送前，请先检查原会话。";
-"Deny" = "拒绝";
-"Dismiss suggestion" = "忽略建议";
-"Drafts could not be saved. Keep this page open and copy important suggestions." = "草稿保存失败。请保留当前页面，并复制需要保留的建议。";
-"Edit suggestion" = "编辑建议";
-"Entries without verified events keep unknown activity." = "没有已验证事件的会话仍显示为状态未知。";
-"Handle in Codex" = "返回 Codex 处理";
-"Hook listener ready" = "事件接收器已就绪";
-"Hook listener unavailable" = "事件接收器不可用";
-"Hooks configured; review new or changed hooks in Codex." = "Hooks 已配置；请在 Codex 中审核新增或变更的 hooks。";
-"Install Codex hooks" = "安装 Codex hooks";
-"Install changes only NotchX hook entries and creates a backup. New hooks require trust in Codex. Nothing is installed automatically." = "安装仅修改 NotchX 的 hook 条目并创建备份。新增 hooks 需要在 Codex 中信任，不会自动安装。";
-"Live updates require trusted Codex hooks. Entries without events show unknown activity." = "实时更新需要已信任的 Codex hooks；没有事件的会话显示为状态未知。";
-"Not sent. Check the Codex CLI, local service, and target session." = "尚未发送。请检查 Codex CLI、本地服务与目标会话。";
-"Open session" = "打开会话";
-"Ready to queue in the original session" = "可发送到原会话的消息队列";
-"Remove NotchX hooks" = "移除 NotchX hooks";
-"Review hook configuration" = "查看 hook 配置";
-"Save draft" = "保存草稿";
-"Send to this session" = "发送到此会话";
-"Sending uses the installed Codex CLI and its existing local service. A missing service or unsupported command is reported without creating another session." = "发送使用已安装的 Codex CLI 及其已有本地服务；服务不可用或命令不受支持时会显示错误，不会另建会话。";
-"Sending..." = "正在发送…";
-"Suggested next steps" = "后续建议";
-"Target session" = "目标会话";
-"The helper reads bounded metadata from the current hook transcript to identify child threads and the approval reviewer. Unknown or automatic reviewers stay with Codex." = "辅助程序仅读取当前 hook 对应记录中有限的元数据，以识别子线程和审批处理方；无法确认或自动审查的请求仍由 Codex 处理。";
-"The hook listener is unavailable. Recent session metadata remains read-only." = "事件接收器不可用；近期会话元数据仍可只读查看。";
-"The native hook helper is missing. Build the complete app bundle." = "缺少原生 hook 辅助程序，请构建完整应用包。";
-"Turn ended" = "本轮已结束";
-"No recent Codex sessions" = "暂无最近的 Codex 会话";
-"Sessions appear from the local catalog or verified Codex hooks. Install hooks in Agent settings to receive live activity." = "会话来自本地目录或经过验证的 Codex Hook。请在智能体设置中安装 Hook，以接收实时状态。";
-"The local Codex catalog is unavailable. Verified hooks can still report sessions; check the connection in Agent settings." = "无法读取本地 Codex 会话目录。经过验证的 Hook 仍可上报会话，请在智能体设置中检查连接。";
-"Checking suggestion delivery support..." = "正在检查建议发送能力…";
-"Suggestion delivery unavailable: Codex CLI was not found." = "建议暂不能直接发送：未找到 Codex CLI。";
-"Suggestion delivery unavailable: this Desktop has no connectable local service. Hooks may still work. No service will be started automatically." = "建议暂不能直接发送：当前 Desktop 未提供可连接的本地服务。Hook 仍可正常工作，不会自动启动额外服务。";
-"Suggestion delivery unavailable: the installed CLI does not support the required queue command." = "建议暂不能直接发送：已安装的 CLI 不支持所需的 queue 命令。";
-"Queue command and a local endpoint are present. Actual delivery still requires confirmation from Codex." = "queue 命令和本地端点均已找到；实际送达仍须以 Codex 的确认结果为准。";
-
-"%d pending" = "%d 项待确认";
-
-"%d sessions" = "%d 个会话";
-
-"%d subagents" = "%d 个子代理";
-
-"Accepted by Codex" = "已被 Codex 接受";
-
-"Append suggestion" = "追加建议";
-
-"Back to sessions" = "返回列表";
-
-"Codex" = "Codex";
-
-"I checked the original session" = "已核对原会话";
-
-"Last update" = "上次进展";
-
-"Message delivery unavailable. Check the connection in Agent settings." = "发送暂不可用，可在智能体设置中检查连接。";
-
-"Not sent. The draft has been preserved." = "未发送，草稿已保留。";
-
-"Preview sessions" = "预览会话";
-
-"Queue" = "排队";
-
-"Send" = "发送";
-
-"Send after this turn ends" = "本轮结束后发送";
-
-"Steer" = "引导";
-
-"Task list %d/%d" = "任务清单 %d/%d";
-
-"Turn summary" = "本轮摘要";
-
-"Working" = "处理中";
-
-"You" = "你";
-
-"Add a message..." = "补充消息…";
-
-"Added to queue" = "已加入队列";
-"Message is too long. Limit: 32 KB." = "消息过长，最多 32 KB。";
-"Message delivery unavailable. Open the original session to continue." = "暂时无法发送，请打开原会话继续。";
-
-"Idle sessions" = "空闲会话";
+"ChatGPT (Codex)" = "ChatGPT（Codex）";
+"Codex Hooks" = "Codex Hooks";
+"Selected in Magpie. Turn off to remove this target." = "已在 Magpie 中选择，关闭即可移除此目标。";
+"Open agent activity" = "打开智能体活动";
 "Idle" = "空闲";
-"No active sessions" = "暂无活跃会话";
-"No live Codex sessions" = "暂无实时连接的 Codex 会话";
-"%d live sessions" = "%d 个实时会话";
-"Only sessions confirmed by a live source are shown." = "仅展示实时来源已确认的会话。";
-"No live session has been confirmed. Open a Codex chat or check the connection in Agent settings." = "尚未确认实时会话。请在 Codex 中打开会话，或在智能体设置中检查连接。";
-
-"The installed helper matches this app." = "已安装的 Hook 助手与当前应用一致。";
-
-"The installed helper differs from this app. Update it to receive project, branch and model metadata." = "已安装的 Hook 助手与当前应用版本不一致。请更新以接收项目、分支和模型信息。";
-
-"The configured helper is missing. Restore it to receive Codex events." = "配置的 Hook 助手已缺失，请恢复后接收 Codex 事件。";
-
-"The helper could not be verified. Check file ownership and rebuild the complete app bundle." = "无法验证 Hook 助手，请检查文件归属并构建完整应用包。";
-
-"Update hook helper" = "更新 Hook 助手";
-"Restore hook helper" = "恢复 Hook 助手";
-
-"Updates only the NotchX helper. Review any hook trust prompt in Codex, then trigger a new event to refresh session details." = "仅更新 NotchX 的 Hook 助手。如 Codex 提示信任确认，请先处理，再触发新事件以刷新会话详情。";
-
-"Session details are incomplete. Check the hook helper in Agent settings." = "会话信息尚不完整，可在智能体设置中检查 Hook 助手。";
-
 "This build uses an ad-hoc or unsigned identity. macOS may require permission again after rebuilding. Configure a development signing certificate to keep the app identity stable." = "当前构建使用临时签名或未签名，重新构建后 macOS 可能要求再次授权。配置开发签名证书可保持应用身份稳定。";
-
-"Waiting for progress" = "等待进度更新";
-
-"Current step" = "当前步骤";
-
-"Running command" = "执行命令";
-
-"Reading file" = "读取文件";
-
-"Finding files" = "查找文件";
-
-"Editing files" = "修改文件";
-
-"Updating plan" = "更新计划";
-"Running · No detailed progress" = "运行中 · 暂无详细进度";
-"Just finished" = "刚完成";
-"Needs your answer" = "待你回答";
-"Answer in Codex" = "前往 Codex 回答";
-"Your answer" = "输入回答";
-"Choose an option" = "选择选项";
-"Submit answer" = "提交回答";
-"Cancel turn" = "取消本轮";
-"Last known: %@" = "最后已知：%@";
-"Answer submitted" = "回答已提交";
-"Answer not sent." = "回答未发送。";
-"Decision delivery unconfirmed. Check Codex before deciding again." = "审批决定是否送达尚未确认，请先在 Codex 中查看。";
-"Answer delivery unconfirmed. Check Codex before answering again." = "回答是否送达尚未确认，请先在 Codex 中查看。";
-"%d hook events ignored" = "已过滤 %d 个 Hook 事件";
-"%@ · %d" = "%@ · %d";
-"Live progress: %d observers, %d updates" = "实时进度：观察 %d 个会话，更新 %d 次";
-"Transcript identity not verified" = "记录来源身份未验证";
-"Event belongs to another turn" = "事件不属于当前轮次";
-"Event has no turn identity" = "事件缺少轮次标识";
-"Session not verified" = "会话未验证";
-"Turn already closed" = "轮次已经结束";
-"Duplicate event" = "重复事件";
-"Expired event" = "事件已过期";
-"Tool already finished" = "工具已经结束";
-"Invalid event" = "事件格式无效";
-"Public progress and questions use new records from verified live chats. Start a new turn after updating the helper." = "公开进度和提问提醒只观察已验证会话的新记录；更新助手后，请开始新一轮。";
-"The installed helper differs from this app. Update it to enable public progress and question notifications." = "已安装的 Hook 助手与当前应用不同。更新后可启用公开进度和提问提醒。";
-"Tool events: %d started, %d ended" = "工具事件：开始 %d 次，结束 %d 次";
-"%d hook events rejected" = "已拒绝 %d 个 Hook 事件";
 "Expanded" = "已展开";
 "Collapsed" = "已收起";
-"Editing %@" = "正在编辑 %@";
-"Edited %@" = "已编辑 %@";
-"Failed to edit %@" = "编辑失败：%@";
-"Cancelled editing %@" = "已取消编辑 %@";
-"Reading %@" = "正在读取 %@";
-"Read %@" = "已读取 %@";
-"Failed to read %@" = "读取失败：%@";
-"Cancelled reading %@" = "已取消读取 %@";
-"Running %@" = "正在运行 %@";
-"Ran %@" = "已运行 %@";
-"Command failed: %@" = "命令失败：%@";
-"Command cancelled: %@" = "命令已取消：%@";
-"Searching %@" = "正在搜索 %@";
-"Searched %@" = "已搜索 %@";
-"Failed to search %@" = "搜索失败：%@";
-"Cancelled searching %@" = "已取消搜索 %@";
-"Updating plan: %@" = "正在更新计划：%@";
-"Updated plan: %@" = "已更新计划：%@";
-"Failed to update plan: %@" = "更新计划失败：%@";
-"Cancelled updating plan: %@" = "已取消更新计划：%@";
-"Calling %@" = "正在调用 %@";
-"Finished %@" = "已完成调用 %@";
-"Failed: %@" = "调用失败：%@";
-"Cancelled: %@" = "已取消调用 %@";
-
-"Checking..." = "正在检查…";
-"Configured" = "已配置";
-"Not configured" = "未配置";
-"Events received" = "已收到事件";
-"Waiting for activity" = "等待活动";
-"Ready to verify" = "待验证";
-"CLI unavailable" = "CLI 不可用";
-"Incompatible CLI" = "CLI 不兼容";
-"Update the helper to receive current activity." = "更新助手以接收当前活动。";
-"Restore the helper to receive activity." = "恢复助手以接收活动。";
-"The connection helper could not be verified." = "无法验证连接助手。";
-"View agent activity and manage your Codex connection." = "查看智能体活动并管理 Codex 连接。";
-"Codex connection" = "Codex 连接";
-"Status updates" = "状态同步";
-"Message delivery" = "消息发送";
-"Activity sync and message delivery are checked separately." = "状态同步与消息发送分别检查连接。";
-"Configure connection" = "配置连接";
-"Reconfigure connection" = "重新配置";
-"Connection diagnostics" = "诊断信息";
-"Integrations" = "接入管理";
-"Hooks configuration" = "Hooks 配置";
-"Manage" = "管理";
-"Configure" = "配置";
-"Needs attention" = "需要处理";
-"Codex Hooks" = "Codex Hooks";
-"Hook helper" = "Hook 助手";
-"Matches this app" = "与当前应用一致";
-"Update available" = "有可用更新";
-"Not installed" = "未安装";
-"Not verified" = "未验证";
-"Connection details" = "连接详情";
-"Enable Codex integration" = "启用 Codex 接入";
-"This integration is off. Enable it to receive activity." = "此接入已关闭，启用后可接收活动。";
-"The Agent module is off. Your integration choices are kept; Hooks can still be managed." = "智能体总开关已关闭，已保留各接入的选择，仍可管理 Hooks。";
-"Background integration is off. Installed hooks remain configured; remove them in Manage to stop Codex invoking the helper." = "后台接入已关闭，已安装的 Hooks 仍保留；如需停止 Codex 调用助手，请在“管理”中移除 Hooks。";
-"Codex integration is off" = "Codex 接入已关闭";
-"Send available" = "可发送";
-"Messages can be sent to an open Desktop session after its turn ends. This Desktop compatibility connection does not support steering or queuing." = "可在本轮结束后发送到已打开的 Desktop 原会话。此 Desktop 兼容连接暂不支持引导或排队。";
-"Enable Codex in Agent settings to receive activity. Hooks can still be managed." = "在智能体设置中启用 Codex 后可接收活动，仍可管理 Hooks。";
-"Review Hooks in Codex" = "请在 Codex 中审核 Hooks";
-"Waiting for runtime refresh" = "等待运行时刷新";
-"Some Hook events paused" = "部分 Hook 事件已停用";
-"Hooks ready as fallback" = "Hooks 后备已就绪";
-"Codex integration is off. Its helper stops processing; saved Hooks remain available." = "Codex 接入已关闭，助手停止处理；保留已保存的 Hooks。";
-"Primary connections: %d sessions" = "主通道：%d 个会话";
-"NotchX installs and updates only its own Hooks. Review new or changed definitions in Codex." = "NotchX 仅安装和更新自己的 Hooks；新增或变更的定义仍需在 Codex 中审核。";
-"Connected to the existing Codex service. Message actions depend on the selected session's verified capabilities." = "已连接现有 Codex 服务，可用消息操作以所选会话的已验证能力为准。";
-
-"Sessions use existing Codex connections for live activity, with Hooks as fallback." = "优先通过已有 Codex 连接显示实时活动，必要时使用 Hooks 兜底。";
-
-"NotchX maintains only its own Hook entries and creates a backup. New or changed Hooks require trust in Codex." = "NotchX 仅维护自身的 Hook 条目并创建备份。新增或变更的 Hooks 需要在 Codex 中信任。";
+"New alerts" = "新提醒";
 "Dispatch: %@ ms" = "派发耗时：%@ 毫秒";
 
 "Automation" = "自动化";
@@ -1179,8 +918,6 @@
 "Lock after inactivity" = "闲置后锁屏";
 "Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end." = "使用“保持唤醒”或“键盘清洁”时暂停自动锁屏，结束后重新计时。";
 "All modules" = "全部模块";
-"%d running" = "%d 个运行中";
-"%d waiting" = "%d 个待处理";
 "Show today’s events" = "查看今日日程";
 "Copied" = "已复制";
 "Copy failed" = "复制失败";
@@ -1318,9 +1055,7 @@
 "Inside island" = "岛内融合";
 "Banner and history" = "横幅和历史";
 "History only" = "仅历史";
-"Your reply is needed" = "需要你的回复";
 "Turn finished" = "一轮工作已结束";
-"Turn failed" = "本轮执行失败";
 "Automation action failed" = "自动化操作失败";
 "Calendar reminder" = "日历提醒";
 "Keep Awake ended" = "保持唤醒已结束";
@@ -1394,3 +1129,101 @@
 "AirDrop unavailable" = "隔空投送不可用";
 "Unable to export item" = "无法导出此项目";
 "Preparing AirDrop: %d of %d" = "正在准备隔空投送，已处理 %d / %d 项";
+"%d new alerts" = "%d 条新提醒";
+"%d requests" = "%d 个请求";
+"%d queued" = "%d 个排队中";
+"Checking connection…" = "正在检查连接…";
+"Magpie gateway unavailable" = "Magpie 网关不可用";
+"Connected to Magpie" = "已连接 Magpie";
+"Prompt submitted" = "已提交任务";
+"Activity" = "活动";
+"Agent settings" = "智能体设置";
+"Could not open Magpie." = "无法打开 Magpie，请检查是否已安装。";
+"Event listener unavailable" = "事件监听不可用";
+"Model requests" = "模型请求";
+"Open Magpie" = "打开 Magpie";
+"Partially priced" = "部分请求未计价";
+"Usage today" = "今日用量";
+"Usage unavailable" = "用量暂不可用";
+"Local gateway" = "本机网关";
+"Magpie" = "Magpie";
+"Notification settings" = "通知设置";
+"Open the original app and check this session." = "请打开原客户端，按会话 ID 或项目查找。";
+"Agent alerts" = "智能体提醒";
+"Repair plugin" = "修复插件";
+"Checking Magpie Library…" = "正在检查 Magpie 资源库…";
+"Install Magpie to manage agent alerts." = "请先安装 Magpie，再设置智能体提醒。";
+"A plugin with the same name has another source. Check Magpie Library." = "插件名称或来源冲突，请在 Magpie 资源库中核对。";
+"Could not verify the plugin. Check Magpie Library, then refresh." = "无法确认插件状态，请检查 Magpie 资源库后刷新。";
+"Plugin files are missing. Reinstall NotchX." = "插件文件缺失，请重新安装 NotchX。";
+"The plugin changed in Magpie. Check the current selection and try again." = "Magpie 中的插件已变更，请核对当前选择后重试。";
+"Could not confirm the change for %@. Check that Magpie detects this client." = "无法确认 %@ 的更改，请检查 Magpie 是否已识别该客户端。";
+"Enable the Agent module to receive alerts." = "开启智能体模块后即可接收提醒。";
+"Alert delivery" = "提醒方式";
+"Remove the alert plugin from Magpie?" = "从 Magpie 移除智能体提醒插件？";
+"Remove plugin" = "移除插件";
+"Magpie will remove this plugin and its hooks from all agents." = "Magpie 将从资源库移除此插件，并从所有智能体撤回它的 Hooks。";
+"Missing hooks" = "提醒规则缺失";
+"Repair clears this plugin’s selection. Choose agents again after repair." = "修复会清空此插件的智能体选择，请在修复后重新开启。";
+"Plugin disabled" = "插件已停用";
+"Enabling the plugin restores alerts for the selected agents." = "启用后会恢复已选智能体的提醒。";
+"Enable plugin" = "启用插件";
+"Selected, but Magpie reports no compatible hooks." = "已选择，Magpie 暂未提供可用的提醒规则。";
+"More options" = "更多选项";
+"Permission requests, turn completion and interruption. Open the original session." = "权限请求、轮次结束与中断，可跳转到原会话";
+"Permission requests, client notifications and turn completion" = "权限请求、客户端通知与轮次结束";
+"Prompt submission and turn completion" = "任务提交与轮次结束";
+"Agent notification" = "客户端通知";
+"Turn interrupted" = "本轮已中断";
+"%d s" = "%d秒";
+"%d min %d s" = "%d分%d秒";
+"%d h %d min" = "%d小时%d分";
+"Could not read the full list of local agents from Magpie. Refresh to try again." = "未能完整读取 Magpie 的本机智能体列表，请刷新重试。";
+"Magpie found no local agents that support alerts. Refresh after installing one." = "Magpie 暂未检测到支持提醒的本机智能体。安装后请刷新。";
+"Alert plugin" = "提醒插件";
+"Not enabled" = "未启用";
+"Installed" = "已安装";
+"Configured" = "已配置";
+"Notifications are off" = "通知模块已关闭";
+"Alerts paused" = "提醒已暂停";
+"Permission requests · %@" = "权限请求 · %@";
+"Plugin conflict" = "插件冲突";
+"Check plugin status" = "检查插件状态";
+"Remove plugin…" = "移除插件…";
+"Could not open Finder. Choose Copy Path in the plugin menu." = "无法打开访达，请从插件菜单选择「复制路径」。";
+"Could not copy the path." = "无法复制路径。";
+"Tokens" = "Token";
+"Estimated cost" = "估算费用";
+"Requests" = "请求数";
+"Total tokens" = "总 Token";
+"Cache hit rate" = "缓存命中率";
+"Hourly usage" = "每小时用量";
+"Usage metric" = "统计指标";
+"Top usage" = "用量排行";
+"Group by" = "分组方式";
+"Model" = "模型";
+"No usage for this metric" = "该指标暂无用量";
+"Input %@ · Output %@ · Cache read %@ · Cache write %@" = "输入 %@ · 输出 %@ · 缓存读取 %@ · 缓存写入 %@";
+"Show less" = "收起";
+"Show all (%d)" = "显示全部（%d）";
+"Last event %@" = "最近事件 · %@";
+"Sessions" = "会话";
+"%d active requests" = "并发请求 %d";
+"%d unlinked" = "%d 个未关联";
+"Magpie has not identified a session for these requests." = "Magpie 暂未提供可核对的会话信息。";
+"Waiting for session details" = "正在等待会话信息";
+"No recent sessions" = "暂无最近会话";
+"Requesting" = "请求中";
+"Just now" = "刚刚";
+"Request duration · %@" = "单次请求耗时 · %@";
+"Served model · %@" = "实际服务模型 · %@";
+"Last confirmed reasoning level for this session and model · %@" = "沿用此会话同模型最近确认的思考等级 · %@";
+"Waiting for first event" = "等待首次事件";
+"Trust guide" = "信任指引";
+"In Hooks, find PermissionRequest. Verify that the command uses %@/notify.sh, then review and trust the four hooks from this plugin." = "在 Hooks 列表中找到 PermissionRequest，确认命令指向 %@/notify.sh，再逐条核对并信任该插件的 4 条规则。";
+"Verify alerts in %@" = "在 %@ 中验证提醒";
+"Review the hooks from %@ in the client. Approve them if prompted." = "在客户端的 Hooks 列表中检查来自 %@ 的规则，核对后按提示选择信任。";
+"This row shows Connected when Claude Code sends a permission request or a client notification." = "收到 Claude Code 的权限请求或客户端通知后，这里会显示“已连接”。";
+"Start a new session and send a message. This row shows Connected when the first event arrives." = "新建会话并发送一条消息。收到首次事件后，这里会显示“已连接”。";
+"Check %@ configuration" = "检查 %@ 配置";
+"Check alert plugin" = "检查提醒插件";

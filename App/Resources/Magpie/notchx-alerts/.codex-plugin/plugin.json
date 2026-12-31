@@ -1,0 +1,6 @@
+{
+  "name": "notchx-alerts",
+  "version": "0.2.0",
+  "description": "NotchX 智能体提醒 · 权限请求、客户端通知和会话活动",
+  "hooks": "./hooks/codex.json"
+}

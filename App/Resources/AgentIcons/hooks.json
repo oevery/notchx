@@ -1,0 +1,37 @@
+{
+  "magpie": "v0.1.8025",
+  "clients": {
+    "claude": {
+      "name": "Claude Code",
+      "icon": "claudecode-color"
+    },
+    "codex": {
+      "name": "Codex",
+      "icon": "openai"
+    },
+    "cursor": {
+      "name": "Cursor CLI",
+      "icon": "cursor"
+    },
+    "dsh": {
+      "name": "DeepSeek Harness",
+      "icon": "deepseek-color"
+    },
+    "gemini": {
+      "name": "Gemini CLI",
+      "icon": "geminicli-color"
+    },
+    "grok": {
+      "name": "Grok Build CLI",
+      "icon": "xai"
+    },
+    "grok-app": {
+      "name": "Grok App",
+      "icon": "grok"
+    },
+    "zcode": {
+      "name": "ZCode",
+      "icon": "zcode"
+    }
+  }
+}

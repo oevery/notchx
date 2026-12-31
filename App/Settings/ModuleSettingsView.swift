@@ -125,8 +125,7 @@ private struct ModuleDetailSettingsContent: View {
         showRestoreConfirmation = true
     }
 
-    // Only construct the selected module. Agent retains explicit Hook management
-    // while disabled; its manager does not start sources from this view.
+    // Agent settings can manage Magpie targets even while the listener is off.
     @ViewBuilder private var moduleDetails: some View {
         switch module {
         case .nowPlaying:

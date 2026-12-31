@@ -179,7 +179,7 @@ final class IslandPointerInputTests: XCTestCase {
             let panel = try XCTUnwrap(controller.windows.first)
             let content = try XCTUnwrap(panel.contentView)
             for button in ["notification-banner-dismiss", "notification-banner-primary"] {
-                feed.post(.failed, action: .module(.tools))
+                feed.post(.awake, action: .module(.tools))
                 try await NativeUI.waitFor("settled integrated banner", in: content) {
                     !state.isSurfaceMotionActive && NativeUI.find(in: content, id: button) != nil
                 }
@@ -318,7 +318,8 @@ final class IslandPointerInputTests: XCTestCase {
             let manager = NotificationManager(state: state)
             manager.setEnabled(true)
             defer { manager.setEnabled(false) }
-            manager.post(.calendar, detail: "Fixture meeting", action: .module(.calendar), silent: true)
+            manager.configure { $0.delivery["calendar"] = .history }
+            manager.post(.calendar, detail: "Fixture meeting", action: .module(.calendar))
             state.selectFullExpandedTab(.module(.builtIn(.notifications)))
             var row: NSRect?
             try await NativeUI.waitFor("notification in the active page", in: content) {

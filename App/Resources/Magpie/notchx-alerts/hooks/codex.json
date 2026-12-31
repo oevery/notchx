@@ -1,0 +1,34 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/notify.sh",
+            "args": [
+              "permission",
+              "codex"
+            ],
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/notify.sh",
+            "args": [
+              "interrupted",
+              "codex"
+            ],
+            "timeout": 2
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -102,10 +102,13 @@ objects[products]['children'].append(helper_product)
 helper_main=add('helper-main','PBXFileReference',lastKnownFileType='sourcecode.swift',path='Helpers/NotchXAgentBridge/main.swift',sourceTree='SOURCE_ROOT')
 groups.append(add('helper-group','PBXGroup',name='Helpers',children=[helper_main],sourceTree='<group>'))
 helper_sources=[add('helper-build:main','PBXBuildFile',fileRef=helper_main)]
-for name in ['AgentHookWire', 'AgentUnixSocket', 'CodexHookMetadata']:
+for name in ['AgentHookWire', 'AgentUnixSocket']:
     helper_sources.append(add('helper-build:'+name,'PBXBuildFile',fileRef=ident('file:App/Modules/Agent/'+name+'.swift')))
 helper_phase=add('helper-sources','PBXSourcesBuildPhase',buildActionMask='2147483647',files=helper_sources,runOnlyForDeploymentPostprocessing='0')
-helper=add('helper-target','PBXNativeTarget',name='NotchXAgentBridge',productName='NotchXAgentBridge',productReference=helper_product,productType='com.apple.product-type.tool',buildConfigurationList=configs('helper',dict(PRODUCT_NAME='NotchXAgentBridge',PRODUCT_BUNDLE_IDENTIFIER='app.notchx.agent-bridge',SKIP_INSTALL='YES')),buildPhases=[helper_phase],buildRules=[],dependencies=[])
+# A hook inherits the agent's working directory. Never emit default.profraw there.
+helper_settings = dict(PRODUCT_NAME='NotchXAgentBridge', PRODUCT_BUNDLE_IDENTIFIER='app.notchx.agent-bridge',
+                       SKIP_INSTALL='YES', ENABLE_CODE_COVERAGE='NO')
+helper=add('helper-target','PBXNativeTarget',name='NotchXAgentBridge',productName='NotchXAgentBridge',productReference=helper_product,productType='com.apple.product-type.tool',buildConfigurationList=configs('helper',helper_settings),buildPhases=[helper_phase],buildRules=[],dependencies=[])
 helper_proxy=add('helper-proxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=helper,remoteInfo='NotchXAgentBridge')
 helper_dep=add('helper-dep','PBXTargetDependency',target=helper,targetProxy=helper_proxy)
 resource_phase=add('native-resources','PBXShellScriptBuildPhase',name='Assemble resources and embedded helpers',buildActionMask='2147483647',files=[],inputPaths=['$(BUILT_PRODUCTS_DIR)/NotchXAgentBridge'],outputPaths=[],runOnlyForDeploymentPostprocessing='0',shellPath='/bin/bash',shellScript='set -euo pipefail\n/bin/bash "${SRCROOT}/scripts/build-native-components.sh"\n',alwaysOutOfDate='1')

@@ -11,7 +11,7 @@
 
 ## 通知
 
-[NotificationManager](../App/Modules/Notifications/NotificationManager.swift) 随通知模块启停。业务模块通过宿主的 `notificationFeed?.post` 投递[内部事件](../App/Modules/Notifications/NoticeEvent.swift)。后续受信任插件沿用编译期注册方式，在宿主声明事件种类与可用动作，按种类和业务 ID 更新同一条记录。宿主统一处理投递偏好、暂停、去重与历史。自动化只消费新产生的动作回执和引擎状态变化。[宿主桥接](../App/Application/ModulePresentationBridge.swift)根据 Agent 的连接、会话和交互快照同步全部有效审批与输入请求。面板的当前路由决定是否静默，业务身份决定记录的生命周期。
+[NotificationManager](../App/Modules/Notifications/NotificationManager.swift) 随通知模块启停。业务模块通过宿主的 `notificationFeed?.post` 投递[内部事件](../App/Modules/Notifications/NoticeEvent.swift)。后续受信任插件沿用编译期注册方式，在宿主声明事件种类与可用动作，按种类和业务 ID 更新同一条记录。宿主统一处理投递偏好、暂停、去重与历史。自动化只消费新产生的动作回执和引擎状态变化。[宿主桥接](../App/Application/ModulePresentationBridge.swift)订阅智能体插件的权限请求、客户端通知和轮次事件。通知动作携带当次会话身份，经宿主核对后打开原客户端。
 
 [IslandWindowController](../App/Window/IslandWindowController.swift) 优先选择指针所在屏幕的可见岛体。[悬浮面板](../App/Window/NotificationPanelController.swift)跟随宿主的空间与录屏偏好。岛内提示绑定目标视口，其他屏幕保持紧凑。进入完整页或失去有效显示目标时收起。岛内提示和[历史列表](../App/Modules/Notifications/NotificationExpandedView.swift)共享预览处理与业务动作。内部提醒无需额外启动 HS2。其他应用的通知由 macOS 原生处理。
 
@@ -38,11 +38,11 @@
 
 ## 呈现与交互
 
-- `ModulePresentationBridge` 从当前订阅的播放器与 Agent 汇总 `ActivityFacts`。[AppState](../App/Application/AppState.swift) 在摘要变化时通过 [CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定活动。同一选择进入 [IslandLayout](../App/Application/IslandLayout.swift) 和 `IslandActivityState`。排查封面切换和审批弹出时，分别看 `playbackArtworkTrackID` 和 `attentionRequestID`。
+- `ModulePresentationBridge` 从当前订阅的播放器与 Agent 汇总 `ActivityFacts`。[AppState](../App/Application/AppState.swift) 在摘要变化时通过 [CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 决定活动。同一选择进入 [IslandLayout](../App/Application/IslandLayout.swift) 和 `IslandActivityState`。排查封面切换和权限提醒时，分别看 `playbackArtworkTrackID` 和 `AgentManager.onEvent`。
 - [IslandNavigation](../App/Application/IslandNavigation.swift) 保存页面选择和临时 HUD。切换提示只替换覆盖内容，导航或收起结束提示。交互令牌、窗口交接和计时取消由 `AppState` 协调。
 - [IslandWindowController](../App/Window/IslandWindowController.swift) 按显示器 ID 管理面板，协调空间、全屏隐藏和共享指针采样。每块面板的 [IslandViewport](../App/Window/IslandViewport.swift) 将本屏几何、当前页自然尺寸和宿主选择交给 `IslandLayout`，同一结果用于绘制、窗口、悬停与暂存架拖入。侧槽选项看 `hasNotchedTarget`，触觉反馈看当前命中区域。
 - [IslandContainerView](../App/Views/IslandContainerView.swift) 上报本屏绘制目标与完成令牌，按 `IslandContentScope` 停用退场页。反向动画时检查该屏的保留视口和最新令牌，切页后弹回旧状态时核对 [IslandInteraction](../App/Application/IslandInteraction.swift) 的所有者、交接类型和返回标签。
-- [ModuleContent](../App/Views/ModuleContent.swift) 统一选择提示与完整页的模块视图和滚动方式。[IslandPageLayout](../App/Views/Shared/IslandPageLayout.swift) 按目标宽度测量正文与固定操作。Agent 的正文与底栏共用这条测量路径。`IslandViewport` 按提示模块或完整页标签及目标宽度校验回报，窗口停用时清除测量。
+- [ModuleContent](../App/Views/ModuleContent.swift) 统一选择提示与完整页的模块视图和滚动方式。[IslandPageLayout](../App/Views/Shared/IslandPageLayout.swift) 按目标宽度测量正文与固定操作。Agent 的正文与顶部操作栏共用这条测量路径。`IslandViewport` 按提示模块或完整页标签及目标宽度校验回报，窗口停用时清除测量。
 - 紧凑内容与槽位从 [CompactView](../App/Views/CompactView.swift) 查起。[主页](../App/Home/HomeScreenView.swift) 和[设置预览](../App/Home/HomeLayoutPreferences.swift)共用 `ModuleConfiguration.homeLayout` 解析槽位，按本屏可用宽度分配列宽。[音乐卡片与详情](../App/Modules/NowPlaying/PlaybackContent.swift)从 `HomeMusicPresentation` 取展示值，通过 `presentNowPlaying` 导航。[CompactModuleSelection](../App/Application/CompactModuleSelection.swift) 按活动层级和模块顺序选取内容，`activateIslandEntry` 处理悬停和点按。[顶栏](../App/Views/FullExpandedView.swift) 从 `enabledModulesInOrder` 生成常用区和菜单。[SwipeDetector](../App/Gestures/SwipeDetector.swift) 与岛面拖动共享本屏局部操作区域。
 - [ModuleSettingsView](../App/Settings/ModuleSettingsView.swift) 负责列表、详情路由与恢复事务。各模块详情使用业务管理器或明确传入的偏好绑定，音量与电池直接复用 `IslandEventSettings`。主页槽位见 [HomeLayoutPreferences](../App/Home/HomeLayoutPreferences.swift)。
 - [ModuleManagementList](../App/Settings/ModuleManagementList.swift) 经拖动容器调用 `AppState.moveModules`。偏好持久化与拖动状态分别定位。[排序组件](REORDERING.md)
@@ -52,7 +52,7 @@
 - [NowPlayingManager](../App/Modules/NowPlaying/NowPlayingManager.swift) 选择来源，按播放器确认命令、播放模式和进度。[MediaRemoteAdapter](../App/Modules/NowPlaying/MediaRemoteAdapter.swift) 从应用包的 `Contents/Resources/MediaRemoteAdapter/` 读取脚本与框架，同文件的 `MediaRemoteStream` 管子进程、管道和重连。字节分帧在 `MediaRemoteStream.swift`，快照合并在 `MediaRemoteProtocol.swift`。脚本补查与封面替换分别看 [NowPlayingScriptSource](../App/Modules/NowPlaying/NowPlayingScriptSource.swift) 和 [PlaybackArtworkLoader](../App/Modules/NowPlaying/PlaybackArtworkLoader.swift)。
 - [ShelfStore](../App/Modules/Shelf/ShelfStore.swift) 处理条目、撤销与串行删除。[ShelfDropSession](../App/Modules/Shelf/ShelfDropSession.swift) 持有导入进度和待提交文件，[ShelfExportSession](../App/Modules/Shelf/ShelfExportSession.swift) 准备导出副本并持有租约。[ShelfPresentation](../App/Modules/Shelf/ShelfPresentation.swift) 协调文件面板、共享与 Quick Look。历史条目的所有权由 `ShelfItem` 解码时判定，删除前经 [ShelfFileStorage](../App/Modules/Shelf/ShelfFileStorage.swift) 复核。暂存架直接解析原引用。[NativeStoragePaths](../App/Utilities/NativeStoragePaths.swift) 是独立的旧目录迁移工具，当前模块均未调用。
 - 提词器文稿与阅读恢复由 [TeleprompterSessionStore](../App/Modules/Teleprompter/TeleprompterSessionStore.swift) 和 `TeleprompterManager` 配合。模块管理设备、识别和快捷键，`AppState.presentTeleprompter` 接收恢复、播放与释放请求。[原生模块契约](../.rsp/specs/modules.md)
-- 智能体的状态来源从 [AgentManager](../App/Modules/Agent/AgentManager.swift) 进入 [CodexLiveStatusSource](../App/Modules/Agent/CodexLiveStatusSource.swift)。[Agent 桥接程序](../Helpers/NotchXAgentBridge/main.swift)只服务于备用 Hooks。[原会话协议与确认](../.rsp/specs/agent.md)
+- [AgentManager](../App/Modules/Agent/AgentManager.swift) 通过 [MagpieClient](../App/Modules/Agent/MagpieClient.swift) 读取模型请求与用量。[活动列表](../App/Modules/Agent/AgentActivity.swift)按来源和原始会话 ID 关联 Magpie CLI 摘要，[今日用量](../App/Modules/Agent/AgentUsageView.swift)使用网关分时数据和分组汇总。[智能体设置](../App/Modules/Agent/AgentAlertSettings.swift)串行提交客户端开关变更，[Magpie CLI 接入](../App/Modules/Agent/MagpiePlugin.swift)读取最新目标并回查写入结果。[Magpie 插件](../App/Resources/Magpie/notchx-alerts) 分发的命令调用[随包桥接程序](../Helpers/NotchXAgentBridge/main.swift)，权限提醒独立于网关。[事件与跳转](../.rsp/specs/agent.md)
 
 ## 验证边界
 

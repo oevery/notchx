@@ -542,8 +542,9 @@ final class PresentationBehaviorTests: XCTestCase {
         let notifications = NotificationManager(state: state)
         notifications.setEnabled(true)
         defer { notifications.setEnabled(false) }
+        notifications.configure { $0.delivery["calendar"] = .history }
         func meeting(_ index: Int) {
-            notifications.post(.calendar, detail: "Room \(index)", action: .module(.calendar), silent: true)
+            notifications.post(.calendar, detail: "Room \(index)", action: .module(.calendar))
         }
         meeting(1)
         for module in [ModuleType.calendar, .notifications] {

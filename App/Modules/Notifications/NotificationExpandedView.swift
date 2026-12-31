@@ -183,7 +183,11 @@ private struct NotificationRecord: View {
                 .allowsHitTesting(hovered || focused)
             }
             if manager.failureID == item.id {
-                Text("Source unavailable or request ended").font(IslandTypography.metadata)
+                if let session = item.session {
+                    AgentOpenFailure(session: session)
+                } else {
+                    Text("Source unavailable or request ended").font(IslandTypography.metadata)
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -226,6 +230,23 @@ private struct NotificationRecord: View {
     }
 }
 
+struct NoticeIcon: View {
+    let item: NoticePreview
+    let size: CGFloat
+    let symbolSize: CGFloat
+
+    var body: some View {
+        if let session = item.session {
+            AgentBrandIcon(client: session.client ?? MagpiePlugin.Client(session.provider), size: size)
+        } else {
+            Image(systemName: item.icon)
+                .font(.system(size: symbolSize))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct NoticeLabel: View {
     let item: NoticePreview
     let size: CGFloat
@@ -235,10 +256,7 @@ struct NoticeLabel: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: item.icon)
-                .font(.system(size: size * 0.58))
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
+            NoticeIcon(item: item, size: size, symbolSize: size * 0.58)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: item.title).font(.system(size: banner ? 14 : 13, weight: .semibold)).lineLimit(1)

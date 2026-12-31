@@ -1,15 +1,13 @@
 import Foundation
 import Darwin
 
-/// One event-driven listener and bounded client set. Pending approvals keep a
-/// socket, not a worker thread or a busy loop. All descriptors belong to io.
+/// Each connection carries one notification. All descriptors belong to io.
 final class AgentHookServer: @unchecked Sendable {
     private final class Client {
         let fd: Int32
         var bytes = Data()
         var reader: DispatchSourceRead?
         var deadline: DispatchWorkItem?
-        var envelopeID: String?
         init(fd: Int32) { self.fd = fd }
     }
     let path: String
@@ -18,12 +16,10 @@ final class AgentHookServer: @unchecked Sendable {
     private var lockFD: Int32 = -1
     private var clients: [UUID: Client] = [:]
     private var receive: (@Sendable (AgentHookEnvelope) -> Void)?
-    private var closed: (@Sendable (String) -> Void)?
 
     init(path: String = AgentUnixSocket.defaultPath) { self.path = path }
 
-    func start(receive: @escaping @Sendable (AgentHookEnvelope) -> Void,
-               closed: @escaping @Sendable (String) -> Void) throws {
+    func start(receive: @escaping @Sendable (AgentHookEnvelope) -> Void) throws {
         try io.sync {
             guard listener == nil else { return }
             try AgentUnixSocket.prepareDirectory(for: path)
@@ -63,7 +59,6 @@ final class AgentHookServer: @unchecked Sendable {
             }
             lockFD = lock
             self.receive = receive
-            self.closed = closed
             let listenerFD = fd
             let source = DispatchSource.makeReadSource(fileDescriptor: listenerFD, queue: io)
             source.setEventHandler { [weak self] in self?.acceptClients(listenerFD) }
@@ -73,16 +68,9 @@ final class AgentHookServer: @unchecked Sendable {
         }
     }
 
-    func respond(id: String, decision: AgentHookDecision) {
-        io.async { [weak self] in
-            guard let self, let key = self.clients.first(where: { $0.value.envelopeID == id })?.key else { return }
-            self.finish(key, decision: decision)
-        }
-    }
-
     func stop() {
         io.sync {
-            for key in Array(clients.keys) { finish(key, decision: .deferToApp) }
+            for key in Array(clients.keys) { finish(key) }
             listener?.cancel()
             listener = nil
             if lockFD >= 0 {
@@ -91,7 +79,6 @@ final class AgentHookServer: @unchecked Sendable {
                 lockFD = -1
             }
             receive = nil
-            closed = nil
         }
     }
 
@@ -134,18 +121,16 @@ final class AgentHookServer: @unchecked Sendable {
             let count = Darwin.read(client.fd, &bytes, bytes.count)
             if count < 0 && errno == EINTR { continue }
             if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return }
-            guard count > 0 else { finish(key, decision: .deferToApp); return }
-            guard client.envelopeID == nil, client.bytes.count + count <= AgentHookEnvelope.maximumBytes + 1 else {
-                finish(key, decision: .deferToApp); return
+            guard count > 0 else { finish(key); return }
+            guard client.bytes.count + count <= AgentHookEnvelope.maximumBytes + 1 else {
+                finish(key); return
             }
             client.bytes.append(contentsOf: bytes.prefix(count))
             if let end = client.bytes.firstIndex(of: 10) {
                 guard end == client.bytes.index(before: client.bytes.endIndex),
                       let message = try? JSONDecoder().decode(AgentHookEnvelope.self, from: client.bytes.prefix(upTo: end)),
-                      message.isValid else { finish(key, decision: .deferToApp); return }
-                client.bytes.removeAll(keepingCapacity: false)
-                client.envelopeID = message.id
-                expire(key, after: message.event == "PermissionRequest" ? 110 : 1)
+                      message.isValid else { finish(key); return }
+                finish(key)
                 receive?(message)
                 return
             }
@@ -154,21 +139,14 @@ final class AgentHookServer: @unchecked Sendable {
 
     private func expire(_ key: UUID, after seconds: TimeInterval) {
         clients[key]?.deadline?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.finish(key, decision: .deferToApp) }
+        let work = DispatchWorkItem { [weak self] in self?.finish(key) }
         clients[key]?.deadline = work
         io.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    private func finish(_ key: UUID, decision: AgentHookDecision) {
+    private func finish(_ key: UUID) {
         guard let client = clients.removeValue(forKey: key) else { return }
         client.deadline?.cancel()
-        if let id = client.envelopeID, var bytes = try? JSONEncoder().encode(AgentHookReply(id: id, decision: decision)) {
-            bytes.append(10)
-            // Replies are tiny. No wait on the serial listener: a backpressured
-            // peer gets a disconnect and the bridge's neutral fallback.
-            bytes.withUnsafeBytes { _ = Darwin.write(client.fd, $0.baseAddress, bytes.count) }
-            closed?(id)
-        }
         client.reader?.cancel()
     }
 }

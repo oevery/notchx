@@ -2,20 +2,70 @@ import AppKit
 import SwiftUI
 
 @MainActor
-private enum AgentBrandAssets {
-    static let codex = Bundle.main.url(forResource: "codex", withExtension: "png", subdirectory: "AgentIcons").flatMap(NSImage.init(contentsOf:))
-    static let claude = Bundle.main.url(forResource: "claude", withExtension: "png", subdirectory: "AgentIcons").flatMap(NSImage.init(contentsOf:))
+enum AgentBrandAssets {
+    private static var images: [String: NSImage] = [:]
+
+    static func image(for client: MagpiePlugin.Client) -> NSImage? {
+        guard MagpiePlugin.Client.validID(client.id) else { return nil }
+        let key = [client.id, client.inventoryName ?? "", client.icon ?? ""].joined(separator: "\n")
+        if let cached = images[key] { return cached }
+        let image = bundledIcon(for: client)
+            ?? application(for: client).map { NSWorkspace.shared.icon(forFile: $0.path) }
+        images[key] = image
+        return image
+    }
+
+    static func application(for client: MagpiePlugin.Client) -> URL? {
+        if let bundleID = client.applicationID {
+            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        }
+        // Magpie also detects CLI clients. Use an app only for an exact local name.
+        let name = client.name
+        guard !name.isEmpty, !name.contains("/"), !name.contains(":") else { return nil }
+        let folders = FileManager.default.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask])
+        for folder in folders {
+            let app = folder.appendingPathComponent(name + ".app", isDirectory: true)
+            if Bundle(url: app)?.bundleIdentifier != nil { return app }
+        }
+        return nil
+    }
+
+    static func bundledIcon(for client: MagpiePlugin.Client) -> NSImage? {
+        // Magpie returns an icon key, never a path to load or a URL to fetch.
+        let candidates = [client.hookEntry?.icon, client.icon, client.id, client.id + "-color"].compactMap { $0 }
+        for key in candidates where MagpiePlugin.Client.validID(key) && key != "generic" {
+            guard let url = Bundle.main.url(forResource: key, withExtension: "svg", subdirectory: "AgentIcons"),
+                  let image = NSImage(contentsOf: url) else { continue }
+            image.isTemplate = !key.hasSuffix("-color") && key != "zcode"
+            return image
+        }
+        return nil
+    }
 }
 
 struct AgentBrandIcon: View {
-    var provider = "codex.local.catalog"
-    var size: CGFloat = 22
-    var template = false
+    let client: MagpiePlugin.Client
+    let size: CGFloat
+
+    init(client: MagpiePlugin.Client, size: CGFloat = 22) {
+        self.client = client
+        self.size = size
+    }
+
+    init(provider: String, size: CGFloat = 22) {
+        self.init(client: MagpiePlugin.Client(provider), size: size)
+    }
+
     var body: some View {
         Group {
-            if let image = provider.hasPrefix("codex") ? AgentBrandAssets.codex : provider.hasPrefix("claude") ? AgentBrandAssets.claude : nil {
-                Image(nsImage: image).renderingMode(template ? .template : .original).resizable().scaledToFit()
-            } else { Image(systemName: "terminal").resizable().scaledToFit() }
+            if let image = AgentBrandAssets.image(for: client) {
+                Image(nsImage: image)
+                    .renderingMode(image.isTemplate ? .template : .original)
+                    .resizable().scaledToFit()
+                    .foregroundStyle(.primary)
+            } else {
+                Image(systemName: ModuleType.agent.iconName).resizable().scaledToFit()
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -28,11 +78,11 @@ struct AgentCompactLeadingView: View {
     var body: some View {
         Button { appState.activateIslandEntry(tapped: .agent) } label: {
             CompactSlot(kind: .brand) { size in
-                AgentBrandIcon(provider: manager.currentGroup?.id.providerID ?? "codex.local.catalog", size: size)
+                AgentBrandIcon(provider: manager.provider, size: size)
             }
         }
-        .buttonStyle(.plain).help(L10n.text("Preview sessions"))
-        .accessibilityLabel(L10n.text("Preview sessions"))
+        .buttonStyle(.plain).help(L10n.text("Open agent activity"))
+        .accessibilityLabel(L10n.text("Open agent activity"))
         .accessibilityIdentifier("agent-compact-provider")
     }
 }
@@ -42,14 +92,14 @@ struct AgentCompactCountView: View {
     @ObservedObject private var manager = AgentManager.shared
     var body: some View {
         let waiting = manager.attentionCount
-        let label = waiting > 0 ? L10n.format("%d waiting", waiting) : L10n.format("%d sessions", manager.activeGroups.count)
+        let label = waiting > 0 ? L10n.format("%d new alerts", waiting) : L10n.format("%d requests", manager.activity?.requests ?? 0)
         Button { appState.activateIslandEntry(tapped: .agent) } label: {
             if waiting > 0 {
                 CompactSlot(kind: .indicator) { _ in
                     Text(verbatim: "! \(min(waiting, 99))").font(IslandTypography.metadata).foregroundStyle(.orange)
                 }
             } else {
-                CompactSlotCount(count: manager.activeGroups.count)
+                CompactSlotCount(count: manager.activity?.requests ?? 0)
             }
         }
         .buttonStyle(.plain).help(label)
@@ -63,7 +113,7 @@ struct AgentCompactView: View {
     var body: some View {
         HStack {
             AgentCompactLeadingView()
-            Text(verbatim: manager.attentionCount > 0 ? L10n.text("Needs attention") : L10n.text("Running"))
+            Text(verbatim: manager.attentionCount > 0 ? L10n.text("New alerts") : L10n.text("Model requests"))
                 .font(IslandTypography.metadata).lineLimit(1)
             Spacer(minLength: 8)
             AgentCompactCountView()
@@ -74,434 +124,239 @@ struct AgentCompactView: View {
 struct AgentExpandedView: View {
     @ObservedObject private var manager = AgentManager.shared
     var body: some View {
-        if let group = manager.currentGroup {
-            HStack {
-                AgentBrandIcon()
-                Text(verbatim: group.root.title).foregroundStyle(IslandPalette.primary).lineLimit(1)
+        HStack {
+            AgentBrandIcon(provider: manager.provider)
+            if let latest = manager.latestAlert ?? manager.recent.first {
+                Text(verbatim: latest.detail).lineLimit(1)
                 Spacer()
-                IslandStatusLabel(title: Text(verbatim: group.status.displayName), needsAttention: group.status.isWaiting)
+                Text(verbatim: latest.title)
+            } else {
+                Text(verbatim: manager.gatewayStatus)
             }
-        } else if !manager.idleGroups.isEmpty { Text(L10n.text("No active sessions")) }
-        else { AgentUnavailableView(connection: manager.connection, isIntegrationEnabled: manager.isCodexActive) }
+        }.font(IslandTypography.secondary)
     }
 }
 
 struct AgentFullExpandedView: View {
-    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var state: AppState
+    @Environment(\.islandContentActive) private var active
+    @ObservedObject private var manager = AgentManager.shared
+    @ObservedObject private var alerts = AgentAlertSettings.shared
     @State private var panelID = UUID()
-    @Environment(\.islandContentActive) private var contentActive
-    @Environment(\.islandMotion) private var motion
-    @ObservedObject private var manager: AgentManager
-    @State private var hoveringList = false
-    @State private var expandedPlan: AgentSessionID?
-    @State private var expandedChildren: AgentSessionID?
-    @State private var showsIdleSessions = false
-    @FocusState private var focusedRow: AgentSessionID?
-
-    init(manager: AgentManager? = nil) { self.manager = manager ?? .shared }
+    @State private var section = AgentManager.Section.activity
+    @State private var showAllSessions = false
+    @State private var failedRow: AgentActivity.Identity?
+    @State private var magpieFailed = false
 
     var body: some View {
-        Group {
-            if manager.groups.isEmpty {
-                IslandReadingArea(alignment: .topLeading) {
-                    AgentUnavailableView(connection: manager.connection, descriptionFont: IslandTypography.secondary,
-                                         isIntegrationEnabled: manager.isCodexActive)
-                }
-            } else {
-                ScrollViewReader { scroll in
-                    sessionPage
-                        .onChange(of: manager.displayedRoute) { _, _ in scroll.scrollTo("agent-panel-top", anchor: .top) }
-                }
-            }
-        }
-        .onChange(of: focusedRow) { _, _ in updateListInteraction() }
-        .onAppear { manager.setPanelVisible(contentActive, owner: panelID) }
-        .onDisappear { manager.setPanelVisible(false, owner: panelID) }
-        .onChange(of: contentActive) { _, active in manager.setPanelVisible(active, owner: panelID) }
-    }
-
-    @ViewBuilder private var sessionPage: some View {
-        if let group = detailGroup {
-            IslandReadingPage(controlsAtBottom: true) {
-                footer(group).padding(.top, 12)
-            } content: {
-                panelContent
-            }
-        } else {
-            IslandReadingArea(alignment: .topLeading) { panelContent }
-        }
-    }
-
-    private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            navigation
-            IslandPageTransition(key: manager.displayedRoute) {
-                switch manager.displayedRoute {
-                case .approval(let id):
-                    if let request = manager.interaction.approvals.first(where: { $0.id == id }) {
-                        AgentApprovalPanel(request: request, manager: manager)
-                    }
-                case .detail(let id):
-                    if let group = manager.groups.first(where: { $0.id == id }) { detail(group) }
-                case .sessions:
-                    sessions
-                }
-            }
-        }
-        .id("agent-panel-top")
-    }
-
-    private var detailGroup: AgentSessionGroup? {
-        if case .detail(let id) = manager.displayedRoute { return manager.groups.first { $0.id == id } }
-        return nil
-    }
-
-    @ViewBuilder private var navigation: some View {
-        HStack(spacing: 8) {
-            if manager.panel.route != .sessions {
-                Button { manager.showSessionList() } label: { Label("Back to sessions", systemImage: "chevron.left") }
-                    .buttonStyle(IslandButtonStyle(.secondary))
-            } else if manager.activeGroups.count > 1 { Text(L10n.format("%d sessions", manager.activeGroups.count)).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary) }
-            Spacer()
-            if !manager.interaction.approvals.isEmpty, !showingApproval {
-                Button { if let first = manager.interaction.approvals.first { manager.showApproval(first.id) } } label: {
-                    Text(L10n.format("%d need attention", manager.interaction.approvals.count))
-                        .font(IslandTypography.secondary)
-                        .foregroundStyle(IslandPalette.attention)
-                }.buttonStyle(IslandButtonStyle())
-            }
-        }
-    }
-    private var showingApproval: Bool { if case .approval = manager.panel.route { return true }; return false }
-
-    private var sessions: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sessionRows(manager.defaultGroups)
-            if manager.defaultGroups.isEmpty { Text(L10n.text("No active sessions")).font(.callout).foregroundStyle(IslandPalette.secondary) }
-            if !manager.idleGroups.isEmpty {
-                DisclosureTrigger(expanded: showsIdleSessions, action: { showsIdleSessions.toggle() }) {
-                    Text(L10n.text("Idle sessions"))
-                        .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-                }
-                .buttonStyle(IslandButtonStyle())
-                .padding(.vertical, 5)
-                .accessibilityIdentifier("agent-toggle-idle")
-                if showsIdleSessions {
-                    sessionRows(manager.idleGroups)
-                        .transition(.opacity.animation(motion.content))
-                }
-            }
-        }
-        .onHover { hoveringList = $0; updateListInteraction() }
-        .onDisappear { hoveringList = false; focusedRow = nil; manager.setListInteracting(false, owner: panelID) }
-    }
-    private func sessionRows(_ groups: [AgentSessionGroup]) -> some View {
-            ForEach(groups) { group in
-                Button {
-                    manager.selectSession(group.id)
-                    if let request = manager.interaction.approvals.first(where: { request in request.sessionID == group.id || group.children.contains(where: { $0.id == request.sessionID }) }) { manager.showApproval(request.id) }
-                } label: {
-                    HStack(spacing: 10) {
-                        AgentBrandIcon(provider: group.id.providerID, size: 24)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: group.root.title).font(IslandTypography.heading).foregroundStyle(IslandPalette.primary).lineLimit(1)
-                            AgentMetadataLine(group: group, context: manager.interaction.contexts[group.id], compact: true)
-                            AgentSessionActivity(group: group, context: manager.interaction.contexts[group.id], tool: manager.interaction.tools[group.id])
-                                .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        IslandStatusLabel(title: Text(verbatim: group.status.displayName), needsAttention: group.status.isWaiting)
-                        Image(systemName: "chevron.right").font(IslandTypography.metadata).foregroundStyle(IslandPalette.tertiary)
-                    }
-                    .padding(10).contentShape(Rectangle())
-                }
-                .buttonStyle(IslandButtonStyle(.row, selected: manager.selectedSessionID == group.id)).focused($focusedRow, equals: group.id)
-                .accessibilityIdentifier("agent-select-" + group.id.sessionID)
-            }
-    }
-    private func updateListInteraction() {
-        manager.setListInteracting(contentActive && (hoveringList || focusedRow != nil), owner: panelID)
-    }
-
-    private func detail(_ group: AgentSessionGroup) -> some View {
-        let context = manager.interaction.contexts[group.id]
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: group.root.title).font(.title3.weight(.semibold)).foregroundStyle(IslandPalette.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                IslandStatusLabel(title: Text(verbatim: group.status.displayName), icon: group.status.icon, needsAttention: group.status.isWaiting)
-                    .padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-            }
-            AgentMetadataLine(group: group, context: context)
-            if context?.cwd == nil && context?.model == nil {
-                Text("Session details are incomplete. Check the hook helper in Agent settings.")
-                    .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let prompt = AgentPanelPresentation.userMessage(context: context, turnID: group.root.runID) {
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text("You").foregroundStyle(IslandPalette.secondary).fontWeight(.medium)
-                    Text(verbatim: prompt).lineLimit(1).truncationMode(.tail)
-                }.font(.callout).foregroundStyle(IslandPalette.secondary)
-                    .accessibilityIdentifier("agent-user-message-" + group.id.sessionID)
-            }
-            AgentSessionActivity(group: group, context: context, tool: manager.interaction.tools[group.id])
-                    .font(.callout)
-                    .foregroundStyle(IslandPalette.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("agent-current-activity-" + group.id.sessionID)
-            if let input = context?.pendingInput {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(L10n.text("Needs your answer"), systemImage: "questionmark.bubble").foregroundStyle(.orange)
-                    Text(verbatim: input.text).font(.callout).lineLimit(2)
-                    Button { manager.openSession(group.id) { appState.openExternalURL($0, for: .agent) } } label: {
-                        Label(L10n.text("Answer in Codex"), systemImage: "arrow.up.right")
-                    }.buttonStyle(IslandButtonStyle()).font(.callout).disabled(!manager.canOpenSession(group.id))
-                        .accessibilityIdentifier("agent-answer-in-codex-" + group.id.sessionID)
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("agent-pending-input-" + group.id.sessionID)
-            }
-            if expandedPlan == group.id, let steps = context?.plan, !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        Label(step.step, systemImage: step.status == "completed" ? "checkmark.circle" : "circle")
-                            .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                }.accessibilityIdentifier("agent-plan-" + group.id.sessionID)
-                    .transition(.opacity.animation(motion.content))
-            }
-            if expandedChildren == group.id {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(group.children) { child in
-                        HStack {
-                            Text(verbatim: child.title).lineLimit(1)
-                            Spacer()
-                            if let known = manager.interaction.contexts[child.id]?.lastKnownStatus {
-                                Text(verbatim: L10n.format("Last known: %@", known.displayName))
-                            } else { Text(verbatim: child.status.displayName) }
-                        }
-                            .font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-                    }
-                }.accessibilityIdentifier("agent-children-" + group.id.sessionID)
-                    .transition(.opacity.animation(motion.content))
-            }
-        }
-        .id(group.id)
-    }
-
-    private func footer(_ group: AgentSessionGroup) -> some View {
-        VStack(spacing: 10) {
-            AgentMessageComposer(manager: manager, sessionID: group.id).id(group.id)
-            IslandDivider()
+        IslandReadingPage {
             HStack(spacing: 10) {
-                Text(group.root.updatedAt, style: .time).foregroundStyle(IslandPalette.secondary).monospacedDigit()
-                    .accessibilityIdentifier("agent-time-" + group.id.sessionID)
-                if let steps = manager.interaction.contexts[group.id]?.plan, !steps.isEmpty {
-                    DisclosureTrigger(expanded: expandedPlan == group.id, action: { expandedPlan = expandedPlan == group.id ? nil : group.id }) {
-                        Text(verbatim: L10n.format("Task list %d/%d", steps.filter { $0.status == "completed" }.count, steps.count))
-                    }.buttonStyle(IslandButtonStyle()).accessibilityIdentifier("agent-toggle-plan-" + group.id.sessionID)
+                IslandSegmentedPicker(title: L10n.text("Agent"), options: [.activity, .usage], selection: $section) {
+                    L10n.text($0 == .usage ? "Usage today" : "Activity")
                 }
-                if !group.children.isEmpty {
-                    DisclosureTrigger(expanded: expandedChildren == group.id, action: { expandedChildren = expandedChildren == group.id ? nil : group.id }) {
-                        Text(verbatim: L10n.format("%d subagents", group.children.count))
-                    }.buttonStyle(IslandButtonStyle()).accessibilityIdentifier("agent-toggle-children-" + group.id.sessionID)
-                }
-                Spacer(minLength: 8)
-                Button { manager.openSession(group.id) { appState.openExternalURL($0, for: .agent) } } label: {
-                    Label("Open session", systemImage: "arrow.up.right").font(IslandTypography.secondary)
-                }
-                .buttonStyle(IslandButtonStyle()).foregroundStyle(IslandPalette.secondary).disabled(!manager.canOpenSession(group.id))
-                .accessibilityIdentifier("agent-open-" + group.id.sessionID)
-            }
-            .font(IslandTypography.secondary).lineLimit(1).buttonStyle(IslandButtonStyle()).foregroundStyle(IslandPalette.secondary)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("agent-footer-" + group.id.sessionID)
-    }
-}
-
-/// Drafts belong to the session; focus and its presentation hold belong only
-/// to this editor's visible lifetime. Previewing never requests focus.
-struct AgentMessageComposer: View {
-    @EnvironmentObject private var appState: AppState
-    @Environment(\.islandContentActive) private var contentActive
-    @ObservedObject var manager: AgentManager
-    let sessionID: AgentSessionID
-    @FocusState private var isFocused: Bool
-    @State private var interactionToken: IslandInteractionToken?
-
-    private var draft: AgentMessageDraft { manager.draft(for: sessionID) }
-    private var mode: AgentMessageMode { manager.messageMode(for: sessionID) }
-    private var focusBinding: Binding<Bool> { Binding(get: { isFocused }, set: { isFocused = $0 }) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(L10n.text("Add a message..."), text: Binding(
-                    get: { manager.draft(for: sessionID).text },
-                    set: { manager.setMessageDraft($0, for: sessionID) }), axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...3).focused($isFocused)
-                    .onSubmit { submit(mode) }
-                    .background(IslandTextInputFocusBoundary(isFocused: focusBinding))
-                    .islandInputChrome(focused: isFocused)
-                    .accessibilityIdentifier("agent-message-input")
-                HStack(alignment: .center, spacing: 10) {
-                    if mode == .steer {
-                        Button("Queue") { submit(.queue) }
-                            .buttonStyle(IslandButtonStyle(.secondary))
-                            .disabled(!manager.canSendMessage(to: sessionID, mode: .queue))
-                            .help(L10n.text("Send after this turn ends"))
-                            .accessibilityIdentifier("agent-message-queue")
+                .fixedSize()
+                .accessibilityIdentifier("agent-sections")
+                Spacer(minLength: 0)
+                if let issue = manager.listening ? alerts.attentionTitle : L10n.text("Event listener unavailable") {
+                    Button(action: openSettings) {
+                        statusLabel(issue, color: .orange)
+                            .frame(minHeight: 24)
+                            .contentShape(Rectangle())
                     }
-                    Button { submit(mode) } label: {
-                        ZStack {
-                            Text(L10n.text(mode == .send ? "Send" : "Steer"))
-                                .opacity(draft.delivery == .sending ? 0 : 1)
-                            if draft.delivery == .sending { ProgressView().controlSize(.small) }
-                        }.frame(minWidth: 34)
-                    }
-                    .buttonStyle(IslandButtonStyle(.primary))
-                    .disabled(!manager.canSendMessage(to: sessionID, mode: mode))
-                    .accessibilityLabel(L10n.text(mode == .send ? "Send" : "Steer"))
-                    .accessibilityIdentifier("agent-message-primary")
+                    .buttonStyle(IslandButtonStyle(.quiet)).basicControlSize(.small)
+                    .help("Agent settings")
+                    .accessibilityIdentifier("agent-alert-issue")
                 }
+                IslandIconMenu(label: L10n.text("More options"), symbol: "ellipsis", identifier: "agent-menu",
+                               module: .agent, items: [
+                    IslandMenuItem(title: L10n.text("Open Magpie"), symbol: "arrow.up.right", action: openMagpie),
+                    IslandMenuItem(title: L10n.text("Agent settings"), symbol: "gearshape", action: openSettings)
+                ])
+                .basicControlSize(.small)
             }
-            .basicControlSize(.small)
-            .islandControlRow(focused: isFocused && contentActive)
-            .padding(10).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-            Group {
-                switch draft.delivery {
-                case .sending: Text("Sending...")
-                case .accepted: Text(L10n.text(draft.request?.mode == .queue ? "Added to queue" : "Accepted by Codex"))
-                case .failed: Text("Not sent. The draft has been preserved.")
-                case .uncertain:
-                    Text("Delivery unconfirmed. Check the original session before sending again.")
-                    Button("I checked the original session") { manager.acknowledgeUncertainMessage(for: sessionID) }
-                        .buttonStyle(IslandButtonStyle()).accessibilityIdentifier("agent-message-acknowledge")
-                case .ready:
-                    if draft.text.utf8.count > 32_000 { Text("Message is too long. Limit: 32 KB.") }
-                    else if manager.interaction.primaryCapabilities[sessionID]?.contains(mode.capability) != true {
-                        Text("Message delivery unavailable. Open the original session to continue.")
+            .padding(.bottom, 10)
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                if magpieFailed { Text("Could not open Magpie.") }
+                if section == .usage {
+                    if let usage = manager.usage {
+                        AgentUsageView(usage: usage, openMagpie: openMagpie)
+                    } else if manager.activity != nil {
+                        if manager.loadingUsage { ProgressView().controlSize(.small) }
+                        else { Text("Usage unavailable") }
+                    }
+                } else {
+                    activity(manager.overview)
+                }
+                if manager.activity == nil {
+                    HStack {
+                        Text(verbatim: manager.gatewayStatus)
+                        if !manager.checking {
+                            Button("Retry") { manager.refreshConnection() }
+                                .buttonStyle(IslandButtonStyle(.secondary)).basicControlSize(.small)
+                        }
                     }
                 }
-            }.font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-        }
-        .onChange(of: isFocused) { _, focused in
-            if focused && contentActive {
-                guard interactionToken == nil else { return }
-                let token = appState.beginControlInteraction(for: .agent)
-                interactionToken = token
-                manager.setPanelEditing(true, owner: token.id)
-            } else { releaseEditing() }
-        }
-        .onChange(of: contentActive) { _, active in if !active { releaseEditing() } }
-        .onChange(of: appState.presentationHandoffs) { _, sessions in if !sessions.isEmpty { releaseEditing() } }
-        .onDisappear { releaseEditing() }
-    }
-
-    private func submit(_ mode: AgentMessageMode) { manager.sendMessage(to: sessionID, mode: mode) }
-    private func releaseEditing() {
-        isFocused = false
-        guard let token = interactionToken else { return }
-        interactionToken = nil
-        appState.endControlInteraction(token)
-        manager.setPanelEditing(false, owner: token.id)
-    }
-}
-
-private struct AgentSessionActivity: View {
-    let group: AgentSessionGroup
-    let context: AgentSessionContext?
-    let tool: String?
-    var body: some View {
-        if let activity = AgentPanelPresentation.activity(group: group, context: context, tool: tool) {
-            AgentActivityPreview(activity: activity)
-        }
-    }
-}
-
-private struct AgentActivityPreview: View {
-    let activity: AgentCurrentActivity
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: presentation.symbol).frame(width: 14, height: 14)
-            Text(verbatim: presentation.text).lineLimit(1).truncationMode(.tail)
-        }
-        .frame(height: 18, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-    private var presentation: AgentActivityPresentation { AgentActivityPresentation(activity: activity) }
-}
-
-/// Shared by list and detail. Complete localized sentences keep grammar and
-/// status together while file names, commands and public commentary stay verbatim.
-struct AgentActivityPresentation {
-    let symbol: String
-    let text: String
-
-    init(activity: AgentCurrentActivity) {
-        switch activity {
-        case .waiting:
-            symbol = "ellipsis"; text = L10n.text("Running · No detailed progress")
-        case .progress(let progress):
-            symbol = "text.bubble"; text = progress
-        case .tool(let name, let detail):
-            let kind = AgentToolKind(name: name)
-            symbol = kind.symbol; text = L10n.format(kind.template(outcome: nil), kind.object(name: name, detail: detail))
-        case .completedTool(let name, let detail, let outcome):
-            let kind = AgentToolKind(name: name)
-            symbol = kind.symbol; text = L10n.format(kind.template(outcome: outcome), kind.object(name: name, detail: detail))
-        }
-    }
-}
-
-private struct AgentMetadataLine: View {
-    let group: AgentSessionGroup
-    let context: AgentSessionContext?
-    var compact = false
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { fields }
-            VStack(alignment: .leading, spacing: 3) { fields }
-        }.font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-    }
-    @ViewBuilder private var fields: some View {
-        Text("Codex")
-        if let cwd = context?.cwd { Text(verbatim: URL(fileURLWithPath: cwd).lastPathComponent).help(cwd) }
-        if let branch = context?.branch { Label(branch, systemImage: "arrow.triangle.branch").lineLimit(1) }
-        if let model = context?.model { Label(model, systemImage: "cpu").lineLimit(1).help(model) }
-        if !compact, let start = context?.startedAt { Text(start, style: .time) }
-        if !compact { Text(verbatim: "#" + String(group.id.sessionID.prefix(8))) }
-    }
-}
-
-private struct AgentApprovalPanel: View {
-    let request: AgentApproval
-    @ObservedObject var manager: AgentManager
-    @EnvironmentObject private var appState: AppState
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let group = manager.groups.first(where: { $0.id == request.sessionID || $0.children.contains(where: { $0.id == request.sessionID }) }) {
-                HStack { AgentBrandIcon(size: 18); Text(verbatim: group.root.title).font(.subheadline.weight(.medium)).lineLimit(1) }
-                AgentMetadataLine(group: group, context: manager.interaction.contexts[request.sessionID], compact: true)
             }
-            HStack { Label("Approval requested", systemImage: "checkmark.shield").foregroundStyle(.orange); Spacer(); Text(L10n.format("%d pending", manager.interaction.approvals.count)).foregroundStyle(IslandPalette.secondary) }.font(IslandTypography.secondary)
-            Text(verbatim: request.command).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(9).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-            if let reason = request.reason { Text(verbatim: reason).font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary) }
-            if request.delivery == .uncertain {
-                Text("Decision delivery unconfirmed. Check Codex before deciding again.").font(IslandTypography.secondary).foregroundStyle(IslandPalette.secondary)
-            }
-            HStack {
-                Button("Handle in Codex") { manager.respondToApproval(request.id, decision: .deferToApp); manager.openSession(request.sessionID) { appState.openExternalURL($0, for: .agent) } }
-                Spacer()
-                Button(request.denyEndsTurn ? L10n.text("Cancel turn") : L10n.text("Deny")) { manager.respondToApproval(request.id, decision: .deny) }
-                    .disabled(!request.canDeny || request.isSubmitting || request.expiresAt <= Date())
-                Button("Allow once") { manager.respondToApproval(request.id, decision: .allow) }.buttonStyle(IslandButtonStyle(.primary))
-                    .disabled(!request.canAllow || request.isSubmitting || request.expiresAt <= Date())
-                    .accessibilityIdentifier("agent-allow-" + request.id)
-            }
-            .buttonStyle(IslandButtonStyle(.secondary))
-            .basicControlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(IslandTypography.secondary)
+            .foregroundStyle(IslandPalette.secondary)
         }
+        .onChange(of: active ? section : nil, initial: true) { _, visible in
+            manager.setPanel(visible, owner: panelID)
+        }
+        .onDisappear { manager.setPanel(nil, owner: panelID) }
+    }
+
+    private func openSettings() {
+        SettingsNavigation.shared.selectedPane = .module(.agent)
+        AppDelegate.showSettingsWindow(fromIsland: state)
+    }
+
+    private func openMagpie() {
+        guard let url = AgentAlertSettings.application else {
+            magpieFailed = true
+            return
+        }
+        state.openExternalApplication(at: url, for: .agent, isCurrent: { manager.isEnabled }) {
+            magpieFailed = !$0
+        }
+    }
+
+    @ViewBuilder private func activity(_ overview: AgentActivity) -> some View {
+        if !overview.alerts.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("New alerts", systemImage: "bell.badge.fill")
+                    .foregroundStyle(IslandPalette.attention)
+                    .font(IslandTypography.secondary)
+                ForEach(overview.alerts) { row($0, alert: true) }
+            }
+        }
+        let preview = overview.preview
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                IslandSectionHeading(title: Text("Sessions"))
+                if let snapshot = manager.activity {
+                    Text(verbatim: L10n.format("%d active requests", snapshot.requests))
+                    if snapshot.waiting > 0 {
+                        Text(verbatim: L10n.format("%d queued", snapshot.waiting))
+                    }
+                    if overview.unassociated > 0 && !manager.loadingSessions && !manager.loadingUsage {
+                        Text(verbatim: L10n.format("%d unlinked", overview.unassociated))
+                            .help("Magpie has not identified a session for these requests.")
+                    }
+                }
+                Spacer(minLength: 0)
+                if overview.rows.count > preview.count {
+                    Button(showAllSessions ? L10n.text("Show less") : L10n.format("Show all (%d)", overview.rows.count)) {
+                        showAllSessions.toggle()
+                    }
+                    .buttonStyle(IslandButtonStyle(.quiet)).basicControlSize(.small)
+                }
+            }
+            .font(IslandTypography.metadata)
+            .frame(minHeight: 24)
+            if !overview.rows.isEmpty {
+                ForEach(showAllSessions ? overview.rows : preview) { row($0) }
+            } else if overview.alerts.isEmpty {
+                if manager.loadingSessions || manager.loadingUsage {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 48)
+                } else if manager.activity != nil {
+                    let waiting = (manager.activity?.requests ?? 0) > 0
+                    Text(verbatim: L10n.text(waiting ? "Waiting for session details" : "No recent sessions"))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+            }
+        }
+    }
+
+    private func statusLabel(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(verbatim: title).lineLimit(1)
+        }
+        .font(IslandTypography.metadata)
+    }
+
+    @ViewBuilder private func row(_ item: AgentActivity.Row, alert: Bool = false) -> some View {
+        let target = item.target
+        let title = target.title ?? target.project ?? target.label
+        let context = item.context
+        let models = item.models.joined(separator: " · ")
+        let description = [context, models].filter { !$0.isEmpty }.joined(separator: " · ")
+        let label = HStack(spacing: 12) {
+            AgentBrandIcon(client: target.client ?? MagpiePlugin.Client(target.provider), size: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: title).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(IslandPalette.primary).lineLimit(1).truncationMode(.middle)
+                if !description.isEmpty {
+                    Text(verbatim: description).font(IslandTypography.secondary)
+                        .foregroundStyle(alert ? IslandPalette.attention : IslandPalette.secondary.color(for: appearance))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 4)
+            if item.count > 0 {
+                let label = item.count == 1 ? L10n.text("Requesting") : L10n.format("%d active requests", item.count)
+                statusLabel(label, color: .mint).fixedSize()
+            } else if let timestamp = item.timestamp {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    let age = context.date.timeIntervalSince(timestamp)
+                    Text(verbatim: age < 60 ? L10n.text("Just now") : timestamp.formatted(
+                        .relative(presentation: .numeric, unitsStyle: .abbreviated).locale(L10n.locale)))
+                        .font(IslandTypography.metadata).monospacedDigit().fixedSize()
+                }
+            }
+            if target.url != nil {
+                Image(systemName: "arrow.up.right").font(IslandTypography.metadata)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .background(IslandPalette.attention.opacity(alert ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+
+        if target.url != nil {
+            Button {
+                let opened = manager.open(item) { AgentNavigator().openSession($0, in: state) }
+                failedRow = opened ? nil : item.id
+            } label: { label }
+            .buttonStyle(IslandButtonStyle(.row))
+            .accessibilityHint("Open in ChatGPT")
+            .help(item.help)
+            if failedRow == item.id { AgentOpenFailure(session: target) }
+        } else {
+            label.help(item.help)
+        }
+    }
+
+    @Environment(\.islandAppearance) private var appearance
+
+    nonisolated static func elapsed(_ milliseconds: Int) -> String {
+        let ms = max(0, milliseconds)
+        if ms < 1_000 { return L10n.format("%d ms", ms) }
+        if ms < 10_000 { return L10n.format("%.1f s", Double(ms) / 1_000) }
+        let seconds = Int((Double(ms) / 1_000).rounded())
+        if seconds < 60 { return L10n.format("%d s", seconds) }
+        if seconds < 3600 { return L10n.format("%d min %d s", seconds / 60, seconds % 60) }
+        return L10n.format("%d h %d min", seconds / 3600, seconds / 60 % 60)
+    }
+}
+
+private extension AgentActivity.Row {
+    var help: String {
+        var lines = [target.title, target.project, target.id].compactMap { $0 }
+        for model in details {
+            lines.append(model.label)
+            if let served = model.served {
+                lines.append(L10n.format("Served model · %@", served))
+            }
+            if model.reusedEffort, let effort = model.effort {
+                lines.append(L10n.format("Last confirmed reasoning level for this session and model · %@", effort))
+            }
+        }
+        if let milliseconds { lines.append(L10n.format("Request duration · %@", AgentFullExpandedView.elapsed(milliseconds))) }
+        if target.url != nil { lines.append(L10n.text("Open in ChatGPT")) }
+        return lines.joined(separator: "\n")
     }
 }
