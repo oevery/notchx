@@ -136,7 +136,7 @@ struct WeatherExpandedView: View {
                     ? (manager.matchedCity?.label ?? manager.selectedCity?.label ?? L10n.text("Current location"))
                     : weather.locationName
                 Button {
-                    SettingsNavigation.shared.selectedPane = .module(.weather)
+                    SettingsNavigation.shared.show(.weatherLocation)
                     AppDelegate.showSettingsWindow(fromIsland: appState)
                 } label: {
                     Label(WeatherData.shortLocation(name), systemImage: manager.selectedCity == nil ? "location.fill" : "mappin")

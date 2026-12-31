@@ -24,19 +24,109 @@ final class SettingsPermissionReturn {
     func cancel() { defaults.removeObject(forKey: key) }
 }
 
+enum SettingsTarget: Hashable {
+    case location, bluetooth, calendarSources, weatherLocation, agentAlerts, engine, rule(UUID)
+
+    var pane: SettingsPane {
+        switch self {
+        case .location, .bluetooth: .general
+        case .calendarSources: .module(.calendar)
+        case .weatherLocation: .module(.weather)
+        case .agentAlerts: .module(.agent)
+        case .engine, .rule: .automation
+        }
+    }
+}
+
 @MainActor
 final class SettingsNavigation: ObservableObject {
     static let shared = SettingsNavigation()
-    @Published var selectedPane: SettingsPane? = .general {
-        didSet {
-            if selectedPane != .module(.calendar) { calendarSourcesRequest = nil }
-        }
+    @Published private var pane: SettingsPane? = .general
+    @Published private(set) var request = UUID()
+    private(set) var target: SettingsTarget?
+    private var editingRule = false
+    private var deferred: (pane: SettingsPane?, target: SettingsTarget?)?
+
+    var selectedPane: SettingsPane? {
+        get { pane }
+        set { select(newValue, target: nil) }
     }
-    @Published private(set) var calendarSourcesRequest: UUID?
+
+    var calendarSourcesRequest: UUID? { target == .calendarSources ? request : nil }
+
+    private func select(_ pane: SettingsPane?, target: SettingsTarget?) {
+        // Changing the pane would destroy the sheet and its unsaved draft.
+        if editingRule {
+            deferred = (pane, target)
+            return
+        }
+        self.target = target
+        if self.pane != pane { self.pane = pane }
+        request = UUID()
+    }
+
+    func show(_ destination: SettingsTarget) {
+        select(destination.pane, target: destination)
+    }
 
     func showCalendar(sources: Bool) {
-        selectedPane = .module(.calendar)
-        calendarSourcesRequest = sources ? UUID() : nil
+        select(.module(.calendar), target: sources ? .calendarSources : nil)
+    }
+
+    func beginRuleEditing() { editingRule = true }
+
+    func endRuleEditing() {
+        editingRule = false
+        guard let deferred else { return }
+        self.deferred = nil
+        select(deferred.pane, target: deferred.target)
+    }
+}
+
+/// A target may live inside a nested ForEach. Scroll its actual native frame
+/// once after layout, including when a disclosure has just expanded.
+private struct SettingsAnchor: NSViewRepresentable {
+    let request: UUID
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in
+            guard let view, view.window != nil, SettingsNavigation.shared.request == request else { return }
+            view.window?.contentView?.layoutSubtreeIfNeeded()
+            view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -8))
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct SettingsDestination: ViewModifier {
+    @ObservedObject private var navigation = SettingsNavigation.shared
+    @State private var highlight: UUID?
+    let target: SettingsTarget
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if let highlight {
+                    RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.13))
+                        .background(SettingsAnchor(request: highlight).id(highlight))
+                        .allowsHitTesting(false)
+                }
+            }
+            .task(id: navigation.request) {
+                guard navigation.target == target else { highlight = nil; return }
+                highlight = navigation.request
+                do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                highlight = nil
+            }
+    }
+}
+
+extension View {
+    func settingsDestination(_ target: SettingsTarget) -> some View {
+        modifier(SettingsDestination(target: target))
     }
 }
 

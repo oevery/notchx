@@ -60,7 +60,7 @@ struct ConnectivityExpandedView: View {
                 Spacer()
                 if wifi.identity == .hidden {
                     Button("Location access") {
-                        SettingsNavigation.shared.selectedPane = .general
+                        SettingsNavigation.shared.show(.location)
                         AppDelegate.showSettingsWindow(fromIsland: appState)
                     }
                 }
@@ -119,7 +119,8 @@ struct ConnectivityExpandedView: View {
            let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
             appState.openExternalURL(url, for: .connectivity)
         } else {
-            PermissionsManager.shared.openBluetoothSettings(fromIsland: appState)
+            SettingsNavigation.shared.show(.bluetooth)
+            AppDelegate.showSettingsWindow(fromIsland: appState)
         }
     }
 

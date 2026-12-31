@@ -15,6 +15,7 @@ private struct DraggableContainerModifier<Item: Reorderable, DragPreview: View>:
   @Binding var draggedItems: [Item]
 
   let moveAction: (IndexSet, Int) -> Void
+  let commitDrop: (() -> Void)?
 
   @State private var active: Item?
   @State private var lastDropPosition: DropPosition<Item.ID>?
@@ -39,6 +40,7 @@ private struct DraggableContainerModifier<Item: Reorderable, DragPreview: View>:
       dragPreview: preview,
       startDrag: startDrag,
       resetDragState: resetDragState,
+      commitDrop: commitDrop,
       move: move
     )
   }
@@ -131,6 +133,7 @@ private struct DraggableItemModifier<Item: Reorderable>: ViewModifier {
           }
         }
         .onDrop(of: [dragContext.contentType], isTargeted: nil) { _ in
+          dragContext.commitDrop?()
           dragContext.resetDragState()
           return true
         }
@@ -176,6 +179,7 @@ struct ReorderableDragContext {
   let dragPreview: (Any) -> AnyView
   let startDrag: (Any) -> Void
   let resetDragState: () -> Void
+  let commitDrop: (() -> Void)?
   let move: (Any, ReorderableDropEdge) -> Void
 }
 
@@ -222,6 +226,7 @@ extension View {
     contentType: UTType,
     @ViewBuilder dragPreview: @escaping ([Item]) -> DragPreview,
     draggedItems: Binding<[Item]>,
+    commitDrop: (() -> Void)? = nil,
     moveAction: @escaping (IndexSet, Int) -> Void
   ) -> some View {
     modifier(
@@ -230,7 +235,8 @@ extension View {
         contentType: contentType,
         dragPreview: dragPreview,
         draggedItems: draggedItems,
-        moveAction: moveAction
+        moveAction: moveAction,
+        commitDrop: commitDrop
       )
     )
   }

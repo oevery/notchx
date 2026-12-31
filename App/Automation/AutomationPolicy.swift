@@ -43,6 +43,11 @@ struct AutomationPolicy {
     private(set) var unknown: Set<UUID> = []
     private var needsBaseline = true
     private var manual: AutomationRule?
+    private(set) var waitingForEntry = false
+
+    func isManual(_ rule: AutomationRule) -> Bool {
+        manual?.outputUID == rule.outputUID
+    }
 
     mutating func accept(_ snapshot: AutomationSnapshot, rules: [AutomationRule],
                          baseline: Bool) -> Decision {
@@ -58,6 +63,9 @@ struct AutomationPolicy {
         if let next, unknown.contains(next.id) { return .none }
         let previous = volumeWinner
         volumeWinner = next
+        if needsBaseline || next?.id != previous?.id {
+            waitingForEntry = needsBaseline && next != nil
+        }
         defer { needsBaseline = false }
         guard !needsBaseline, next?.id != previous?.id else { return .none }
         if let next {
@@ -68,10 +76,11 @@ struct AutomationPolicy {
     }
 
     mutating func setManualOverride(_ rule: AutomationRule?) {
+        waitingForEntry = false
         manual = rule
     }
 
-    private func firstCandidate(in rules: some Collection<AutomationRule>, for action: KeyPath<AutomationRule, Bool>) -> AutomationRule? {
+    func firstCandidate(in rules: some Collection<AutomationRule>, for action: KeyPath<AutomationRule, Bool>) -> AutomationRule? {
         rules.first { $0[keyPath: action] && (matched.contains($0.id) || unknown.contains($0.id)) }
     }
 
@@ -79,44 +88,64 @@ struct AutomationPolicy {
         firstCandidate(in: rules, for: \.adjustsVolume)?.id == id && matched.contains(id)
     }
 
-    enum Preview: Equatable {
-        case matched, unmatched, unknown, lowerPriority(String), takesPriority(String), volumeOnly, lockOnly
+    enum Priority: Equatable {
+        case first
+        case waiting(AutomationRule)
+        case lower(AutomationRule)
+        case ahead(AutomationRule)
+
+        var related: AutomationRule? {
+            switch self {
+            case .first: nil
+            case .waiting(let rule), .lower(let rule), .ahead(let rule): rule
+            }
+        }
 
         var title: String {
             switch self {
-            case .matched: return L10n.text("Matched")
-            case .unmatched: return L10n.text("Not matched")
-            case .unknown: return L10n.text("Waiting for device or permission")
-            case .volumeOnly: return L10n.text("Only volume wins priority")
-            case .lockOnly: return L10n.text("Only screen lock wins priority")
-            case .lowerPriority(let name): return L10n.format("Blocked by higher priority rule: %@", name)
-            case .takesPriority(let name): return L10n.format("Takes priority over: %@", name)
+            case .first: L10n.text("First priority")
+            case .waiting(let rule): L10n.format("Waiting for %@ to resolve", rule.name)
+            case .lower(let rule): L10n.format("Handled by %@", rule.name)
+            case .ahead(let rule): L10n.format("Takes priority over: %@", rule.name)
             }
         }
     }
 
-    func preview(_ draft: AutomationRule, match: AutomationSnapshot.Match, rules: [AutomationRule]) -> Preview {
-        switch match {
-        case .unknown: return .unknown
-        case .unmatched: return .unmatched
-        case .matched: break
+    func priority(of rule: AutomationRule, for action: KeyPath<AutomationRule, Bool>,
+                  in rules: [AutomationRule], preview: Bool = false) -> Priority {
+        let position = rules.firstIndex { $0.id == rule.id } ?? rules.endIndex
+        if let higher = firstCandidate(in: rules[..<position], for: action) {
+            return unknown.contains(higher.id) ? .waiting(higher) : .lower(higher)
         }
-        let position = rules.firstIndex { $0.id == draft.id } ?? rules.endIndex
-        let earlier = rules[..<position]
-        let volume = draft.adjustsVolume ? firstCandidate(in: earlier, for: \.adjustsVolume) : nil
-        let lock = draft.locksScreen ? firstCandidate(in: earlier, for: \.locksScreen) : nil
-        if draft.adjustsVolume && draft.locksScreen {
-            if volume != nil && lock == nil { return .lockOnly }
-            if lock != nil && volume == nil { return .volumeOnly }
+        if preview, let lower = firstCandidate(in: rules.dropFirst(position + 1), for: action),
+           matched.contains(lower.id) {
+            return .ahead(lower)
         }
-        if let higher = volume ?? lock {
-            return .lowerPriority(higher.name)
+        return .first
+    }
+
+    struct Preview {
+        let match: AutomationSnapshot.Match
+        let details: [String: AutomationSnapshot.Match]
+        let volume: Priority?
+        let lock: Priority?
+    }
+
+    static func preview(_ draft: AutomationRule, snapshot: AutomationSnapshot, rules: [AutomationRule]) -> Preview? {
+        guard let match = snapshot.preview, let details = snapshot.details else { return nil }
+        var sample = AutomationPolicy()
+        sample.matched = Set(snapshot.matched)
+        sample.unknown = Set(snapshot.unknown)
+        let peers = rules.filter { $0.enabled && $0.id != draft.id }
+        for (rule, result) in zip(peers, snapshot.comparison ?? []) {
+            if result == .matched { sample.matched.insert(rule.id) }
+            if result == .unknown { sample.unknown.insert(rule.id) }
         }
-        if let lower = rules.dropFirst(position + 1).first(where: {
-            matched.contains($0.id) && ((draft.adjustsVolume && $0.adjustsVolume) || (draft.locksScreen && $0.locksScreen))
-        }) {
-            return .takesPriority(lower.name)
+        let order = rules.filter { $0.enabled || $0.id == draft.id }
+        func outcome(_ action: KeyPath<AutomationRule, Bool>) -> Priority? {
+            guard draft[keyPath: action], match == .matched else { return nil }
+            return sample.priority(of: draft, for: action, in: order, preview: true)
         }
-        return .matched
+        return Preview(match: match, details: details, volume: outcome(\.adjustsVolume), lock: outcome(\.locksScreen))
     }
 }

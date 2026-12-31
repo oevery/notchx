@@ -28,7 +28,11 @@ private struct AppearanceSettingsContent: View {
                 SettingPickerRow(title: "Animation intensity", selection: $appState.manualMotionLevel, identifier: "settings-motion-level") {
                     ForEach(AnimationLevel.allCases) { level in Text(L10n.text(level.title)).tag(level) }
                 }
-                SettingNote("System accessibility and Low Power mode may further reduce motion.")
+                if appState.manualMotionLevel != .reduced && appState.shouldReduceMotion {
+                    SettingNote("Motion is currently reduced by accessibility or energy settings.")
+                } else {
+                    SettingNote("System accessibility and Low Power mode may further reduce motion.")
+                }
                 SettingRowDivider()
                 SettingDisclosureGroup(title: "Advanced animation settings") {
                     SettingNumberRow(title: "Bounce", description: "Spring bounce for compact ↔ expanded transitions",
@@ -43,6 +47,13 @@ private struct AppearanceSettingsContent: View {
             }
 
             section(title: "Compact Island Size", scope: .compactSize) {
+                if appState.displayTargets.compactMap(\.notch).contains(where: {
+                    $0.width > appState.compactIslandWidth || $0.height > appState.compactIslandHeight
+                }) {
+                    SettingNote("The camera area sets the minimum size on a notched display.")
+                } else if !appState.hasNotchedTarget {
+                    SettingNote("Only affects displays with a notch.")
+                }
                 sizeRow(
                     title: "Width",
                     description: "Pill width on notched Macs",

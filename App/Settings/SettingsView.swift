@@ -60,16 +60,31 @@ struct SettingsView: View {
         // A fixed sibling sidebar cannot be hidden by NavigationSplitView's toggle.
         HStack(spacing: 0) {
             List(selection: $navigation.selectedPane) {
-                ForEach([SettingsPane.general, .home, .automation, .appearance, .advanced]) { pane in
+                ForEach([SettingsPane.general, .home, .appearance]) { pane in
                     Label(pane.title, systemImage: pane.icon).tag(pane)
                 }
-                Section(L10n.text("Modules")) {
+                Section(L10n.text("Features")) {
                     Label(SettingsPane.modules.title, systemImage: SettingsPane.modules.icon)
                         .tag(SettingsPane.modules)
+                    Label(SettingsPane.automation.title, systemImage: SettingsPane.automation.icon)
+                        .tag(SettingsPane.automation)
+                }
+                Section(L10n.text("Modules")) {
                     ForEach(appState.orderedModules) { module in
-                        Label(L10n.text(module.title), systemImage: module.icon)
-                            .tag(SettingsPane.module(module))
+                        HStack {
+                            Label(L10n.text(module.title), systemImage: module.icon)
+                            if !appState.isModuleEnabled(module) {
+                                Spacer()
+                                Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                                    .accessibilityLabel(Text("Off"))
+                            }
+                        }
+                        .tag(SettingsPane.module(module))
                     }
+                }
+                Section {
+                    Label(SettingsPane.advanced.title, systemImage: SettingsPane.advanced.icon)
+                        .tag(SettingsPane.advanced)
                 }
             }
             .listStyle(.sidebar)
@@ -90,28 +105,25 @@ struct SettingsView: View {
             .stableNativeScrollLayout()
             .frame(width: 200)
             Divider()
-            ScrollViewReader { scroll in
-                StableScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if case .module = selectedPane ?? .general {} else {
-                            SettingPageHeader(title: (selectedPane ?? .general).title)
-                        }
-                        detailContent
+            StableScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch selectedPane ?? .general {
+                    case .module, .automation: EmptyView()
+                    default: SettingPageHeader(title: (selectedPane ?? .general).title)
                     }
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding(24)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    detailContent
                 }
-                .task(id: navigation.calendarSourcesRequest) {
-                    guard navigation.calendarSourcesRequest != nil else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    scroll.scrollTo("calendar-sources", anchor: .top)
-                }
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .id(selectedPane)
         }
         .frame(minWidth: 800, idealWidth: 960, minHeight: 560, idealHeight: 680)
+        .task { await PermissionState.shared.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await PermissionState.shared.refresh() }
+        }
         .basicControlSize(.regular)
         .environment(\.islandMotion, appState.motion)
         .notchXLocalized()

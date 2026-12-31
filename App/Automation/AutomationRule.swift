@@ -51,19 +51,49 @@ struct AutomationRule: Codable, Equatable, Identifiable {
     var adjustsVolume: Bool { !outputUID.isEmpty }
     var locksScreen: Bool { idleLockMinutes != nil }
 
-    var hasValidConditions: Bool {
-        guard hours?.valid != false, wifi?.isEmpty != true, (wifi?.utf8.count ?? 0) <= 32,
-              usb?.hasIdentity != false else { return false }
-        return wifi != nil || hours != nil || usb != nil || powerSource != nil
+    enum Issue: String, Identifiable {
+        case name = "Enter a rule name."
+        case length = "Use up to 80 characters for the rule name."
+        case conditions = "Add at least one condition."
+        case ssid = "Use 1–32 UTF-8 bytes for the network name."
+        case hours = "Choose different start and end times."
+        case usb = "Choose a USB device."
+        case action = "Enable at least one action."
+        case output = "Choose an output device."
+        case volume = "Use a volume from 0 to 100%."
+        case minutes = "Enter 1–1440 minutes."
+        case selection = "Switching outputs requires USB and all conditions."
+
+        var id: String { rawValue }
+        var message: String { L10n.text(rawValue) }
+    }
+
+    func conditionIssues(choosingUSB: Bool) -> [Issue] {
+        var issues = [Issue]()
+        if wifi == nil && hours == nil && usb == nil && powerSource == nil && !choosingUSB {
+            issues.append(.conditions)
+        }
+        if let wifi, !(1...32).contains(wifi.utf8.count) { issues.append(.ssid) }
+        if hours?.valid == false { issues.append(.hours) }
+        if choosingUSB && usb?.hasIdentity != true { issues.append(.usb) }
+        return issues
+    }
+
+    func issues(choosingUSB: Bool, volumeEnabled: Bool) -> [Issue] {
+        var issues = [Issue]()
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.name) }
+        else if name.count > 80 { issues.append(.length) }
+        issues += conditionIssues(choosingUSB: choosingUSB)
+        if !volumeEnabled && !locksScreen { issues.append(.action) }
+        if volumeEnabled && !adjustsVolume { issues.append(.output) }
+        if adjustsVolume && !(0...100).contains(volume) { issues.append(.volume) }
+        if selectOutput && (!adjustsVolume || usb == nil || matchAny) { issues.append(.selection) }
+        if let idleLockMinutes, !Self.lockMinuteRange.contains(idleLockMinutes) { issues.append(.minutes) }
+        return issues
     }
 
     var valid: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && name.count <= 80 && (adjustsVolume || locksScreen) && hasValidConditions
-            && (idleLockMinutes.map(Self.lockMinuteRange.contains) ?? true)
-            && (!adjustsVolume || (0...100).contains(volume))
-            && (!selectOutput || (adjustsVolume && usb != nil && !matchAny))
-            && (!restoreOnExit || adjustsVolume)
+        issues(choosingUSB: usb != nil, volumeEnabled: adjustsVolume).isEmpty && (!restoreOnExit || adjustsVolume)
     }
 }
 
@@ -141,6 +171,7 @@ struct AutomationInputs: Equatable {
     var batteryDevices: [String] = []
     var nativeSupply: String?
     var preview: AutomationCondition?
+    var comparison: [AutomationCondition] = []
     var needed: Bool { !rules.isEmpty || listUSB || observePower || !batteryDevices.isEmpty || preview != nil }
     var needsIdle: Bool { rules.contains { $0.idleLockMinutes != nil } }
     var needsPower: Bool {
@@ -159,6 +190,7 @@ struct AutomationRequest: Encodable {
     let batteryDevices: [String]
     let nativeSupply: String?
     let preview: AutomationCondition?
+    var comparison: [AutomationCondition] = []
     // A single delivery, deliberately outside the state replayed on reconnect.
     var requestLock: UUID?
 }
@@ -189,6 +221,8 @@ struct AutomationSnapshot: Decodable {
     var levels: [String: Int]?
     var engineVersion: String?
     var preview: Match?
+    var details: [String: Match]?
+    var comparison: [Match]?
     var screen: Screen?
 
     func isValid(for inputs: AutomationInputs) -> Bool {
@@ -198,6 +232,15 @@ struct AutomationSnapshot: Decodable {
               (power != nil) == inputs.needsPower,
               (screen != nil) == inputs.needsIdle,
               (bluetoothAllowed == nil) == inputs.batteryDevices.isEmpty else { return false }
+        if let draft = inputs.preview {
+            var expected = Set<String>()
+            if draft.requiresWiFi { expected.insert("wifi") }
+            if draft.timeMatch != nil { expected.insert("time") }
+            if draft.usb != nil { expected.insert("usb") }
+            if draft.powerSource != nil { expected.insert("power") }
+            guard let details, Set(details.keys) == expected,
+                  comparison?.count == inputs.comparison.count else { return false }
+        } else if details != nil || comparison != nil { return false }
         if let seconds = screen?.idleSeconds, seconds < 0 || !seconds.isFinite { return false }
         if let power {
             guard ["ac", "battery", "ups", "unknown"].contains(power.source),

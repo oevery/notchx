@@ -52,10 +52,19 @@
 | 折叠内容 | SettingDisclosureGroup，子行不再叠加水平内边距 |
 | 搜索与多行信息 | SettingContent、SettingSearchField |
 
+### 导航与定位
+
+通用依次放置基本、显示、交互、能耗和权限。主页布局与外观各自独立。功能组包含模块管理与自动化，模块详情沿用用户顺序。高级页分别提供自动化和能耗诊断。
+
+指定跳转由 [SettingsNavigation](../App/Settings/SettingsWindowController.swift) 选择页面并发出一次定位请求，目标视图使用 `settingsDestination` 标记。普通打开只复用窗口。模块开关表达启用意愿，权限提示只说明受影响的能力。已启用的关联规则按身份跳转。
+
+[自动化编辑器](../App/Settings/AutomationEditor.swift) 的预览、取消与保存留在固定操作区。各动作独立展开，切换时保留本次输入，保存时只提交已选动作。错误摘要定位第一处需要完善的字段。状态、优先级与动作回执遵循[自动化契约](../.rsp/specs/automation.md)。
+
 ### 布局与权限
 
 - 页头使用 `SettingPageHeader` 的 `trailing` 插槽放置总开关，标题和开关分别对齐卡片外缘。卡片内按内容边缘对齐。窄窗口把右栏控件移到标题下方，保留同一个实例和输入状态。
 - `SettingSwitch` 使用原生常规尺寸与开关样式，隐藏视觉标签，保留可访问名称。调用方传入原有绑定和标识，模块开关与具体选项独立。
+- 共享权限用 `SharedPermissionRow` 读取宿主快照，按可用信息显示检查中、等待确认、请求访问、打开系统设置或受限。蓝牙电量另行核对辅助进程授权。
 - `SettingPermissionRow` 用绿色勾选表示已授权或就绪。单按钮与多按钮共用 `SettingActions` 的右对齐和间距。页面根据授权结果决定文案和操作。通知页只管理应用内提醒的样式、投递、隐私和历史。单纯渲染控件不能触发权限请求。
 
 ### 文案与本地化

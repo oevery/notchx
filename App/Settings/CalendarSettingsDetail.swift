@@ -20,7 +20,7 @@ struct CalendarSettingsDetail: View {
                     SettingToggleRow(title: "Hide birthdays", isOn: $calendarManager.hideBirthdays)
                     calendarSourceRows
                 }
-                .id("calendar-sources")
+                .settingsDestination(.calendarSources)
             }
         }
         .onAppear { calendarManager.refreshAccessStatus() }

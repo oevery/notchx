@@ -1,56 +1,87 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension AutomationRule {
+    var conditionSummary: String {
+        var parts = [String]()
+        if let wifi { parts.append("Wi-Fi · " + wifi) }
+        if let hours {
+            let from = String(format: "%02d:%02d", hours.start / 60, hours.start % 60)
+            let to = String(format: "%02d:%02d", hours.end / 60, hours.end % 60)
+            parts.append(from + "–" + (hours.end < hours.start ? L10n.format("Next day %@", to) : to))
+        }
+        if let usb { parts.append(usb.name ?? usb.title) }
+        if let powerSource {
+            parts.append(powerSource == .ac ? L10n.text("Power adapter") : L10n.text("Battery"))
+        }
+        return parts.joined(separator: matchAny ? L10n.text(" or ") : L10n.text(" and "))
+    }
+
+    var volumeSummary: String {
+        let target = selectOutput ? L10n.format("Switch to %@", outputName) : outputName
+        let suffix = restoreOnExit ? " · " + L10n.text("Restore on exit") : ""
+        return "\(target) · \(volume)%" + suffix
+    }
+}
 
 struct AutomationSettingsView: View {
+    @EnvironmentObject private var state: AppState
     @ObservedObject var controller: AutomationController
     @ObservedObject var session: AutomationSession
     @State private var editing: AutomationRule?
     @State private var deleting: AutomationRule?
-
+    @State private var dragged = [AutomationRule]()
+    @State private var proposed: [AutomationRule]?
+    @State private var saveError = false
+    private static let dragType = UTType(exportedAs: "app.notchx.automation-order")
     private var settings: AutomationPreferences { controller.preferences }
+    private var rows: [AutomationRule] { proposed ?? settings.rules }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingGroup {
-                SettingToggleRow(title: "Enable automation",
-                    description: "Rules run while NotchX is open, even when the island modules are off.",
-                    isOn: Binding(get: { settings.enabled }, set: { value in
-                        update { $0.enabled = value }
-                    }))
+            SettingPageHeader(title: L10n.text("Automation")) {
+                SettingSwitch(title: "Enable automation", isOn: Binding(
+                    get: { settings.enabled }, set: { value in update { $0.enabled = value } }))
                     .disabled(controller.readFailed)
-                SettingRowDivider()
-                SettingRow(title: "Automation engine") {
-                    Text(session.status.title)
-                    if session.status == .failed {
-                        Button("Retry") { session.retry() }
-                    }
-                }
-                if controller.readFailed {
-                    SettingRowDivider()
+            }
+            if controller.readFailed {
+                SettingGroup {
                     SettingRow(title: "Rules could not be loaded", description: "The saved file is preserved.") {
                         Button("Retry") { controller.reload() }
                     }
-                } else if controller.writeFailed {
+                }
+            } else {
+                if settings.enabled {
+                    SettingSupportingText("Rules run while NotchX is open, even when the island modules are off.")
+                    if !settings.activeRules.isEmpty && session.status == .ready { currentActions }
+                    if !settings.rules.isEmpty && settings.activeRules.isEmpty {
+                        SettingSupportingText("All rules are paused.")
+                    }
+                } else {
+                    SettingSupportingText("Automation is off. You can still edit and preview rules.")
+                }
+                ruleList
+            }
+            SettingGroup {
+                SettingRow(title: "Automation engine", description: session.status == .failed ? session.lastFailure?.title : nil) {
+                    Text(session.status.title)
+                    if session.status == .failed { Button("Retry") { session.retry() } }
+                }
+                if controller.receiptWriteFailed {
+                    SettingNote("Could not save the latest volume result. Check the current output.")
+                }
+                if controller.writeFailed {
                     SettingNote("Changes could not be saved.")
                 }
             }
-            SettingSectionLabel(title: "Automation rules")
-            SettingGroup {
-                if settings.rules.isEmpty {
-                    SettingNote("Set the volume or lock the screen after inactivity based on your current conditions.")
-                } else {
-                    ForEach(Array(settings.rules.enumerated()), id: \.element.id) { index, rule in
-                        ruleRow(rule, index: index)
-                        SettingRowDivider()
-                    }
-                }
-                SettingRow(title: "Priority", description: "Volume and screen lock each use the first matching rule for that action.") {
-                    Button("Add Rule…") { editing = AutomationRule() }
-                        .disabled(controller.readFailed || settings.rules.count >= 48)
-                }
-            }
+            .settingsDestination(.engine)
         }
-        .sheet(item: $editing) { rule in
+        .sheet(item: $editing, onDismiss: { SettingsNavigation.shared.endRuleEditing() }) { rule in
             AutomationEditor(controller: controller, session: session, rule: rule)
+                .onAppear { SettingsNavigation.shared.beginRuleEditing() }
+        }
+        .alert(L10n.text("Changes could not be saved."), isPresented: $saveError) {
+            Button("OK") {}
         }
         .alert(L10n.text("Delete rule?"), isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
@@ -62,296 +93,176 @@ struct AutomationSettingsView: View {
         } message: { rule in Text(verbatim: rule.name) }
     }
 
+    private var currentActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingSectionLabel(title: "Current actions")
+            SettingGroup {
+                currentAction(lock: false)
+                SettingRowDivider()
+                currentAction(lock: true)
+            }
+        }
+    }
+
+    private func currentAction(lock: Bool) -> some View {
+        let candidate = controller.policy.firstCandidate(in: settings.activeRules,
+                                                         for: lock ? \.locksScreen : \.adjustsVolume)
+        return SettingContent {
+            HStack {
+                Text(lock ? L10n.text("Lock Screen") : L10n.text("Volume")).fontWeight(.medium)
+                if let rule = candidate {
+                    Button { SettingsNavigation.shared.show(.rule(rule.id)) } label: {
+                        Text(verbatim: rule.name).lineLimit(1)
+                    }.buttonStyle(.link)
+                } else {
+                    SettingSupportingText("No matching rule")
+                }
+            }
+            if let rule = candidate {
+                actionDetail(rule, lock: lock, summary: true)
+            }
+        }
+    }
+
+    private var ruleList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                SettingSectionLabel(title: "Automation rules")
+                Spacer()
+                Button { editing = AutomationRule() } label: {
+                    Label("Add Rule…", systemImage: "plus")
+                }
+                .disabled(settings.rules.count >= 48)
+                .accessibilityIdentifier("automation-add")
+            }
+            if settings.rules.count >= 48 {
+                SettingSupportingText("48 rules saved. Delete a rule to add another.")
+            }
+            if settings.rules.isEmpty {
+                SettingNote("For example, lock after 5 minutes of inactivity on your office Wi-Fi.")
+            } else {
+                SettingSupportingText("Drag to reorder. Volume and screen lock each use the first eligible rule.")
+                SettingGroup {
+                    ForEach(rows) { rule in
+                        if rule.id != rows.first?.id { SettingRowDivider() }
+                        ruleRow(rule)
+                            .settingsDestination(.rule(rule.id))
+                            .draggableItem(rule)
+                    }
+                }
+                .draggableContainer(items: rows, contentType: Self.dragType, dragPreview: { items in
+                    Text(verbatim: items.first?.name ?? "").padding(12).background(.regularMaterial)
+                }, draggedItems: $dragged, commitDrop: commitOrder) { source, destination in
+                    var order = rows
+                    order.move(fromOffsets: source, toOffset: destination)
+                    proposed = order
+                }
+                .onChange(of: dragged) { _, items in
+                    if items.isEmpty { proposed = nil }
+                }
+            }
+        }
+    }
+
+    private func commitOrder() {
+        guard let proposed, !dragged.isEmpty else { return }
+        self.proposed = nil
+        guard Set(proposed.map(\.id)) == Set(settings.rules.map(\.id)) else { return }
+        let saved = Dictionary(uniqueKeysWithValues: settings.rules.map { ($0.id, $0) })
+        update { $0.rules = proposed.compactMap { saved[$0.id] } }
+    }
+
     private func update(_ transform: (inout AutomationPreferences) -> Void) {
         var next = settings
         transform(&next)
-        controller.save(next)
+        saveError = !controller.save(next)
     }
 
-    private func status(_ rule: AutomationRule, lock: Bool = false) -> String {
-        if !settings.enabled || !rule.enabled { return L10n.text("Paused") }
-        guard session.status == .ready else { return session.status.title }
-        if controller.policy.unknown.contains(rule.id) { return L10n.text("Waiting for device or permission") }
-        if !controller.policy.matched.contains(rule.id) { return L10n.text("Not matched") }
-        if lock {
-            if controller.lockPaused { return L10n.text("Paused by Tools") }
-            if controller.policy.lockWinner?.id != rule.id { return L10n.text("Lower priority") }
-            if controller.idleUnavailable { return L10n.text("Idle time unavailable") }
-        } else if !controller.policy.permitsVolume(rule.id, rules: settings.activeRules) {
-            return L10n.text("Lower priority")
-        }
-        return L10n.text("Matched")
+    private func move(_ rule: AutomationRule, by offset: Int) {
+        guard dragged.isEmpty, let index = settings.rules.firstIndex(where: { $0.id == rule.id }),
+              settings.rules.indices.contains(index + offset) else { return }
+        update { $0.rules.swapAt(index, index + offset) }
     }
 
-    private func ruleRow(_ rule: AutomationRule, index: Int) -> some View {
+    @ViewBuilder private func moveActions(_ rule: AutomationRule) -> some View {
+        Button("Move Up") { move(rule, by: -1) }.disabled(rule.id == rows.first?.id)
+        Button("Move Down") { move(rule, by: 1) }.disabled(rule.id == rows.last?.id)
+    }
+
+    private func ruleRow(_ rule: AutomationRule) -> some View {
         SettingContent {
             HStack {
-                Text(verbatim: rule.name).fontWeight(.medium)
-                Spacer()
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).accessibilityHidden(true)
+                Button { editing = rule } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: rule.name).fontWeight(.medium)
+                        SettingSupportingText(verbatim: rule.conditionSummary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("rule-edit-" + rule.id.uuidString)
                 SettingSwitch(title: rule.name, isOn: Binding(get: { rule.enabled }, set: { value in
                     update { config in
                         guard let i = config.rules.firstIndex(where: { $0.id == rule.id }) else { return }
                         config.rules[i].enabled = value
                     }
                 }), localizesTitle: false)
-            }
-            if rule.adjustsVolume {
-                SettingSupportingText(verbatim: "\(status(rule)) · \(rule.outputName) · \(rule.volume)%")
-                if let receipt = controller.receipt, receipt.ruleID == rule.id {
-                    SettingSupportingText(verbatim: "\(receipt.result.title) · \(receipt.date.formatted())")
+                Menu {
+                    Button("Edit…") { editing = rule }
+                    moveActions(rule)
+                    Divider()
+                    Button("Delete…", role: .destructive) { deleting = rule }
+                } label: {
+                    Label("More options", systemImage: "ellipsis").labelStyle(.iconOnly)
                 }
+                .menuStyle(.borderlessButton).fixedSize()
             }
-            if let minutes = rule.idleLockMinutes {
-                let label = L10n.format("Lock after %d min of inactivity", minutes)
-                SettingSupportingText(verbatim: "\(status(rule, lock: true)) · \(label)")
-                if let request = controller.lastLockRequest, request.ruleID == rule.id {
-                    SettingSupportingText(verbatim: L10n.format("Lock requested at %@", request.date.formatted()))
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack { ruleActions(rule, index: index) }
-                VStack(alignment: .leading) { ruleActions(rule, index: index) }
-            }
+            if rule.adjustsVolume { actionDetail(rule, lock: false, summary: false) }
+            if rule.locksScreen { actionDetail(rule, lock: true, summary: false) }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("rule-" + rule.id.uuidString)
+        .accessibilityActions { moveActions(rule) }
     }
 
     @ViewBuilder
-    private func ruleActions(_ rule: AutomationRule, index: Int) -> some View {
-        HStack {
-            if rule.adjustsVolume {
-                Button("Apply Volume Now") { controller.applyNow(rule.id) }
-                    .disabled(session.status != .ready || !controller.policy.permitsVolume(rule.id, rules: settings.activeRules))
+    private func actionDetail(_ rule: AutomationRule, lock: Bool, summary: Bool) -> some View {
+        let label = lock ? L10n.format("Lock after %d min of inactivity", rule.idleLockMinutes ?? 0) : rule.volumeSummary
+        SettingSupportingText(verbatim: label + " · " + status(rule, lock: lock))
+        if lock {
+            if let request = controller.lastLockRequest, request.ruleID == rule.id {
+                SettingSupportingText(verbatim: L10n.format("Lock requested at %@", request.date.formatted()))
             }
-            Button("Edit…") { editing = rule }
-            Button("Delete…", role: .destructive) { deleting = rule }
-        }
-        HStack {
-            Button { update { $0.rules.swapAt(index, index - 1) } } label: {
-                Label("Move up", systemImage: "arrow.up")
-            }.disabled(index == 0)
-            Button { update { $0.rules.swapAt(index, index + 1) } } label: {
-                Label("Move down", systemImage: "arrow.down")
-            }.disabled(index + 1 >= settings.rules.count)
-        }.labelStyle(.iconOnly)
-    }
-}
-
-private struct AutomationEditor: View {
-    private enum Action { case volume, lock, both }
-
-    @ObservedObject var controller: AutomationController
-    @ObservedObject var session: AutomationSession
-    @State var rule: AutomationRule
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var permissions = PermissionState.shared
-    @State private var outputs: [AudioOutputDevice] = []
-    @State private var choosingUSB = false
-    @State private var action: Action
-    @State private var lockMinutes: Int
-
-    init(controller: AutomationController, session: AutomationSession, rule: AutomationRule) {
-        self.controller = controller
-        self.session = session
-        _rule = State(initialValue: rule)
-        _action = State(initialValue: rule.locksScreen ? (rule.adjustsVolume ? .both : .lock) : .volume)
-        _lockMinutes = State(initialValue: rule.idleLockMinutes ?? 5)
-    }
-
-    private var editedRule: AutomationRule {
-        var draft = rule
-        draft.idleLockMinutes = action == .volume ? nil : lockMinutes
-        if action == .lock {
-            draft.outputUID = ""
-            draft.outputName = ""
-            draft.selectOutput = false
-            draft.restoreOnExit = false
-        }
-        return draft
-    }
-
-    private var valid: Bool {
-        editedRule.valid && (action == .lock || rule.adjustsVolume) && (!choosingUSB || rule.usb != nil)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SettingPageHeader(title: L10n.text("Automation rule"))
-            Form {
-                Section {
-                    TextField("Rule name", text: $rule.name)
-                    Picker("Match", selection: $rule.matchAny) {
-                        Text("All conditions").tag(false)
-                        Text("Any condition").tag(true)
-                    }
-                }
-                Section("Conditions") {
-                    network
-                    time
-                    accessories
-                    Picker("Power source", selection: $rule.powerSource) {
-                        Text("Any power source").tag(AutomationRule.PowerSource?.none)
-                        Text("Power adapter").tag(AutomationRule.PowerSource?.some(.ac))
-                        Text("Battery").tag(AutomationRule.PowerSource?.some(.battery))
-                    }
-                }
-                Section("Action") {
-                    Picker("Action", selection: $action) {
-                        Text("Volume").tag(Action.volume)
-                        Text("Lock Screen").tag(Action.lock)
-                        Text("Both").tag(Action.both)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    if action != .lock {
-                        output
-                        Toggle("Restore volume on exit if unchanged", isOn: $rule.restoreOnExit)
-                    }
-                    if action != .volume {
-                        SettingNumberRow(title: "Lock after inactivity", value: .settingInteger($lockMinutes),
-                                         step: 1, range: 1...1440, unit: "minutes")
-                        Text("Keep Awake and Keyboard Cleaning pause automatic locking. The timer restarts when they end.")
-                    }
-                }
-                Section {
-                    HStack {
-                        Button("Preview Match") { controller.preview(editedRule) }
-                            .disabled(!rule.hasValidConditions || (choosingUSB && rule.usb == nil))
-                        if session.status == .failed {
-                            Text(session.status.title)
-                            Button("Retry") { session.retry() }
-                        } else if let preview = controller.previewResult {
-                            Text(verbatim: preview.title)
-                        } else if session.inputs.preview != nil {
-                            ProgressView().controlSize(.small)
-                        }
-                    }
-                    if action != .lock {
-                        Text("Volume changes on entry. Use Apply Volume Now to apply it immediately.")
-                    }
-                    if controller.writeFailed { Text("Changes could not be saved.") }
-                }
-            }
-            .formStyle(.grouped)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(!valid)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 520, idealWidth: 580, minHeight: 500, idealHeight: 620)
-        .onAppear {
-            if action != .lock { reloadOutputs() }
-            choosingUSB = rule.usb != nil
-        }
-        .onChange(of: action) { _, next in
-            if next != .lock && outputs.isEmpty { reloadOutputs() }
-        }
-        .onChange(of: choosingUSB) { _, enabled in
-            controller.setListingDevices(enabled)
-            if !enabled { rule.usb = nil; rule.selectOutput = false }
-        }
-        .onChange(of: rule.matchAny) { _, any in if any { rule.selectOutput = false } }
-        .onChange(of: editedRule) { _, _ in controller.preview(nil) }
-        .onDisappear {
-            controller.preview(nil)
-            controller.setListingDevices(false)
-        }
-    }
-
-    @ViewBuilder private var network: some View {
-        Toggle("Wi-Fi network", isOn: Binding(
-            get: { rule.wifi != nil }, set: { rule.wifi = $0 ? "" : nil }
-        ))
-        if let network = Binding($rule.wifi) {
-            TextField("Network name (SSID)", text: network)
-            if permissions.snapshot?.granted.contains(.location) != true {
-                Button("Grant Location Access…") {
-                    SettingsWindowController.shared.beginPermissionRequest()
-                    Task { await permissions.request(.location) }
-                }
-                Text("Location access lets macOS report the Wi-Fi name. Unknown networks never trigger a change.")
-            }
-        }
-    }
-
-    @ViewBuilder private var time: some View {
-        Toggle("Time window", isOn: Binding(
-            get: { rule.hours != nil },
-            set: { rule.hours = $0 ? AutomationRule.Hours(start: 540, end: 1080) : nil }
-        ))
-        if let hours = Binding($rule.hours) {
-            DatePicker("From", selection: date(hours.start), displayedComponents: .hourAndMinute)
-            DatePicker("Until", selection: date(hours.end), displayedComponents: .hourAndMinute)
-            if !hours.wrappedValue.valid { Text("Choose different start and end times.") }
-        }
-    }
-
-    private func date(_ minutes: Binding<Int>) -> Binding<Date> {
-        Binding(get: {
-            let value = minutes.wrappedValue
-            return Calendar.current.date(from: DateComponents(year: 2001, month: 1, day: 15,
-                                                               hour: value / 60, minute: value % 60)) ?? Date()
-        }, set: { value in
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: value)
-            minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-        })
-    }
-
-    @ViewBuilder private var accessories: some View {
-        Toggle("USB device", isOn: $choosingUSB)
-        if choosingUSB {
-            Picker("Attached device", selection: Binding(get: { rule.usb?.id ?? "" }, set: { id in
-                rule.usb = session.devices.first { $0.id == id }
-            })) {
-                Text("Choose a device").tag("")
-                if let saved = rule.usb, !session.devices.contains(where: { $0.id == saved.id }) {
-                    Text(verbatim: saved.title).tag(saved.id)
-                }
-                ForEach(session.devices) { device in Text(verbatim: device.title).tag(device.id) }
-            }
-            Text("USB matching includes the port when available.")
-            if session.ambiguousDevices {
-                Text("Devices without a unique USB identity are hidden.")
-            }
-        }
-    }
-
-    @ViewBuilder private var output: some View {
-        Picker("Output device", selection: Binding(get: { rule.outputUID }, set: { uid in
-            rule.outputUID = uid
-            rule.outputName = outputs.first(where: { $0.uid == uid })?.name ?? ""
-        })) {
-            Text("Choose an output").tag("")
-            if !rule.outputUID.isEmpty && !outputs.contains(where: { $0.uid == rule.outputUID }) {
-                Text(verbatim: rule.outputName).tag(rule.outputUID)
-            }
-            ForEach(outputs) { output in Text(verbatim: output.name).tag(output.uid) }
-        }
-        Button("Refresh outputs") { reloadOutputs() }
-        if choosingUSB && !rule.matchAny {
-            Toggle("Switch to this output when USB connects", isOn: $rule.selectOutput)
-        }
-        LabeledContent("Volume") {
-            Slider(value: Binding(get: { Double(rule.volume) }, set: { rule.volume = Int($0.rounded()) }),
-                   in: 0...100, step: 1).accessibilityLabel(Text("Volume"))
-            Text(verbatim: "\(rule.volume)%").monospacedDigit()
-        }
-    }
-
-    private func reloadOutputs() {
-        outputs = VolumeManager.availableOutputs().filter { !$0.uid.isEmpty }
-    }
-
-    private func save() {
-        guard valid else { return }
-        var settings = controller.preferences
-        if let index = settings.rules.firstIndex(where: { $0.id == rule.id }) {
-            settings.rules[index] = editedRule
         } else {
-            settings.rules.append(editedRule)
+            if !controller.receiptWriteFailed, let receipt = controller.receipt, receipt.ruleID == rule.id {
+                SettingSupportingText(verbatim: L10n.format("Last result: %@ · %@", receipt.result.title, receipt.date.formatted()))
+            }
+            if summary && controller.canApplyNow(rule) {
+                Button("Apply Volume Now") { controller.applyNow(rule.id) }
+            }
         }
-        if controller.save(settings) { dismiss() }
+    }
+
+    private func status(_ rule: AutomationRule, lock: Bool) -> String {
+        guard settings.enabled && rule.enabled else { return L10n.text("Paused") }
+        guard session.status == .ready else { return session.status.title }
+        let policy = controller.policy
+        if policy.unknown.contains(rule.id) { return L10n.text("Waiting for device or permission") }
+        guard policy.matched.contains(rule.id) else { return L10n.text("Not matched") }
+        let priority = policy.priority(of: rule, for: lock ? \.locksScreen : \.adjustsVolume, in: settings.activeRules)
+        guard priority == .first else { return priority.title }
+        if lock {
+            if state.isKeyboardCleaningActive { return L10n.text("Paused during Keyboard Cleaning") }
+            if state.isKeepAwakeActive { return L10n.text("Paused during Keep Awake") }
+            if controller.lockPaused { return L10n.text("Paused by Tools") }
+            if controller.idleUnavailable { return L10n.text("Idle time unavailable") }
+        } else {
+            if policy.isManual(rule) { return L10n.text("Using manual volume") }
+            if policy.waitingForEntry { return L10n.text("Waiting for the next entry") }
+        }
+        return priority.title
     }
 }
 
@@ -359,15 +270,23 @@ struct AutomationUsageNote: View {
     let module: ModuleType
     @ObservedObject var controller: AutomationController
 
-    private var consumers: [String] {
+    private var consumers: [AutomationRule] {
         controller.preferences.activeRules.filter { rule in
             (module == .volumeHUD && rule.adjustsVolume) || (module == .connectivity && rule.wifi != nil)
-        }.map(\.name)
+        }
     }
 
     var body: some View {
         if !consumers.isEmpty {
-            SettingSupportingText(verbatim: L10n.format("Also used by automation: %@", consumers.joined(separator: ", ")))
+            SettingSectionLabel(title: "Used by automation")
+            SettingGroup {
+                ForEach(consumers) { rule in
+                    SettingRow(title: rule.name, localizesTitle: false) {
+                        Button("View rule") { SettingsNavigation.shared.show(.rule(rule.id)) }
+                            .buttonStyle(.link)
+                    }
+                }
+            }
         }
     }
 }

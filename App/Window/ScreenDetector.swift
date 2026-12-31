@@ -81,9 +81,7 @@ enum ScreenDetector {
 
     static func availableScreenOptions() -> [ScreenOption] {
         var options: [ScreenOption] = [ScreenOption(id: "", name: "Automatic")]
-        if NSScreen.screens.count > 1 {
-            options.append(ScreenOption(id: allDisplaysIdentifier, name: "All Displays"))
-        }
+        options.append(ScreenOption(id: allDisplaysIdentifier, name: "All Displays"))
         for screen in NSScreen.screens {
             guard let id = displayIDString(for: screen) else { continue }
             let name: String

@@ -273,6 +273,80 @@ final class SettingsOrganizationTests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: defaults.persistentDomain(forName: domain)!), NSDictionary(dictionary: before))
     }
 
+    func testRuleNavigationScrollsToIdentityAndMovesSavedRule() async throws {
+        let (defaults, domain) = preferences()
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AutomationStore(directory: directory)
+        let state = AppState(preferenceStore: defaults)
+        let navigation = SettingsNavigation.shared
+        let previous = navigation.selectedPane
+        defer {
+            navigation.endRuleEditing()
+            navigation.selectedPane = previous
+            state.automation.stop()
+        }
+        state.automation.start(store: store)
+        let rules = (1...18).map { (index: Int) in
+            AutomationRule(name: "Rule \(index)", wifi: "Office", idleLockMinutes: index)
+        }
+        XCTAssertTrue(state.automation.save(.init(rules: rules)))
+        navigation.selectedPane = .general
+        let host = NSHostingView(rootView: SettingsView().environmentObject(state))
+        let window = makeWindow(host: host, width: 800, height: 560)
+        defer { window.close() }
+        let last = try XCTUnwrap(rules.last)
+        navigation.show(.rule(last.id))
+        try await waitForPage(.automation, in: host)
+        let id = "rule-" + last.id.uuidString
+        try await NativeUI.waitFor("last rule in visible area", in: host) {
+            guard let frame = NativeUI.find(in: host, id: id)?.accessibilityFrame?() else { return false }
+            return frame.height > 0 && window.frame.contains(frame)
+        }
+        let row = try await NativeUI.waitForElement(in: host, id: id)
+        let up = try XCTUnwrap(row.accessibilityCustomActions?()?.first { $0.name == L10n.text("Move Up") })
+        XCTAssertEqual(up.handler?(), true)
+        try await NativeUI.waitFor("rule moved", in: host) { state.automation.preferences.rules[16] == last }
+        XCTAssertEqual(try store.load().rules[16], last)
+        XCTAssertEqual(state.automation.session.status, .stopped)
+
+        navigation.beginRuleEditing()
+        navigation.show(.weatherLocation)
+        navigation.show(.location)
+        XCTAssertEqual(navigation.selectedPane, .automation)
+        navigation.endRuleEditing()
+        try await waitForPage(.general, in: host)
+        XCTAssertEqual(navigation.target, .location)
+        try await NativeUI.waitFor("location permission in visible area", in: host) {
+            guard let frame = NativeUI.find(in: host, id: "settings-label-Location")?.accessibilityFrame?() else { return false }
+            return frame.height > 0 && window.frame.contains(frame)
+        }
+    }
+
+    func testRuleEditorKeepsDraftAcrossResizeAndFailedSave() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = AutomationController()
+        controller.start(store: AutomationStore(directory: directory))
+        defer { controller.stop() }
+        let rule = AutomationRule(name: "Office", wifi: "Office", idleLockMinutes: 20)
+        let host = NSHostingView(rootView: AutomationEditor(controller: controller, session: controller.session, rule: rule))
+        let window = makeWindow(host: host, width: 580, height: 620)
+        defer { window.close() }
+        let save = try await NativeUI.waitForElement(in: host, id: "rule-save")
+        XCTAssertEqual(save.accessibilityPerformPress?(), true)
+        _ = try await NativeUI.waitForElement(in: host, id: "rule-save-error")
+        window.setContentSize(NSSize(width: 520, height: 500))
+        try FileManager.default.removeItem(at: directory)
+        let retry = try await NativeUI.waitForElement(in: host, id: "rule-save")
+        XCTAssertEqual(retry.accessibilityPerformPress?(), true)
+        try await NativeUI.waitFor("original draft saved after retry", in: host) {
+            controller.preferences.rules == [rule]
+        }
+    }
+
     func testDefaultAndCustomEventDurationsUseTheSameDirectEditor() async throws {
         let (defaults, domain) = preferences()
         defer { defaults.removePersistentDomain(forName: domain) }

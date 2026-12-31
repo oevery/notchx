@@ -169,7 +169,7 @@ final class NotificationManager: ObservableObject {
             }
         state.automation.onActionFailure = { [weak self] receipt, name in
             self?.post(.automation, id: "\(receipt.ruleID)-\(receipt.date.timeIntervalSince1970)",
-                       detail: name, action: .automation)
+                       detail: name, action: .rule(receipt.ruleID))
         }
     }
 

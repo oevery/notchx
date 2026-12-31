@@ -229,7 +229,8 @@ final class AppState: ObservableObject {
     /// Set by IslandWindowController during overshoot animations to prevent
     /// hover-triggered dismiss from firing while the window frame is resizing.
     var suppressDismissScheduling: Bool = false
-    @Published private(set) var hasNotchedTarget = false
+    @Published private(set) var displayTargets: [IslandScreenGeometry] = []
+    var hasNotchedTarget: Bool { displayTargets.contains(where: \.hasNotch) }
     let moduleConfiguration: ModuleConfiguration
     let automation: AutomationController
     var nowPlayingEnabled: Bool {
@@ -1089,8 +1090,7 @@ final class AppState: ObservableObject {
     }
 
     func updateDisplayTargets(_ screens: [IslandScreenGeometry]) {
-        let hasNotch = screens.contains(where: \.hasNotch)
-        if hasNotchedTarget != hasNotch { hasNotchedTarget = hasNotch }
+        if displayTargets != screens { displayTargets = screens }
     }
 
     private func scheduleHoverActivation() {

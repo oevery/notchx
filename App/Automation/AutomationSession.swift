@@ -171,7 +171,8 @@ final class AutomationSession: ObservableObject {
         let request = AutomationRequest(session: generation, revision: revision, rules: inputs.rules,
                                         listUSB: inputs.listUSB, observePower: inputs.observePower,
                                         batteryDevices: inputs.batteryDevices, nativeSupply: inputs.nativeSupply,
-                                        preview: inputs.preview, requestLock: requestLock)
+                                        preview: inputs.preview, comparison: inputs.comparison,
+                                        requestLock: requestLock)
         guard let data = try? JSONEncoder().encode(request), data.count <= AutomationFrames.maximum else {
             failed(generation, reason: .incompatible)
             return
@@ -225,7 +226,14 @@ final class AutomationSession: ObservableObject {
         ambiguousDevices = choices.count != snapshot.devices.count
         if power != snapshot.power { power = snapshot.power }
         bluetoothAllowed = snapshot.bluetoothAllowed
+        // The helper consumes the sample once. Retire it before another event
+        // on this revision, without resyncing the running actions.
+        if snapshot.preview != nil {
+            inputs.preview = nil
+            inputs.comparison = []
+        }
         onSnapshot?(snapshot, baseline)
+        if !inputs.needed && status == .ready { stop() }
     }
 
     private func failed(_ token: UUID, reason: Failure = .connection) {

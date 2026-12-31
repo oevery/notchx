@@ -209,7 +209,7 @@ struct AgentFullExpandedView: View {
     }
 
     private func openSettings() {
-        SettingsNavigation.shared.selectedPane = .module(.agent)
+        SettingsNavigation.shared.show(.agentAlerts)
         AppDelegate.showSettingsWindow(fromIsland: state)
     }
 

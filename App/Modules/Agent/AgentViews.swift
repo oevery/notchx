@@ -61,6 +61,7 @@ struct AgentSettingsDetail: View {
                 }
                 if let message = alerts.message { SettingNote(message, localizesText: false) }
             }
+            .settingsDestination(.agentAlerts)
             if !manager.isEnabled {
                 SettingSupportingText("Enable the Agent module to receive alerts.")
             }

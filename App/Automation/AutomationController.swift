@@ -26,6 +26,7 @@ final class AutomationController: ObservableObject {
     @Published private(set) var idleUnavailable = false
     @Published private(set) var readFailed = false
     @Published private(set) var writeFailed = false
+    @Published private(set) var receiptWriteFailed = false
     let session = AutomationSession()
     var onActionFailure: ((AutomationReceipt, String) -> Void)?
     var demandChanged: (() -> Void)?
@@ -34,7 +35,7 @@ final class AutomationController: ObservableObject {
     private let audio: () -> any AutomationAudio
     private let network: () -> any AutomationNetwork
     private let now: () -> Date
-    private var draft: AutomationRule?
+    @Published private(set) var draft: AutomationRule?
     private var batteryDevices: [String] = []
     private var store: AutomationStore?
     private var observingPower: AnyCancellable?
@@ -78,6 +79,7 @@ final class AutomationController: ObservableObject {
         do {
             preferences = try store.load()
             receipt = store.lastAction()
+            receiptWriteFailed = false
             readFailed = false
             writeFailed = false
         } catch {
@@ -90,14 +92,20 @@ final class AutomationController: ObservableObject {
     @discardableResult
     func save(_ next: AutomationPreferences) -> Bool {
         guard let store, !readFailed else { return false }
-        guard next != preferences else { return true }
+        guard next != preferences else {
+            writeFailed = false
+            return true
+        }
         do {
             try store.save(next)
             writeFailed = false
             let changed = preferences.activeRules != next.activeRules
             let keepVolume = preferences.volumeRules == next.volumeRules
+            previewResult = nil
+            draft = nil
             preferences = next
             if changed { reconfigure(keepVolume: keepVolume) }
+            else if session.inputs.preview != nil { refresh() }
             return true
         } catch {
             writeFailed = true
@@ -133,7 +141,7 @@ final class AutomationController: ObservableObject {
     }
 
     func preview(_ rule: AutomationRule?) {
-        guard store != nil, draft != nil || rule != nil else { return }
+        guard store != nil, draft != nil || rule != nil || previewResult != nil else { return }
         draft = rule
         previewResult = nil
         refresh(force: rule != nil)
@@ -287,17 +295,24 @@ final class AutomationController: ObservableObject {
         return dates.min()
     }
 
+    private var comparisonRules: [AutomationRule] {
+        guard let draft, !preferences.enabled else { return [] }
+        return preferences.rules.filter { $0.enabled && $0.id != draft.id }
+    }
+
     private func inputs() -> AutomationInputs {
         let time = Calendar.current.dateComponents([.hour, .minute], from: now())
         let minute = (time.hour ?? 0) * 60 + (time.minute ?? 0)
-        let identity: WiFiIdentity = observingNetwork != nil || draft?.wifi != nil ? network().readIdentity() : .unavailable
+        let peers = comparisonRules
+        let needsNetwork = observingNetwork != nil || draft?.wifi != nil || peers.contains { $0.wifi != nil }
+        let identity: WiFiIdentity = needsNetwork ? network().readIdentity() : .unavailable
         func condition(_ rule: AutomationRule) -> AutomationCondition {
             AutomationCondition(rule: rule, network: identity, minute: minute, lockPaused: lockPaused)
         }
         return AutomationInputs(rules: preferences.activeRules.map(condition), listUSB: listingDevices,
                                 batteryDevices: batteryDevices,
                                 nativeSupply: observingPower == nil ? nil : BatteryManager.shared.supply,
-                                preview: draft.map(condition))
+                                preview: draft.map(condition), comparison: peers.map(condition))
     }
 
     private func refresh(force: Bool = false) {
@@ -320,17 +335,18 @@ final class AutomationController: ObservableObject {
 
     private func accept(_ snapshot: AutomationSnapshot, baseline: Bool) {
         guard refreshTask == nil, !sleeping else { return }
+        let rules = preferences.activeRules
+        if snapshot.preview != nil, let draft {
+            previewResult = AutomationPolicy.preview(draft, snapshot: snapshot, rules: preferences.rules)
+            self.draft = nil
+        }
         guard session.inputs == inputs() else {
             scheduleRefresh()
             return
         }
-        let rules = preferences.activeRules
         if !batteryDevices.isEmpty { batteryLevelsChanged?(snapshot.levels ?? [:]) }
         let decision = policy.accept(snapshot, rules: rules, baseline: baseline)
         updateIdleLock(snapshot.screen)
-        if let draft, let match = snapshot.preview {
-            previewResult = policy.preview(draft, match: match, rules: preferences.rules)
-        }
         switch decision {
         case .none: break
         case .apply(let rule): apply(rule)
@@ -362,9 +378,15 @@ final class AutomationController: ObservableObject {
         }
     }
 
+    func canApplyNow(_ rule: AutomationRule) -> Bool {
+        session.status == .ready && !sleeping && refreshTask == nil
+            && policy.permitsVolume(rule.id, rules: preferences.activeRules)
+            && (receiptWriteFailed || receipt?.ruleID != rule.id || receipt?.result != .pending)
+    }
+
     func applyNow(_ id: UUID) {
         guard let rule = preferences.activeRules.first(where: { $0.id == id }),
-              eligible(rule) else { return }
+              canApplyNow(rule), session.inputs == inputs() else { return }
         policy.setManualOverride(nil)
         apply(rule)
     }
@@ -393,10 +415,10 @@ final class AutomationController: ObservableObject {
                let rule = preferences.rules.first(where: { $0.id == action.ruleID }) {
                 onActionFailure?(action, rule.name)
             }
-            writeFailed = false
+            receiptWriteFailed = false
             return true
         } catch {
-            writeFailed = true
+            receiptWriteFailed = true
             return false
         }
     }

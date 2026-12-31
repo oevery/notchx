@@ -93,7 +93,7 @@ private struct ModuleDetailSettingsContent: View {
                 SettingSwitch(title: "Enable module", isOn: module.enabledBinding(in: appState))
                     .dataAnnotationID(module == .teleprompter ? "teleprompter-module-toggle" : "module-detail-toggle-\(module.rawValue)")
             }
-            AutomationUsageNote(module: module, controller: appState.automation)
+            if appState.isModuleEnabled(module) { ModuleAccessNote(module: module) }
             if appState.isModuleEnabled(module) || module == .agent {
                 moduleDetails
             } else {
@@ -101,7 +101,10 @@ private struct ModuleDetailSettingsContent: View {
                     SettingNote("This module is off. Enable it to configure its settings. Your preferences are kept.")
                 }
             }
-            if !restoreScope.entries.isEmpty { ModuleRestoreDefaultsRow(action: requestRestore) }
+            AutomationUsageNote(module: module, controller: appState.automation)
+            if !restoreScope.entries.isEmpty {
+                ModuleRestoreDefaultsRow(description: restoreScope.description, action: requestRestore)
+            }
         }
         .alert(L10n.format("Restore %@ Settings?", L10n.text(module.title)), isPresented: $showRestoreConfirmation) {
             Button(L10n.text("Cancel"), role: .cancel) { restoreSession.cancelModuleRestore() }
@@ -148,11 +151,35 @@ private struct ModuleDetailSettingsContent: View {
 
 /// A shared final row keeps the restore affordance aligned with module controls.
 struct ModuleRestoreDefaultsRow: View {
+    let description: String
     let action: () -> Void
 
     var body: some View {
         SettingGroup {
-            SettingRestoreRow(buttonTitle: "Restore Module Defaults…", identifier: "settings-module-restore", action: action)
+            SettingRestoreRow(description: description, buttonTitle: "Restore Module Defaults…", identifier: "settings-module-restore", action: action)
+        }
+    }
+}
+
+struct ModuleAccessNote: View {
+    @ObservedObject private var permissions = PermissionState.shared
+    let module: ModuleType
+
+    var body: some View {
+        if let granted = permissions.snapshot?.granted {
+            switch module {
+            case .calendar where !granted.contains(.calendar):
+                SettingSupportingText("Full calendar access required")
+            case .connectivity where !granted.contains(.bluetooth):
+                SettingSupportingText("Bluetooth access required")
+            case .connectivity where !granted.contains(.location):
+                SettingSupportingText("Location access is needed for Wi-Fi names.")
+            case .teleprompter where !granted.isSuperset(of: [.microphone, .speechRecognition]):
+                SettingSupportingText("Word tracking needs microphone and speech access.")
+            case .tools where !granted.contains(.accessibility):
+                SettingSupportingText("Keyboard Cleaning needs Accessibility access.")
+            default: EmptyView()
+            }
         }
     }
 }

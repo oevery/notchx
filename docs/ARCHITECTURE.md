@@ -21,7 +21,7 @@
 
 | 要确认的事实 | 代码入口 |
 | --- | --- |
-| 保存了哪条规则，哪些条件需要观察 | [AutomationSettingsView](../App/Settings/AutomationSettingsView.swift) → [AutomationRule](../App/Automation/AutomationRule.swift) → [AutomationStore](../App/Automation/AutomationStore.swift) |
+| 保存了哪条规则，哪些条件需要观察 | [AutomationSettingsView](../App/Settings/AutomationSettingsView.swift) → [AutomationEditor](../App/Settings/AutomationEditor.swift) → [AutomationRule](../App/Automation/AutomationRule.swift) → [AutomationStore](../App/Automation/AutomationStore.swift) |
 | 规则订阅、时段、工具暂停和供电如何进入请求 | [AutomationController](../App/Automation/AutomationController.swift) 的 `reconfigure` 先接好网络与输出消费者，`inputs` 合入预览、USB 列表与设备电量，`refresh` 提交当前条件 |
 | 引擎为何启动、重连或停止 | [AutomationSession](../App/Automation/AutomationSession.swift) → [AutomationChannel](../App/Automation/AutomationChannel.swift) → [AutomationEntry](../Automation/Entry/AutomationEntry.swift) |
 | 哪些规则匹配，哪条拥有动作优先级 | [NotchX.js](../Automation/Builtins/NotchX.js) 返回快照，宿主经 `accept` 交给 [AutomationPolicy](../App/Automation/AutomationPolicy.swift) |

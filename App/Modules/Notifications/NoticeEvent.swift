@@ -92,14 +92,22 @@ struct NoticeEvent: Identifiable {
         case reminder(CalendarEventSnapshot.ID)
         case module(ModuleType)
         case automation
+        case rule(UUID)
 
         @MainActor func open(in state: AppState, navigator: AgentNavigator) -> Bool {
             switch self {
             case .module(let module):
                 guard state.isModuleEnabled(module) else { return false }
                 state.presentFullExpandedModule(module)
+            case .rule(let id):
+                if state.automation.preferences.rules.contains(where: { $0.id == id }) {
+                    SettingsNavigation.shared.show(.rule(id))
+                } else {
+                    SettingsNavigation.shared.selectedPane = .automation
+                }
+                AppDelegate.showSettingsWindow(fromIsland: state)
             case .automation:
-                SettingsNavigation.shared.selectedPane = .automation
+                SettingsNavigation.shared.show(.engine)
                 AppDelegate.showSettingsWindow(fromIsland: state)
             case .reminder(let id):
                 guard state.calendarEnabled, state.calendarManager.reminderEvent?.id == id,

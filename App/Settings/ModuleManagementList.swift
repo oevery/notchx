@@ -109,9 +109,12 @@ private struct ModuleManagementRow: View {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.secondary).frame(width: 20)
                 .accessibilityHidden(true)
-            Text(L10n.text(module.title))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("settings-label-" + module.title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text(module.title))
+                    .accessibilityIdentifier("settings-label-" + module.title)
+                if appState.isModuleEnabled(module) { ModuleAccessNote(module: module) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             SettingSwitch(title: module.title, isOn: module.enabledBinding(in: appState))
                 .dataAnnotationID("module-toggle-" + module.rawValue)
             Button(L10n.text("Details")) { showDetails(module) }

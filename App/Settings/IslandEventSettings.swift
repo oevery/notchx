@@ -74,6 +74,7 @@ struct ConnectivitySettingsDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             IslandEventSettings(module: .connectivity)
+            ConnectivityAccess(session: appState.automation.session)
             SettingGroup {
                 SettingDisclosureGroup(title: "Device alert exclusions") {
                     if manager.knownDevices.isEmpty {
@@ -84,6 +85,25 @@ struct ConnectivitySettingsDetail: View {
                     }
                     SettingNote("Ignore connection alerts for selected devices. Battery information is shown only when available.")
                 }
+            }
+        }
+    }
+}
+
+private struct ConnectivityAccess: View {
+    @ObservedObject var session: AutomationSession
+
+    var body: some View {
+        SettingGroup {
+            SharedPermissionRow(permission: .location, title: "Location",
+                                description: "Location access is needed for Wi-Fi names.")
+            SettingRowDivider()
+            SharedPermissionRow(permission: .bluetooth, title: "Bluetooth",
+                                description: "Connected device notifications and battery levels")
+            if session.bluetoothAllowed == false {
+                SettingNote("The automation engine needs Bluetooth access to read battery levels.")
+            } else if session.bluetoothAllowed == nil {
+                SettingNote("Battery access is checked when viewing connected devices.")
             }
         }
     }

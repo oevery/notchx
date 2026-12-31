@@ -562,7 +562,7 @@ final class SettingsLayoutTests: XCTestCase {
                     SettingToggleRow(title: "Show reading guide", isOn: .constant(true), identifier: "fixture-nested")
                 }
             }
-            ModuleRestoreDefaultsRow(action: {})
+            ModuleRestoreDefaultsRow(description: SettingsRestoreScope.module(.weather).description, action: {})
             SettingGroup {
                 SettingRestoreRow(buttonTitle: "Restore Group Defaults", identifier: "fixture-group-restore", undo: {}) {}
             }

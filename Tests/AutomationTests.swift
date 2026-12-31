@@ -163,10 +163,10 @@ final class AutomationTests: XCTestCase {
         let rules = [first, second]
         var policy = AutomationPolicy()
         _ = policy.accept(snapshot([second.id]), rules: rules, baseline: true)
-        XCTAssertEqual(policy.preview(first, match: .matched, rules: rules), .takesPriority(second.name))
+        XCTAssertEqual(policy.priority(of: first, for: \.adjustsVolume, in: rules, preview: true), .ahead(second))
         policy.setManualOverride(second)
         XCTAssertEqual(policy.accept(snapshot([first.id, second.id]), rules: rules, baseline: false), .none)
-        XCTAssertEqual(policy.preview(second, match: .matched, rules: rules), .lowerPriority(first.name))
+        XCTAssertEqual(policy.priority(of: second, for: \.adjustsVolume, in: rules), .lower(first))
         XCTAssertEqual(policy.accept(snapshot([]), rules: rules, baseline: false), .leave(first))
         XCTAssertEqual(policy.accept(snapshot([first.id]), rules: rules, baseline: false), .apply(first))
     }
@@ -212,7 +212,8 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(decision, .apply(both))
         XCTAssertEqual(policy.lockWinner, lock)
         XCTAssertFalse(policy.permitsVolume(lock.id, rules: rules))
-        XCTAssertEqual(policy.preview(both, match: .matched, rules: rules), .volumeOnly)
+        XCTAssertEqual(policy.priority(of: both, for: \.adjustsVolume, in: rules), .first)
+        XCTAssertEqual(policy.priority(of: both, for: \.locksScreen, in: rules), .lower(lock))
         policy.setManualOverride(both)
         XCTAssertEqual(policy.accept(snapshot([both.id], unknown: [lock.id]), rules: rules, baseline: false), .none)
         XCTAssertNil(policy.lockWinner)
@@ -221,6 +222,67 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(policy.volumeWinner, both)
         XCTAssertEqual(policy.accept(snapshot([lock.id]), rules: rules, baseline: false), .leave(both))
         XCTAssertEqual(policy.lockWinner, lock)
+    }
+
+    func testEditorValidatesSelectedActionsAndConditionsSeparately() {
+        var rule = AutomationRule()
+        XCTAssertEqual(rule.issues(choosingUSB: false, volumeEnabled: true), [.name, .conditions, .output])
+        rule.name = "  "
+        rule.hours = .init(start: 20, end: 20)
+        rule.wifi = String(repeating: "家", count: 11)
+        XCTAssertEqual(rule.issues(choosingUSB: true, volumeEnabled: false), [.name, .ssid, .hours, .usb, .action])
+        rule.name = "Night"
+        rule.hours = .init(start: 1320, end: 420)
+        rule.wifi = String(repeating: "a", count: 32)
+        rule.idleLockMinutes = 30
+        XCTAssertTrue(rule.valid)
+        XCTAssertTrue(rule.conditionIssues(choosingUSB: false).isEmpty)
+        XCTAssertEqual(rule.issues(choosingUSB: false, volumeEnabled: true), [.output])
+        rule.idleLockMinutes = 0
+        XCTAssertEqual(rule.issues(choosingUSB: false, volumeEnabled: false), [.minutes])
+    }
+
+    func testPreviewAttributesUnknownAndLowerPriorityPerAction() throws {
+        let volume = networkRule()
+        let lock = AutomationRule(name: "Lock", powerSource: .ac, idleLockMinutes: 8)
+        var draft = networkRule("Both")
+        draft.idleLockMinutes = 15
+        var frame = snapshot([lock.id], unknown: [volume.id])
+        frame.preview = .matched
+        frame.details = ["wifi": .matched]
+        frame.comparison = []
+        let result = try XCTUnwrap(AutomationPolicy.preview(draft, snapshot: frame, rules: [volume, lock]))
+        XCTAssertEqual(result.volume, .waiting(volume))
+        XCTAssertEqual(result.lock, .lower(lock))
+        let inputs = AutomationInputs(rules: [volume, lock].map { AutomationCondition(rule: $0, network: .hidden, minute: 0) },
+                                      nativeSupply: "ac", preview: AutomationCondition(rule: draft, network: .hidden, minute: 0))
+        frame.screen = .init(idleSeconds: 10, locked: false)
+        XCTAssertTrue(frame.isValid(for: inputs))
+        frame.details = ["time": .unknown]
+        XCTAssertFalse(frame.isValid(for: inputs))
+    }
+
+    func testFailedRuleSaveKeepsLastReadableOrderForRetry() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AutomationStore(directory: directory)
+        let controller = AutomationController()
+        controller.start(store: store)
+        defer { controller.stop() }
+        let original = AutomationPreferences(rules: [networkRule("One"), networkRule("Two")])
+        XCTAssertTrue(controller.save(original))
+        let obstacle = directory.appendingPathComponent("rules.previous.json")
+        try FileManager.default.createDirectory(at: obstacle, withIntermediateDirectories: false)
+        var next = original
+        next.rules.reverse()
+        XCTAssertFalse(controller.save(next))
+        XCTAssertTrue(controller.writeFailed)
+        XCTAssertEqual(controller.preferences, original)
+        XCTAssertEqual(try store.load(), original)
+        try FileManager.default.removeItem(at: obstacle)
+        XCTAssertTrue(controller.save(next))
+        XCTAssertEqual(try store.load(), next)
+        XCTAssertFalse(controller.writeFailed)
     }
 
     func testIdleDeadlineUsesNewInputAndStartsFreshOnUnlockOrSceneChange() {
@@ -726,10 +788,33 @@ final class AutomationTests: XCTestCase {
         rule.restoreOnExit = true
         network.identity = .network("Wi-Fi")
         controller.preview(rule)
-        try await NativeUI.waitFor("preview without active rules") { controller.previewResult == .matched }
+        try await NativeUI.waitFor("preview without active rules") { controller.previewResult?.match == .matched }
         XCTAssertTrue(audio.writes.isEmpty)
         XCTAssertTrue(controller.preferences.rules.isEmpty)
         XCTAssertTrue(running.isEmpty)
+        XCTAssertEqual(session.status, .stopped)
+        var paused = networkRule("Disabled")
+        paused.enabled = false
+        let higher = networkRule("Earlier")
+        paused.idleLockMinutes = 1
+        XCTAssertTrue(controller.save(.init(rules: [paused, higher])))
+        var both = rule
+        both.hours = .init(start: 1, end: 2)
+        both.matchAny = true
+        both.idleLockMinutes = 5
+        controller.preview(both)
+        controller.preview(nil)
+        XCTAssertNil(controller.previewResult)
+        controller.preview(both)
+        try await NativeUI.waitFor("isolated simulated priority") { controller.previewResult?.volume == .lower(higher) }
+        XCTAssertEqual(controller.previewResult?.lock, .first)
+        XCTAssertEqual(controller.previewResult?.details["wifi"], .matched)
+        XCTAssertNotNil(controller.previewResult?.details["time"])
+        XCTAssertNil(controller.lastLockRequest)
+        XCTAssertNil(controller.receipt)
+        XCTAssertTrue(audio.writes.isEmpty)
+        XCTAssertTrue(running.isEmpty)
+        XCTAssertEqual(session.status, .stopped)
         controller.setListingDevices(true)
         controller.preview(nil)
         XCTAssertTrue(session.inputs.listUSB)
@@ -822,6 +907,7 @@ final class AutomationTests: XCTestCase {
         controller.applyNow(rule.id)
         try await NativeUI.waitFor("failed action reaches the feed") { feed.presented?.kind == .automation }
         XCTAssertEqual(feed.latestNotification?.detail, rule.name)
+        XCTAssertEqual(feed.latestNotification?.action, .rule(rule.id))
         feed.endBanner()
         controller.reload()
         try await NativeUI.waitFor("reload restores the rule baseline") { controller.policy.volumeWinner == rule }

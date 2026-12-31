@@ -26,13 +26,22 @@
         return candidates.length === 1;
     }
 
-    function matches(rule, connected, power) {
+    function result(value) {
+        if (value == null) return "unknown";
+        return value ? "matched" : "unmatched";
+    }
+
+    function matches(rule, connected, power, details) {
         const conditions = [];
-        if (rule.requiresWiFi) conditions.push(rule.wifiMatch);
-        if (rule.timeMatch != null) conditions.push(rule.timeMatch);
-        if (rule.usb) conditions.push(matchesUSB(rule.usb, connected));
+        function add(key, value) {
+            conditions.push(value);
+            if (details) details[key] = result(value);
+        }
+        if (rule.requiresWiFi) add("wifi", rule.wifiMatch);
+        if (rule.timeMatch != null) add("time", rule.timeMatch);
+        if (rule.usb) add("usb", matchesUSB(rule.usb, connected));
         if (rule.powerSource) {
-            conditions.push(power.source === "unknown" ? null : power.source === rule.powerSource);
+            add("power", power.source === "unknown" ? null : power.source === rule.powerSource);
         }
         if (conditions.length === 0) return false;
         if (rule.matchAny && conditions.includes(true)) return true;
@@ -78,7 +87,8 @@
 
     function sendSnapshot(requestLock) {
         const draft = configuration.preview;
-        const usb = watchingUSB || draft?.usb ? devices() : [];
+        const peers = configuration.comparison ?? [];
+        const usb = watchingUSB || draft?.usb || peers.some(rule => rule.usb) ? devices() : [];
         const power = watchingPower ? {
             source: hs.power.powerSource,
             level: hs.power.percentage,
@@ -92,14 +102,17 @@
             if (value === true) matched.push(rule.id);
             if (value == null) unknown.push(rule.id);
         }
-        let preview;
+        let preview, details, comparison;
         if (draft) {
             // A draft can sample a source once. It never adds a live subscription
             // or contributes a rule to the host's action list.
-            const source = draft.powerSource && !power && !configuration.nativeSupply
+            const source = (draft.powerSource || peers.some(rule => rule.powerSource)) && !power && !configuration.nativeSupply
                 ? { source: hs.power.powerSource } : supply;
-            const value = matches(draft, usb, source);
-            preview = value == null ? "unknown" : value ? "matched" : "unmatched";
+            details = {};
+            preview = result(matches(draft, usb, source, details));
+            comparison = peers.map(rule => result(matches(rule, usb, source)));
+            delete configuration.preview;
+            delete configuration.comparison;
         }
         notchxReply(JSON.stringify({
             version: 1,
@@ -107,7 +120,7 @@
             session: configuration.session,
             revision: configuration.revision,
             sequence: ++sequence,
-            matched, unknown, power, preview,
+            matched, unknown, power, preview, details, comparison,
             screen: screenState(requestLock, matched, unknown),
             ...bluetoothBatteries(configuration.batteryDevices),
             devices: configuration.listUSB ? usb : []

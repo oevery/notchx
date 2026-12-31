@@ -170,27 +170,41 @@ final class IslandPointerInputTests: XCTestCase {
     }
 
     func testIntegratedBannerCloseAndPrimaryActionHaveDistinctResults() async throws {
-        try await withController { state, controller, _ in
+        try await withController { state, controller, pointer in
             state.toolsEnabled = true
+            // Allow the close click before a sustained hover opens notification history.
+            state.hoverExpandDelay = 1.5
             let feed = NotificationManager(state: state)
             feed.setEnabled(true)
             defer { feed.setEnabled(false) }
             feed.configure { $0.style = .integrated }
             let panel = try XCTUnwrap(controller.windows.first)
             let content = try XCTUnwrap(panel.contentView)
-            for button in ["notification-banner-dismiss", "notification-banner-primary"] {
+            let outside = pointer.location
+            let primary = "notification-banner-primary"
+            let dismiss = "notification-banner-dismiss"
+            for button in [dismiss, primary] {
                 feed.post(.awake, action: .module(.tools))
                 try await NativeUI.waitFor("settled integrated banner", in: content) {
-                    !state.isSurfaceMotionActive && NativeUI.find(in: content, id: button) != nil
+                    !state.isSurfaceMotionActive && NativeUI.find(in: content, id: primary) != nil
                 }
+                let body = try NativeUI.frame(in: content, id: primary)
+                XCTAssertNil(NativeUI.find(in: content, id: dismiss))
+                pointer.location = NSPoint(x: body.midX, y: body.midY)
+                controller.samplePointer()
+                _ = try await NativeUI.waitForElement(in: content, id: dismiss)
                 let rect = try NativeUI.frame(in: content, id: button)
-                try NativeUI.click(at: NSPoint(x: rect.midX, y: rect.midY), in: panel)
+                pointer.location = NSPoint(x: rect.midX, y: rect.midY)
+                controller.samplePointer()
+                try NativeUI.click(at: pointer.location, in: panel)
                 try await NativeUI.waitFor("action releases the notification", in: content) {
                     feed.presented == nil && !state.isSurfaceMotionActive
                 }
-                if button == "notification-banner-dismiss" {
+                if button == dismiss {
                     XCTAssertEqual(state.currentState, .compact)
                     XCTAssertEqual(feed.recentNotifications.count, 1)
+                    pointer.location = outside
+                    controller.samplePointer()
                 } else {
                     XCTAssertEqual(state.currentState, .fullExpanded)
                     XCTAssertEqual(state.fullExpandedSelectedTab, .module(.builtIn(.tools)))

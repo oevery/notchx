@@ -1,36 +1,19 @@
 import SwiftUI
 
 struct AdvancedSettingsView: View {
-    @State private var screenOptions: [ScreenDetector.ScreenOption] = ScreenDetector.availableScreenOptions()
     @ObservedObject private var scheduler = ModuleRefreshScheduler.shared
     @EnvironmentObject var appState: AppState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
 
-            // ── Display ────────────────────────────────────────────────────
-            SettingSectionLabel(title: "Display selection")
             SettingGroup {
-                SettingPickerRow(title: "Show island on", description: "Pick a specific display or let NotchX choose",
-                                 selection: $appState.displayIdentifier) {
-                    if !appState.displayIdentifier.isEmpty, !screenOptions.contains(where: { $0.id == appState.displayIdentifier }) {
-                        Text("Saved display (disconnected)").tag(appState.displayIdentifier)
-                    }
-                    ForEach(screenOptions) { option in
-                        Text(option.id.isEmpty || option.id == ScreenDetector.allDisplaysIdentifier
-                             ? L10n.text(option.name) : option.name).tag(option.id)
-                    }
+                SettingDisclosureGroup(title: "Automation diagnostics") {
+                    AutomationDiagnostics(session: appState.automation.session)
                 }
             }
-            .onAppear { refreshScreenOptions() }
-            .onReceive(NotificationCenter.default.publisher(
-                for: NSApplication.didChangeScreenParametersNotification
-            )) { _ in refreshScreenOptions() }
-
             SettingGroup {
                 SettingDisclosureGroup(title: "Energy Diagnostics") {
-                    AutomationDiagnostics(session: appState.automation.session)
-                    SettingRowDivider()
                     if scheduler.diagnostics.isEmpty {
                         SettingNote("No scheduled refresh jobs")
                     } else {
@@ -86,11 +69,6 @@ struct AdvancedSettingsView: View {
         }
     }
 
-    private func refreshScreenOptions() {
-        screenOptions = ScreenDetector.availableScreenOptions()
-        // The host already falls back when a display is absent. Browsing this
-        // page must retain the saved choice for when that display reconnects.
-    }
 }
 
 

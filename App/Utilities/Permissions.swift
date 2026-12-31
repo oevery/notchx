@@ -9,6 +9,8 @@ import Speech
 import Combine
 
 struct PermissionSnapshot: Equatable {
+    enum Access { case ask, settings, restricted, limited, unknown }
+    var access: [PermissionType: Access] = [:]
     var granted: Set<PermissionType> = []
     var microphone = AVAuthorizationStatus.notDetermined
     var speech = SFSpeechRecognizerAuthorizationStatus.notDetermined
@@ -58,6 +60,7 @@ final class PermissionState: ObservableObject {
         for permission in PermissionType.allCases where manager.check(permission) {
             result.granted.insert(permission)
         }
+        result.access = manager.sharedAccessStates()
         result.microphone = manager.microphoneAuthorizationStatus()
         result.speech = manager.speechRecognitionAuthorizationStatus()
         return result
@@ -171,6 +174,32 @@ final class PermissionsManager {
     }
 
     // MARK: - Unified API
+
+    func sharedAccessStates() -> [PermissionType: PermissionSnapshot.Access] {
+        var states: [PermissionType: PermissionSnapshot.Access] = [:]
+        states[.accessibility] = UserDefaults.standard.bool(forKey: Self.accessibilityPromptedDefaultsKey) ? .settings : .ask
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .restricted: states[.calendar] = .restricted
+        case .denied: states[.calendar] = .settings
+        case .writeOnly: states[.calendar] = .limited
+        case .notDetermined: states[.calendar] = .ask
+        default: break
+        }
+        ensureLocationManager()
+        switch locationManager?.authorizationStatus {
+        case .restricted: states[.location] = .restricted
+        case .denied: states[.location] = .settings
+        case .notDetermined: states[.location] = .ask
+        default: break
+        }
+        switch CBManager.authorization {
+        case .restricted: states[.bluetooth] = .restricted
+        case .denied: states[.bluetooth] = .settings
+        case .notDetermined: states[.bluetooth] = .ask
+        default: break
+        }
+        return states
+    }
 
     func check(_ permission: PermissionType) -> Bool {
         switch permission {

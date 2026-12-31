@@ -146,7 +146,7 @@ final class IslandWindowController {
             applyFrame(to: panel, reserving: needsReservedViewport || panel.viewport.hasPendingLayout(for: appState))
             if !hiddenForFullscreen.contains(id) { panel.orderFrontRegardless() }
         }
-        appState.updateDisplayTargets(panels.values.map { $0.viewport.screen })
+        appState.updateDisplayTargets(targets.map { IslandScreenGeometry(screen: $0) })
         notices.applyVisibilityPreferences()
         updateFullscreenVisibility()
     }

@@ -38,6 +38,7 @@ struct WeatherSettingsDetail: View {
                 }
             }
         }
+        .settingsDestination(.weatherLocation)
         .onDisappear { manager.cancelCitySearch() }
         enhancementSettings
         SettingSectionLabel(title: "Units")

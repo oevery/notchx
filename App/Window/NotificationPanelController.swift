@@ -167,6 +167,9 @@ struct NotificationBanner: View {
             let integrated = style == .integrated && sample == nil
             let expanded = inside && manager.preferences.expand
             let urgent = item.urgent
+            // The island already tracks hover for its integrated HUD. Floating
+            // panels and settings samples own their own tracking areas.
+            let showsDismiss = urgent || (integrated ? state.isHovering : inside)
             let width: CGFloat = switch style {
             case .integrated: 408
             case .native: 390
@@ -197,8 +200,8 @@ struct NotificationBanner: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss banner")
                 .accessibilityIdentifier("notification-banner-dismiss")
-                .opacity(inside || urgent ? 1 : 0)
-                .allowsHitTesting(inside || urgent)
+                .opacity(showsDismiss ? 1 : 0)
+                .allowsHitTesting(showsDismiss)
             }
             .padding(.horizontal, integrated ? 0 : 14)
             .padding(.vertical, integrated ? 0 : 12)

@@ -116,6 +116,8 @@
         "SettingsOrganizationTests/testFeedPauseControlsWorkWithoutNotificationsAndResumeKeepsTheFeed()",
         "SettingsOrganizationTests/testModuleHeaderSwitchKeepsPreferencesAndRevealsTheSameSettings()",
         "SettingsOrganizationTests/testProductionTimingSlidersUseTheirPurposeSpecificCommonRanges()",
+        "SettingsOrganizationTests/testRuleEditorKeepsDraftAcrossResizeAndFailedSave()",
+        "SettingsOrganizationTests/testRuleNavigationScrollsToIdentityAndMovesSavedRule()",
         "SettingsOrganizationTests/testSameAppearanceIdentitySwitchesRestoreAndUndoToNewOwner()",
         "SettingsOrganizationTests/testSettingsDisclosureExpandsEnergyDiagnostics()",
         "SettingsPresentationTests/testInlineSettingsButtonOpensSettingsWithPendingReminders()",
